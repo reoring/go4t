@@ -35,6 +35,12 @@ ADRs written in Japanese carry an English summary.
 | [0024](0024-literal-seeded-counterexamples.md) | Bounded counterexample search includes literals from the law and its callees | Accepted |
 | [0025](0025-optional-library-entry.md) | Only executable output requires `main` | Accepted |
 | [0026](0026-reachable-binding-output.md) | Check and cache whole Go packages; emit only reachable declarations and companions | Accepted |
+| [0027](0027-verification.md) | Independent evidence for Go refactoring | Accepted |
+| [0028](0028-finite-domains.md) | Finite domains | Accepted |
+| [0029](0029-exploration.md) | Reachable states | Accepted |
+| [0030](0030-extraction.md) | Extract a typed Go subset | Accepted |
+| [0031](0031-translation-validation.md) | Validate concrete Go translations | Accepted |
+| [0032](0032-refinement.md) | Observations, traces and cost | Accepted |
 
 The [standard-library law reach report](../laws-std-reach.md) is a generated
 snapshot maintained by `laws/taint_reach_test.go`, not a decision record.
