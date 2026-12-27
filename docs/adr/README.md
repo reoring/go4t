@@ -43,6 +43,7 @@ ADRs written in Japanese carry an English summary.
 | [0032](0032-refinement.md) | Observations, traces and cost | Accepted |
 | [0033](0033-proof-branch-fuel.md) | Bound individual proof paths and total work | Accepted |
 | [0034](0034-direct-go.md) | Check annotated Go decisions and compare revisions without production dependencies | Accepted |
+| [0035](0035-freshness.md) | Check signed observations across environmental interference | Accepted |
 
 The [standard-library law reach report](../laws-std-reach.md) is a generated
 snapshot maintained by `laws/taint_reach_test.go`, not a decision record.
