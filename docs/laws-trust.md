@@ -46,6 +46,12 @@ library models. It does not prove a clock read was fresh or that production
 called that decision. Git comparisons execute the two original Go bodies;
 they do not compare two outputs of the extractor.
 
+`freshness` generates ordinary conditional laws over a declared `World`.
+It adds no reduction rule. The Go ordering result also depends on correct
+call summaries, object identity, modeled interference and path extraction.
+A finite search for a violating pair runs compiled model functions; it
+cannot supply a proof or establish a feasible execution of the original Go.
+
 ## 2. What is not trusted
 
 - **Proofs.** A proof script is checked, never believed; a wrong proof fails.

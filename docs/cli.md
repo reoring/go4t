@@ -8,6 +8,7 @@
 | `go4t extract DIR --func NAME [-o NEW_FILE.gt]` | Extract a pure Go function and its local helpers. |
 | `go4t verify --against DIR FILE.gt\|DIR` | Compare executable return values on a finite domain or validate scalar Go via Z3. |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | Check reachable states, reporting a shortest violating event path. |
+| `go4t freshness POLICY.gt [--go DIR --func NAME]` | Check whether an observed fact still holds after interfering calls. |
 | `go4t build [--full-types] [-o FILE] FILE.gt\|DIR...` | Build an executable; retain generated Go sources beside the input. |
 | `go4t build [--full-types] --emit-go DIR [--package NAME] FILE.gt\|DIR...` | Emit Go sources only; package defaults to `main`. Other package names produce typed exports (§8.7). |
 | `go4t run [--full-types] FILE.gt\|DIR... [-- args...]` | Build and execute; inherits stdin; preserves exit status. |
@@ -18,7 +19,8 @@
 | `go4t init <module-path>` / `go4t get <path>@<version>` | Project and dependency management. |
 | `go4t lsp` | Stdio language server (diagnostics, hover, definition, symbols). |
 
-Only `check` verifies proofs; `build`, `run`, `test` and `eval` omit laws/proofs
+`check` verifies proofs; `freshness` also uses the law checker for its policy.
+`build`, `run`, `test` and `eval` omit laws/proofs
 from generated code but still require their source to parse and type-check.
 
 `go4t build` writes the executable in the current directory, named after the
@@ -99,6 +101,71 @@ otherwise. Explicit finite domains select the finite engine. No successful
 exit on empty selection, a bound, missing domain or an inconclusive result.
 Input and output record fields are matched by their exported spelling;
 same-package wrappers can read private fields without unsafe operations.
+
+## Observation freshness
+
+A decision can be correct for the input it received and still use an old
+clock reading. Run this example from the checkout root:
+
+```sh
+cd examples/freshness
+go4t freshness deadline.gt
+go4t freshness deadline.gt --go before --func Reconcile > old.json
+go4t freshness deadline.gt --go before --func Reconcile --replay old.json
+go4t freshness deadline.gt --go after --func Reconcile --against before
+```
+
+The second and third commands intentionally exit 1. The
+[policy](../examples/freshness/deadline.gt) states that time can advance
+during a wake request lookup, but the deadline cannot change. Once `due`
+is true it stays true. The opposite guard, `!due`, can become false when
+the clock advances by one nanosecond to the deadline. In the [old Go
+function](../examples/freshness/before/gate.go) this affects `Open`, not
+`Drain`. The [new one](../examples/freshness/after/gate.go) reads the
+clock **after** the lookup. No intervening call needs a stability proof.
+
+Use one `.gt` file without imports or extern declarations. Give `World`
+public `Int`, `Bool` or `String` fields. Name Go functions as `name` and
+methods as `Receiver.Method`, including for `--func`. These comments are
+interpreted by `freshness`, not by `check`:
+
+| Directive | Meaning |
+| --- | --- |
+| `//go4t:stable due under timePasses` | Check `due(old) && timePasses(old, next)` implies `due(next)`. Use `!due` for the opposite claim. |
+| `//go4t:observe drainDue due Gate.Now` | `drainDue` returns the predicate `due` for the instant supplied by `Gate.Now`. A saved clock reading keeps its age. Omit the clock for a direct observation. |
+| `//go4t:interfere Gate.ObserveWakeRequest timePasses` | On return the environment may have taken any step allowed by `timePasses`. |
+| `//go4t:require Gate.Open !due` | Every path to `Open` must establish `!due` and preserve it until the call. Repeat for additional requirements. |
+| `//go4t:pure logDecision` | Trust a call not to change the modeled world. Do not use this to ignore a blocking call. |
+
+Without `--go`, the JSON `obligations` are the explicit `stable` declarations.
+With `--go`, the command checks only obligations derived from the selected
+function. For each guarded operation, `uses` gives the observation,
+intervening calls and consumption sites. The analyzer follows local Boolean
+bindings, branches, early returns and short-circuit evaluation. An unguarded
+use fails even when other paths recheck. Unsupported control flow and
+unclassified calls do not pass. The analyzer stops above 1,024 paths.
+Use `--against` to analyze the same name in
+an older package. A successful comparison requires the candidate to pass
+and the baseline to be conclusive; this is not return-value equivalence.
+
+`PROVED` means the checker accepted the generated law. `EXHAUSTIVE` covers
+the analyzed Go paths under the supplied bindings. `checked` counts explicit
+claims or path requirements, not real executions. On proof failure a limited
+search runs generated Go predicates on pairs of Worlds (both Booleans,
+integers `0, 1, -1`, strings `""`, `"a"`, `"b"`; up to 100,000 pairs).
+Only an actual violation yields `COUNTEREXAMPLE`. A miss is inconclusive. `--timeout` bounds
+each witness execution (default `30s`, excluding compilation). Save stdout
+from a single failing check for `--replay` with that same selection. Replay
+reruns the saved pairs, not the proof or the application. It never exits
+zero. Use a fresh check after moving or removing a call.
+
+Trust the policy and source being checked. Each binding describes one logical
+resource, including the identity of its clock and deadline. The checker does
+not validate the summaries, prove that a path occurs in production, or bound
+the delay between sending and accepting an operation. For that last distinction,
+run `go4t explore examples/verified-time` from the checkout root. Compare the
+`safe` invariant with `--invariant stale` (cached decision) and `--invariant
+unguarded` (late delivery without a receiver check).
 
 ## Checking a refactoring
 

@@ -1,0 +1,17 @@
+package deadline
+
+// Times are nanoseconds on one monotone clock. The deadline is fixed.
+type World = World{now: Int, deadline: Int} deriving Eq, Debug
+
+func due(w World) Bool {
+  w.now >= w.deadline
+}
+
+func timePasses(old World, next World) Bool {
+  next.now >= old.now && next.deadline == old.deadline
+}
+//go4t:stable due under timePasses
+//go4t:observe drainDue due Gate.Now
+//go4t:interfere Gate.ObserveWakeRequest timePasses
+//go4t:require Gate.Open !due
+//go4t:require Gate.Drain due

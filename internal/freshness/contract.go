@@ -54,7 +54,7 @@ type Change struct {
 // Use is one requirement along one abstract Go execution path. A nil
 // Established means the path lacks a guard that establishes this polarity.
 type Use struct {
-	Fact         Fact     `json:"fact"`
+	Fact        Fact     `json:"fact"`
 	Established *Site    `json:"established,omitempty"`
 	Changes     []Change `json:"interference,omitempty"`
 	Consumed    Site     `json:"consumed"`

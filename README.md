@@ -359,6 +359,7 @@ exact `>=`/`>` boundaries on deadlines, "a full zone is never chosen",
 | [Go interop](docs/go-interop.md) | Three migration shapes, the boundary rule, `--emit-go`, `go:` imports and dependencies. |
 | [CLI reference](docs/cli.md) | Every command, exit codes. |
 | [Check Go without replacing it](docs/cli.md#keep-production-code-in-go) | Annotate a [Go decision](examples/direct-go/policy/decision.go), prove [sidecar laws](examples/direct-go/check.gt), or compare Git revisions. |
+| [Check observation freshness](docs/cli.md#observation-freshness) | Find a [Go guard](examples/freshness/before/gate.go) that goes stale when a lookup crosses a deadline. |
 | [Examples](examples/README.md) | All runnable examples with their commands. |
 | [Evaluation](docs/evaluation.md) | Production ports, law rounds, the Go/`rapid` comparison, the soak, the migration record. |
 | [Architecture decisions](docs/adr/README.md) | Why each rule is the way it is. |

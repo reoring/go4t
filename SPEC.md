@@ -1626,6 +1626,7 @@ go4t verify --base REV [--head REV] [--func NAME] [--engine auto|finite|smt] [DI
 go4t extract GO_PACKAGE --func NAME [-o NEW_FILE.gt]
 go4t verify --against GO_PACKAGE [--func NAME] [--candidate NAME] [--engine finite|smt] [--ints LOW:HIGH] [--string VALUE]... [--limit N] [--timeout DURATION] FILE.gt|DIR
 go4t explore FILE.gt|DIR [--invariant NAME] [--states N] [--depth N] [--timeout DURATION] [--replay REPORT] [--save-test NEW_test.go]
+go4t freshness POLICY.gt [--go GO_PACKAGE --func NAME [--against OLD_PACKAGE]] [--timeout DURATION] [--replay REPORT]
 go4t bind IMPORT [FILE.gt|DIR...] [-o FILE.gt|DIR] [--prefix STR] [--shim DIR]
 go4t fmt [-w|-d|-l] FILE...|DIR
 go4t lsp
@@ -1653,6 +1654,25 @@ go4t lsp
   against a Boolean invariant (default `safe`). The event domain is the
   nullary `Event` enum in declaration order. Breadth-first search returns
   a shortest violation. A trace may be replayed or saved as a regression test.
+- `freshness` checks signed observations across environmental changes
+  ([ADR 0035](docs/adr/0035-freshness.md)). Its single-file policy uses an
+  ordinary `World` record, Bool predicates `P(World)` and Bool relations
+  `R(World, World)`. Only this command reads the policy directives:
+  `//go4t:stable [!]P under R` generates a law that the indicated polarity
+  is preserved by R. Without `--go`, all explicit claims must be proved.
+  With `--go`, check instead the obligations induced by `--func`:
+  `//go4t:observe CALL P [CLOCK]` binds a Boolean observation, dated from
+  the clock argument when specified; `//go4t:interfere CALL R` names a
+  possible change; `//go4t:require CALL [!]P` requires that guard on entry;
+  `//go4t:pure CALL` asserts no interference. These are trusted summaries
+  of calls on a single logical resource, not verification of callee bodies.
+  Exhausting guarded uses in the supported Go paths is `EXHAUSTIVE`, not a
+  proof about time at the receiver. A `COUNTEREXAMPLE` is a pair of Worlds
+  violating a stability law, not evidence of Go path feasibility. A failed
+  proof alone is not a counterexample. Empty checks and unresolved cases fail.
+  `--against` compares the same function under one policy, reporting the old
+  check as `before`. `--replay` instead re-evaluates saved pairs for current
+  obligations, never proving a claim. See [CLI](docs/cli.md#observation-freshness).
 - `verify` and `explore` do not check laws. They report JSON and succeed only
   on `PROVED` (solver unsatisfiability in the supported fragment) or
   `EXHAUSTIVE` (closed declared domain). `COUNTEREXAMPLE`, `BOUNDED`,

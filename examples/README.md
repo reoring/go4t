@@ -6,6 +6,8 @@ Commands run from the checkout root. Network-using examples are marked.
 
 | Example | Shows | Run |
 | --- | --- | --- |
+| [freshness](freshness/deadline.gt) | Compare the order of clock reads and API calls in two Go functions. | `cd examples/freshness && go4t freshness deadline.gt --go after --func Reconcile --against before` |
+| [verified-time](verified-time) | A fixed deadline, independent clock ticks and delayed delivery. | `go4t check examples/verified-time && go4t explore examples/verified-time` |
 | [verified-lifecycle](verified-lifecycle/lifecycle.gt) | Induction over failures, stale observations and restart. Assumes authorization is fenced at each effect, not that Ready is instantly withdrawn. | `go4t check examples/verified-lifecycle && go4t explore examples/verified-lifecycle` |
 | [verified-projection](verified-projection/decide.gt) | Pod UID, runtime container and worker identity, exclusive proof deadline. Uses Kubernetes bindings (module download). | `go4t check examples/verified-projection` |
 | [verified-refinement](verified-refinement/refinement.gt) | Preserve ordered checkpoints and effects while saving a stable read; measure client method counts. | `cd examples/verified-refinement && go generate execute.go && go test .` |

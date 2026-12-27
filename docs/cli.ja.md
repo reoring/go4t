@@ -12,6 +12,7 @@
 | `go4t extract DIR --func NAME [-o FILE.gt]` | 対応する純粋 Go 関数を型検査済みのライブラリに変換。既存ファイルは上書きしない。 |
 | `go4t verify --against DIR FILE.gt\|DIR` | 元の Go と生成 Go の返り値を比較。既定は有限領域、`--engine smt` は Z3 で Bool と int64 を検証。 |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | `initial` から `step` を幅優先で探索し、違反に至る最短のイベント列を表示。 |
+| `go4t freshness POLICY.gt [--go DIR --func NAME]` | 観測から使用までに別の呼び出しを挟んでも、判断の根拠が成立するかを検査。 |
 | `go4t build [--full-types] [-o FILE] FILE.gt\|DIR...` | 実行ファイルをビルドし、生成した Go ソースを入力の隣に残す。 |
 | `go4t build [--full-types] --emit-go DIR [--package NAME] FILE.gt\|DIR...` | Go ソースのみ出力。パッケージ名の既定値は `main`。別名を指定すると型付き export を生成(§8.7)。 |
 | `go4t run [--full-types] FILE.gt\|DIR... [-- args...]` | ビルドして実行。stdin を継承、終了コードを保持。 |
@@ -26,7 +27,8 @@
 終了コードが 0 なのは `EXHAUSTIVE`（宣言した領域を網羅）か `PROVED`（対応する意味論で差なし）のみ。
 実行上限・未対応・反例・単一経路の再生は区別する。[範囲と再現手順](cli.md#checking-a-refactoring)。
 
-証明を検証するのは `check` だけです。`build`、`run`、`test`、`eval` は法則と証明を
+`check` は法則を検証します。`freshness` も同じ証明器で安定性を検査します。
+`build`、`run`、`test`、`eval` は法則と証明を
 生成コードに含めませんが、構文・型検査は行います。
 
 `go4t build` はカレントディレクトリに実行ファイルを作ります。
@@ -54,6 +56,26 @@ Go のビルド診断は stderr に出力し、失敗時は非ゼロで終了し
 
 終了コード:通常の IO エラーは 1、捕捉されない action panic は 2。プログラム内での回復は
 `io.tryIO(action) : IO[Result[io.IoError, A]]`。
+
+## 観測した事実の有効期間
+
+```sh
+cd examples/freshness
+go4t freshness deadline.gt
+go4t freshness deadline.gt --go before --func Reconcile > old.json
+go4t freshness deadline.gt --go before --func Reconcile --replay old.json
+go4t freshness deadline.gt --go after --func Reconcile --against before
+```
+
+[この例](../examples/freshness/deadline.gt)では期限は固定で、起動要求を確認する間に時計が進みます。
+「すでに期限を過ぎた」ならその後も成立しますが、「まだ期限前」は1ns後に覆り得ます。
+2、3行目の `freshness` はその反例を検出して終了コード1を返します。
+最後のコマンドは、確認後に時計を読む版と変更前の `before` を同じ条件で比較します。
+
+`--go` なしでは `//go4t:stable` で宣言した法則を、指定時は Go の関数内で
+観測・干渉・使用の順序から導いた法則を検査します。対応付けは利用者の仮定です。
+`--replay` は反例の2状態で法則を再評価するだけで、Go の実行経路や受信時の安全性は
+証明しません。[指定方法と保証範囲](cli.md#observation-freshness)。
 
 ## ドキュメントのテスト
 

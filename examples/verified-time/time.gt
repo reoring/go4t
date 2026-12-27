@@ -1,0 +1,192 @@
+package timing
+
+// One nondecreasing clock and one fixed deadline. Equality is already due.
+type World = World{now: Int, deadline: Int} deriving Eq, Debug
+
+type Region = Before | At | After deriving Eq, Debug
+
+func due(w World) Bool {
+  w.now >= w.deadline
+}
+
+func timePasses(old World, next World) Bool {
+  old.now <= next.now && old.deadline == next.deadline
+}
+
+func classify(w World) Region {
+  if w.now < w.deadline {
+    Before
+  } else if w.now == w.deadline {
+    At
+  } else {
+    After
+  }
+}
+
+law openExactlyUntilDeadline(w World) {
+  (classify(w) == Before) == !due(w)
+} proof {
+  if w.now < w.deadline {
+    refl
+  } else {
+    match w.now == w.deadline
+  }
+}
+
+law onceDue(old World, next World) requires due(old) && timePasses(old, next) {
+  due(next)
+}
+
+// A Tick crosses a region boundary, not a unit of time. Delays within a
+// region stutter; even a long delay can expose the equality boundary.
+func _tick(now Region) Region {
+  match now {
+    Before => At
+    At | After => After
+  }
+}
+
+law firstBoundary(deadline Int) {
+  classify(World(deadline, deadline)) == _tick(Before)
+}
+
+law pastDeadline(w World) requires w.now > w.deadline {
+  classify(w) == _tick(At)
+}
+
+// One attempt. Calling and Returned remember a positive pre-API observation.
+// Only the rechecked sender puts a request in flight. Each effect records
+// just this transition, with and without the check at that boundary.
+type Phase = Unseen | Calling | Returned | InFlight | Finished deriving Eq, Debug
+
+type Effect = Wait | Sent | Accepted deriving Eq, Debug
+
+type State = {now: Region, phase: Phase, unchecked: Effect, guarded: Effect} deriving Debug
+
+type Event = Observe | Tick | APIReturn | Send | Receive deriving Debug
+
+func initial() State {
+  State(Before, Unseen, Wait, Wait)
+}
+
+// Send takes its final clock reading at call entry, with no intervening
+// event. Receive checks the deadline atomically with acceptance, not at Send.
+func _attempt(s State, effect Effect, next Phase) State {
+  if s.now == Before {
+    State(s.now, next, effect, effect)
+  } else {
+    State(s.now, Finished, effect, Wait)
+  }
+}
+
+func step(s State, e Event) State {
+  let wait = s{unchecked: Wait, guarded: Wait}
+  match e {
+    Tick => wait{now: _tick(s.now)}
+    Observe if s.phase == Unseen && s.now == Before => wait{phase: Calling}
+    APIReturn if s.phase == Calling => wait{phase: Returned}
+    Send if s.phase == Returned => _attempt(s, Sent, InFlight)
+    Receive if s.phase == InFlight => _attempt(s, Accepted, Finished)
+    Observe | APIReturn | Send | Receive => wait
+  }
+}
+
+func safe(s State) Bool {
+  match s.guarded {
+    Wait => true
+    Sent => s.now == Before && s.phase == InFlight
+    Accepted => s.now == Before && s.phase == Finished
+  }
+}
+
+// Without rechecking, the cached permission alone authorizes a send.
+func stale(s State) Bool {
+  s.unchecked != Sent || s.now == Before
+}
+
+// Even a timely send can arrive too late for unguarded acceptance.
+func unguarded(s State) Bool {
+  s.unchecked != Accepted || s.now == Before
+}
+
+law initialIsSafe() {
+  safe(initial())
+}
+
+law stepIsSafe(s State, e Event) {
+  safe(step(s, e))
+} proof {
+  match e {
+    Tick => refl
+    | Observe => match s.phase == Unseen && s.now == Before
+    | APIReturn => match s.phase == Calling
+    | Send => if s.phase == Returned {
+      match s.now
+    } else {
+      refl
+    }
+    | Receive => if s.phase == InFlight {
+      match s.now
+    } else {
+      refl
+    }
+  }
+}
+
+law timelySend() {
+  step(step(step(initial(), Observe), APIReturn), Send).guarded == Sent
+}
+
+law timelyAcceptance() {
+  step(step(step(step(initial(), Observe), APIReturn), Send), Receive).guarded == Accepted
+}
+
+// Nonnegative timestamps in the same units. Absolute validity is half-open;
+// relative skew is inclusive and says nothing about a common snapshot.
+func validAt(at Int, now Int, ttl Int) Bool {
+  0 <= at && at <= now && now - at < ttl
+}
+
+func withinSkew(a Int, b Int, limit Int) Bool {
+  0 <= a && 0 <= b && a - b <= limit && b - a <= limit
+}
+
+// Two such quantities can be added without wrapping signed Int.
+func _bounded(t Int) Bool {
+  0 <= t && t <= 4_000_000_000_000_000_000
+}
+
+law absoluteValidity(at Int, now Int, ttl Int)
+  requires _bounded(now) && _bounded(ttl) && 0 <= at && at <= now
+{
+  validAt(at, now, ttl) == !due(World(now, at + ttl))
+} proof {
+  if now - at < ttl {
+    refl
+  } else {
+    refl
+  }
+}
+
+law relativeSkew(a Int, b Int, limit Int)
+  requires _bounded(a) && _bounded(b) && _bounded(limit)
+{
+  withinSkew(a, b, limit) == (a <= b + limit && b <= a + limit)
+} proof {
+  if a <= b + limit {
+    if b <= a + limit {
+      refl
+    } else {
+      refl
+    }
+  } else {
+    refl
+  }
+}
+
+law commonValidityBoundsSkew(ttl Int, now Int, a Int, b Int)
+  requires _bounded(now) && _bounded(ttl)
+  requires validAt(a, now, ttl) && validAt(b, now, ttl)
+{
+  withinSkew(a, b, ttl)
+}
