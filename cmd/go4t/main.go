@@ -31,9 +31,21 @@ func main() {
 	}
 }
 
-const usage = "go4t:1:1: usage: go4t init <module-path> | go4t get <path>@<version> | go4t check [--full-types] FILE.gt|DIR... | go4t build [--full-types] [-o FILE | --emit-go DIR [--package NAME]] FILE.gt|DIR... | go4t run [--full-types] FILE.gt|DIR... [-- args...] | go4t test FILE.gt|DIR... | go4t eval 'EXPR' [FILE.gt|DIR...] | go4t bind IMPORT [FILE.gt|DIR...] [-o FILE.gt|DIR] [--prefix STR] [--shim DIR] | go4t lsp | go4t fmt [-w|-d|-l] FILE...|DIR | go4t extract DIR --func NAME [-o FILE.gt] | go4t verify --against DIR FILE.gt|DIR | go4t explore FILE.gt|DIR --invariant NAME"
+const usage = "go4t:1:1: usage: go4t init <module-path> | go4t get <path>@<version> | go4t check [--full-types] FILE.gt|DIR... | go4t build [--full-types] [-o FILE | --emit-go DIR [--package NAME]] FILE.gt|DIR... | go4t run [--full-types] FILE.gt|DIR... [-- args...] | go4t test FILE.gt|DIR... | go4t eval 'EXPR' [FILE.gt|DIR...] | go4t bind IMPORT [FILE.gt|DIR...] [-o FILE.gt|DIR] [--prefix STR] [--shim DIR] | go4t lsp | go4t fmt [-w|-d|-l] FILE...|DIR | go4t extract DIR --func NAME [-o FILE.gt] | go4t verify --against DIR FILE.gt|DIR | go4t verify --base REV [--head REV] [./...] | go4t analyze ./... | go4t explore FILE.gt|DIR --invariant NAME"
 
 func run(args []string) error {
+	if len(args) > 1 {
+		switch args[0] {
+		case "analyze":
+			return runTree(args[0], args[1:])
+		case "check", "explore":
+			for _, arg := range args[1:] {
+				if arg == "..." || strings.HasSuffix(arg, "/...") {
+					return runTree(args[0], args[1:])
+				}
+			}
+		}
+	}
 	if len(args) > 0 && args[0] == "init" {
 		return runInit(args[1:])
 	}
@@ -100,6 +112,9 @@ func run(args []string) error {
 	if len(inputs) == 0 {
 		return errors.New(usage)
 	}
+	if command == "check" {
+		return checkDirect(inputs, fullTypes)
+	}
 	file := inputs[0]
 	if command == "build" && build.emitGo == "" {
 		var err error
@@ -108,71 +123,46 @@ func run(args []string) error {
 			return err
 		}
 	}
-	var module buildModule
-	var dir, sourceDir string
-	var options []modules.Options
-	var binder *goImportBinder
-	if command != "check" {
-		outputDir := build.emitGo
-		if outputDir == "" {
-			outputDir = strings.TrimSuffix(file, filepath.Ext(file)) + "_gen"
-			if info, statErr := os.Stat(file); statErr == nil && info.IsDir() {
-				outputDir = filepath.Join(file, "_gen")
-			}
+	outputDir := build.emitGo
+	if outputDir == "" {
+		outputDir = strings.TrimSuffix(file, filepath.Ext(file)) + "_gen"
+		if info, statErr := os.Stat(file); statErr == nil && info.IsDir() {
+			outputDir = filepath.Join(file, "_gen")
 		}
-		var err error
-		dir, err = filepath.Abs(outputDir)
+	}
+	dir, err := filepath.Abs(outputDir)
+	if err != nil {
+		return diagnostic(file, err)
+	}
+	root := buildModuleRoot(dir)
+	if command == "build" && root == "" {
+		base, err := inputDirectory(inputs)
 		if err != nil {
 			return diagnostic(file, err)
 		}
-		root := buildModuleRoot(dir)
-		if command == "build" && root == "" {
-			base, err := inputDirectory(inputs)
-			if err != nil {
-				return diagnostic(file, err)
-			}
-			root = buildModuleRoot(base)
-		}
-		module, err = prepareBuildModule(root)
-		if err != nil {
-			return err
-		}
-		defer module.close()
-		sourceDir = dir
-		if module.temporary && (command == "run" || build.emitGo == "") {
-			sourceDir = filepath.Join(module.dir, "prog")
-			if command == "run" {
-				dir = sourceDir
-			}
-		}
-		binder = newGoImportBinder(module.dir)
-		binder.outputDir = sourceDir
-		options = append(options, modules.Options{GoBinder: binder})
+		root = buildModuleRoot(base)
 	}
-	files, err := parseFiles(inputs, options...)
+	module, err := prepareBuildModule(root)
+	if err != nil {
+		return err
+	}
+	defer module.close()
+	sourceDir := dir
+	if module.temporary && (command == "run" || build.emitGo == "") {
+		sourceDir = filepath.Join(module.dir, "prog")
+		if command == "run" {
+			dir = sourceDir
+		}
+	}
+	binder := newGoImportBinder(module.dir)
+	binder.outputDir = sourceDir
+	files, err := parseFiles(inputs, modules.Options{GoBinder: binder})
 	if err != nil {
 		return err
 	}
 	program, err := checkFiles(files, fullTypes)
 	if err != nil {
 		return err
-	}
-	if command == "check" {
-		warningsBefore := len(program.Warnings)
-		failures := laws.CheckProgram(program)
-		for _, warning := range program.Warnings[warningsBefore:] {
-			printWarning("go4t", warning)
-		}
-		for _, notice := range laws.SampleNotices(program) {
-			fmt.Fprintln(os.Stderr, notice)
-		}
-		for _, failure := range failures {
-			fmt.Fprintln(os.Stderr, diagnostic("go4t", failure))
-		}
-		if len(failures) != 0 {
-			return exitStatus(1)
-		}
-		return nil
 	}
 	if build.goPackage == "main" && program.Main == nil {
 		entry := files[len(files)-1].Files[0].Name
@@ -213,6 +203,24 @@ func run(args []string) error {
 		return buildBinary(module.dir, source, file, build.outputFile, false)
 	}
 	return execute(module.dir, source, file, progArgs)
+}
+
+func checkProgram(program *types.Program) error {
+	warningsBefore := len(program.Warnings)
+	failures := laws.CheckProgram(program)
+	for _, warning := range program.Warnings[warningsBefore:] {
+		printWarning("go4t", warning)
+	}
+	for _, notice := range laws.SampleNotices(program) {
+		fmt.Fprintln(os.Stderr, notice)
+	}
+	for _, failure := range failures {
+		fmt.Fprintln(os.Stderr, diagnostic("go4t", failure))
+	}
+	if len(failures) != 0 {
+		return exitStatus(1)
+	}
+	return nil
 }
 
 func buildBinary(root, source, file, output string, temporary bool) error {

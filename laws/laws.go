@@ -22,6 +22,9 @@ type lawGoal struct {
 	Params   []parameter
 	LHS, RHS ast.Expr
 	Requires ast.Expr
+
+	lemmas    []autoLemma
+	proofBase *assumption // requires only, before entering any proof branch
 }
 
 // StepLimit bounds each proof path, including all its ancestors. Exhaustion
@@ -65,14 +68,19 @@ func CheckProgram(p *types.Program) []*types.Error {
 	for name := range p.Laws {
 		names = append(names, name)
 	}
-	sort.Strings(names)
 	edges := make(map[string][]string)
+	automatic := make(map[string]bool)
 	for _, name := range names {
 		if proof := p.Proofs[name]; proof != nil {
 			set := make(map[string]bool)
 			ast.Walk(proof.Decl, func(node ast.Node) {
-				if rewrite, ok := node.(*ast.TRewrite); ok && rewrite.Law.Name != name {
-					set[rewrite.Law.Name] = true
+				switch tactic := node.(type) {
+				case *ast.TAuto:
+					automatic[name] = true
+				case *ast.TRewrite:
+					if tactic.Law.Name != name {
+						set[tactic.Law.Name] = true
+					}
 				}
 			})
 			for to := range set {
@@ -81,6 +89,21 @@ func CheckProgram(p *types.Program) []*types.Error {
 			sort.Strings(edges[name])
 		}
 	}
+	sort.Strings(names)
+	if len(automatic) != 0 {
+		// Visit independent laws in declaration order, not spelling order.
+		// Explicit dependencies still come first, even for forward rewrites.
+		order := make(map[string]int)
+		for _, file := range p.Files {
+			for _, decl := range file.Decls {
+				if law, ok := decl.(*ast.LawDecl); ok {
+					order[law.Name] = len(order) + 1
+				}
+			}
+		}
+		sort.SliceStable(names, func(i, j int) bool { return order[names[i]] < order[names[j]] })
+	}
+	var checked []string
 	var errors []*types.Error
 	valid := make(map[string]bool)
 	for _, component := range lawComponents(names, edges) {
@@ -114,8 +137,12 @@ func CheckProgram(p *types.Program) []*types.Error {
 		}
 		e := newEvaluator(p)
 		law, err := e.extractLaw(name)
+		dependencies := proof
+		if err == nil && automatic[name] {
+			dependencies, err = e.autoDependencies(&law, proof, checked)
+		}
 		if err == nil {
-			err = e.checkDependencies(info, proof)
+			err = e.checkDependencies(info, dependencies)
 		}
 		if err != nil {
 			errors = append(errors, diagnostic(info.Decl, name, err.Error()))
@@ -124,6 +151,7 @@ func CheckProgram(p *types.Program) []*types.Error {
 		env, vars := e.proofEnvironment(law, proof)
 		err = e.assumePrecondition(law, env)
 		if err == nil {
+			law.proofBase = e.assumptions
 			e.branchFuel = proofLimit - StepLimit
 			err = e.prove(law, proof.Decl.Body, env, vars)
 		}
@@ -146,6 +174,9 @@ func CheckProgram(p *types.Program) []*types.Error {
 			continue
 		}
 		valid[name] = true
+		if len(automatic) != 0 {
+			checked = append(checked, name)
+		}
 		if law.Requires != nil {
 			result := e.searchCandidates(law, true)
 			if !result.witness {
@@ -286,6 +317,8 @@ func (e *evaluator) prove(law lawGoal, proof ast.Tactic, env *environment, vars 
 	switch tactic := proof.(type) {
 	case *ast.TAbsurd:
 		return e.absurd()
+	case *ast.TAuto:
+		return e.auto(law, tactic, env, vars)
 	case *ast.TRefl:
 		left, right, err := e.goal(law, env)
 		if err != nil {

@@ -8,7 +8,7 @@ import (
 
 func TestTacticSurfaceSyntax(t *testing.T) {
 	for _, body := range []string{
-		"absurd", "match x", "match f(x)", "match true { true => refl; false => absurd }",
+		"auto", "absurd", "match x", "match f(x)", "match true { true => refl; false => absurd }",
 		"match f(x) { A | B => refl | C => absurd }", "induction x",
 	} {
 		t.Run(body, func(t *testing.T) {

@@ -148,6 +148,7 @@ func (f *function) switchStmt(p *path, s *ast.SwitchStmt) *path {
 	if s.Tag != nil {
 		tag = f.used.fresh("_tag")
 		p.emit(&gt.LetStmt{Name: tag, Value: f.expr(p.env, s.Tag)})
+		f.requireEquality(f.info.TypeOf(s.Tag), s.Tag.Pos())
 	}
 	var exits []*path
 	var fallback []ast.Stmt

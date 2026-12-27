@@ -383,6 +383,8 @@ func (p *printer) tactic(tactic ast.Tactic) {
 	switch t := tactic.(type) {
 	case *ast.TRefl:
 		p.text("refl")
+	case *ast.TAuto:
+		p.text("auto")
 	case *ast.TAbsurd:
 		p.text("absurd")
 	case *ast.TSample:
@@ -469,7 +471,7 @@ func (p *printer) tacticArm(arm ast.TacticArm) {
 
 func (p *printer) multilineTacticArm(arm ast.TacticArm) bool {
 	switch arm.Body.(type) {
-	case *ast.TRefl, *ast.TAbsurd:
+	case *ast.TRefl, *ast.TAuto, *ast.TAbsurd:
 	default:
 		return true
 	}

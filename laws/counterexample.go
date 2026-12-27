@@ -232,6 +232,9 @@ func (e *evaluator) candidateType(typ types.Type, seen map[string]bool) bool {
 	if con == nil {
 		return false
 	}
+	if _, handle := e.p.ForeignHandleKeys[con.Name]; handle {
+		return false
+	}
 	switch con.Name {
 	case "Int", "Bool", "String", "Unit":
 		return true

@@ -4,7 +4,6 @@ import (
 	"sync"
 
 	"github.com/reoring/go4t/rt"
-	"github.com/reoring/go4t/types"
 )
 
 // The runtime's generated-shape ABI is process-global. Serialize the short
@@ -12,13 +11,9 @@ import (
 // No symbolic argument crosses this ABI.
 var stringRuntimeMu sync.Mutex
 
-func (e *evaluator) trustedExtern(f *types.FuncInfo) bool {
-	return e.trustedModules[e.p.Owners[f.Name]] && primitive(f.Decl.Extern)
-}
-
 func stringPrimitive(name string) bool {
 	switch name {
-	case "StrLength", "StrConcat", "Join", "Split", "Lines", "Words", "Trim", "ToUpper", "ToLower", "StartsWith", "EndsWith", "Contains", "Replace", "Substring", "Chars", "Repeat", "ParseInt", "ShowPadLeft", "CodePoint", "FromCodePoint", "IsDigit", "IsAlpha", "IsSpace", "IsUpper", "IsLower", "IndexOf", "PadRight", "PadLeft", "ReverseString", "SplitOnce", "CharAt", "ShowQuoted":
+	case "StrLength", "StrConcat", "Join", "Split", "Lines", "Words", "Trim", "EqualFold", "ToUpper", "ToLower", "StartsWith", "EndsWith", "Contains", "Replace", "Substring", "Chars", "Repeat", "ParseInt", "ShowPadLeft", "CodePoint", "FromCodePoint", "IsDigit", "IsAlpha", "IsSpace", "IsUpper", "IsLower", "IndexOf", "PadRight", "PadLeft", "ReverseString", "SplitOnce", "CharAt", "ShowQuoted":
 		return true
 	}
 	return false
@@ -115,6 +110,8 @@ func (e *evaluator) stringExtern(name string, args []*term) *term {
 		result = rt.Words(a)
 	case "Trim":
 		result = rt.Trim(a)
+	case "EqualFold":
+		result = rt.EqualFold(a, b)
 	case "ToUpper":
 		result = rt.ToUpper(a)
 	case "ToLower":

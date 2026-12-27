@@ -32,9 +32,9 @@ func (f *function) expr(env bindings, x ast.Expr) gt.Expr {
 		case token.ADD:
 			return f.expr(env, x.X)
 		case token.SUB, token.NOT:
-			// The positive operand of -9223372036854775808 cannot itself
-			// be represented by a go4t Int.
-			if _, ok := ast.Unparen(x.X).(*ast.BasicLit); ok && tv.Value != nil {
+			// The positive operand of -9223372036854775808, including a
+			// reference to an untyped package constant, cannot fit in Int.
+			if tv.Value != nil {
 				return f.literal(x.Pos(), tv)
 			}
 			return &gt.Unary{Op: x.Op.String(), X: f.expr(env, x.X)}
@@ -50,6 +50,9 @@ func (f *function) expr(env bindings, x ast.Expr) gt.Expr {
 			if tv.Value != nil {
 				return f.literal(x.Pos(), tv)
 			}
+			if x.Op == token.EQL || x.Op == token.NEQ {
+				f.requireEquality(f.info.TypeOf(x.X), x.OpPos)
+			}
 			return &gt.Binary{Op: x.Op.String(), L: left, R: right}
 		}
 		f.fail(x.OpPos, "unsupported binary operation %s", x.Op)
@@ -63,36 +66,92 @@ func (f *function) expr(env bindings, x ast.Expr) gt.Expr {
 			}
 			return f.expr(env, arg)
 		}
-		id, ok := ast.Unparen(x.Fun).(*ast.Ident)
-		if !ok {
-			f.fail(x.Pos(), "unsupported external, method or indirect call to %s", types.ExprString(x.Fun))
-		}
-		fn, ok := f.info.Uses[id].(*types.Func)
-		if !ok {
-			f.fail(x.Pos(), "unsupported builtin or indirect call to %s", id.Name)
-		}
-		call := &gt.Call{Fn: ident(f.function(fn, x.Pos()))}
-		for _, arg := range x.Args {
-			call.Args = append(call.Args, f.expr(env, arg))
-		}
-		return call
+		return f.call(env, x)
 	case *ast.CompositeLit:
 		return f.record(env, tv.Type, x.Elts, x.Pos())
 	case *ast.SelectorExpr:
+		if _, ok := f.info.Uses[x.Sel].(*types.Const); ok {
+			return f.literal(x.Pos(), tv)
+		}
 		sel := f.info.Selections[x]
 		if sel == nil || sel.Kind() != types.FieldVal || sel.Indirect() {
 			f.fail(x.Pos(), "unsupported selector %s", types.ExprString(x))
 		}
-		value, t := f.expr(env, x.X), sel.Recv()
-		for _, index := range sel.Index() {
-			c := f.constructor(t, x.Pos())
-			value = &gt.Field{X: value, Index: -1, Name: c.FieldNames[index]}
-			t = t.Underlying().(*types.Struct).Field(index).Type()
-		}
-		return value
+		return f.field(env, x.X, sel.Index())
 	}
 	f.fail(x.Pos(), "unsupported Go expression %T: %s", x, types.ExprString(x))
 	return nil
+}
+
+func (f *function) field(env bindings, x ast.Expr, indices []int) gt.Expr {
+	value, t := f.expr(env, x), f.info.TypeOf(x)
+	for _, index := range indices {
+		r := f.recordOf(t)
+		field := t.Underlying().(*types.Struct).Field(index)
+		if r == nil || r.fields[index] == "" {
+			f.fail(x.Pos(), "unsupported Go field %s.%s of type %s", t, field.Name(), field.Type())
+		}
+		value = &gt.Field{X: value, Index: -1, Name: r.fields[index]}
+		t = field.Type()
+	}
+	return value
+}
+
+// Dispatch on resolved package and method identities, never selector text.
+// A method value supplies its receiver implicitly; a method expression takes
+// it as argument zero. In both cases the receiver is evaluated first.
+func (f *function) call(env bindings, x *ast.CallExpr) gt.Expr {
+	var fn *types.Func
+	var sel *types.Selection
+	var receiver ast.Expr
+	switch fun := ast.Unparen(x.Fun).(type) {
+	case *ast.Ident:
+		fn, _ = f.info.Uses[fun].(*types.Func)
+		if fn == nil {
+			f.fail(x.Pos(), "unsupported builtin or indirect call to %s", fun.Name)
+		}
+	case *ast.SelectorExpr:
+		fn, _ = f.info.Uses[fun.Sel].(*types.Func)
+		sel, receiver = f.info.Selections[fun], fun.X
+	}
+	args := x.Args
+	call := &gt.Call{}
+	if fn != nil {
+		switch {
+		case sel == nil && fn.Pkg() == f.pkg:
+			call.Fn = ident(f.function(fn, x.Pos()))
+		case sel == nil && fn.Pkg().Path() == "strings":
+			switch fn.Name() {
+			case "EqualFold":
+				call.Fn = ident(f.std("string") + ".equalFold")
+			case "TrimSpace":
+				call.Fn = ident(f.std("string") + ".trim")
+			}
+		case sel != nil && !sel.Indirect() && f.isTime(fn.Type().(*types.Signature).Recv().Type()):
+			switch fn.Name() {
+			case "Before":
+				call.Fn = ident(f.std("timepoint") + ".before")
+			case "IsZero":
+				call.Fn = ident(f.std("timepoint") + ".isZero")
+			case "Add":
+				call.Fn = ident(f.std("timepoint") + ".add")
+			}
+			if call.Fn != nil {
+				if sel.Kind() == types.MethodExpr {
+					receiver, args = args[0], args[1:]
+				}
+				path := sel.Index()
+				call.Args = append(call.Args, f.field(env, receiver, path[:len(path)-1]))
+			}
+		}
+	}
+	if call.Fn == nil {
+		f.fail(x.Pos(), "unsupported external, method or indirect call to %s", types.ExprString(x.Fun))
+	}
+	for _, arg := range args {
+		call.Args = append(call.Args, f.expr(env, arg))
+	}
+	return call
 }
 
 func (e *extractor) literal(pos token.Pos, tv types.TypeAndValue) gt.Expr {
@@ -110,11 +169,6 @@ func (e *extractor) literal(pos token.Pos, tv types.TypeAndValue) gt.Expr {
 	}
 }
 
-func (e *extractor) constructor(t types.Type, pos token.Pos) *gt.Ctor {
-	e.typ(t, pos)
-	return e.records[types.Unalias(t).(*types.Named)]
-}
-
 func (f *function) zero(t types.Type, pos token.Pos) gt.Expr {
 	switch f.typ(t, pos).Name {
 	case "Bool":
@@ -130,9 +184,16 @@ func (f *function) zero(t types.Type, pos token.Pos) gt.Expr {
 // Keep explicit initializers in Go evaluation order; omitted fields are
 // filled afterwards with their recursively constructed zero values.
 func (f *function) record(env bindings, t types.Type, elts []ast.Expr, pos token.Pos) gt.Expr {
-	c := f.constructor(t, pos)
+	f.typ(t, pos)
+	r := f.recordOf(t)
+	if r == nil {
+		f.fail(pos, "unsupported construction of %s", t)
+	}
+	if r.projected {
+		f.fail(pos, "unsupported construction of projected Go type %s", t)
+	}
 	st := t.Underlying().(*types.Struct)
-	lit := &gt.RecordLit{Ctor: c.Name}
+	lit := &gt.RecordLit{Ctor: r.name}
 	set := make([]bool, st.NumFields())
 	for i, elt := range elts {
 		if kv, ok := elt.(*ast.KeyValueExpr); ok {
@@ -140,12 +201,12 @@ func (f *function) record(env bindings, t types.Type, elts []ast.Expr, pos token
 			i, elt = index[0], kv.Value
 		}
 		set[i] = true
-		lit.Names = append(lit.Names, c.FieldNames[i])
+		lit.Names = append(lit.Names, r.fields[i])
 		lit.Values = append(lit.Values, f.expr(env, elt))
 	}
 	for i, present := range set {
 		if !present {
-			lit.Names = append(lit.Names, c.FieldNames[i])
+			lit.Names = append(lit.Names, r.fields[i])
 			lit.Values = append(lit.Values, f.zero(st.Field(i).Type(), pos))
 		}
 	}

@@ -1,0 +1,11 @@
+package timepoint
+
+// Instant carries a native Go time.Time value. Only the Go boundary supplies
+// instants; the private constructor is not a representation of a timestamp.
+type Instant = _InstantHandle
+
+extern func before(a Instant, b Instant) Bool = "github.com/reoring/go4t/rt".TimeBefore
+
+extern func isZero(a Instant) Bool = "github.com/reoring/go4t/rt".TimeIsZero
+
+extern func add(a Instant, nanos Int) Instant = "github.com/reoring/go4t/rt".TimeAdd

@@ -1,33 +1,40 @@
 package extract
 
 import (
+	"fmt"
 	"go/ast"
-	"go/build"
 	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/reoring/go4t/extern"
 	"github.com/reoring/go4t/internal/gosource"
 )
 
-type source struct {
-	fset  *token.FileSet
-	pkg   *types.Package
-	info  types.Info
-	decls map[*types.Func]*ast.FuncDecl
+// Package holds a single typed snapshot for independent extractions.
+type Package struct {
+	path    string
+	fset    *token.FileSet
+	files   []*ast.File
+	pkg     *types.Package
+	info    types.Info
+	decls   map[*types.Func]*ast.FuncDecl
+	intBits int64
 }
 
-func load(path string) (*source, error) {
+// Load selects and type-checks the active Go package containing path.
+func Load(path string) (*Package, error) {
 	listed, err := gosource.Select(path)
 	if err != nil {
 		return nil, err
 	}
-	s := &source{fset: token.NewFileSet(), decls: make(map[*types.Func]*ast.FuncDecl)}
+	s := &Package{path: path, fset: token.NewFileSet(), decls: make(map[*types.Func]*ast.FuncDecl)}
 	files := make([]*ast.File, len(listed.GoFiles))
 	for i, name := range listed.GoFiles {
 		files[i], err = parser.ParseFile(s.fset, filepath.Join(listed.Dir, name), nil, parser.SkipObjectResolution)
@@ -35,7 +42,22 @@ func load(path string) (*source, error) {
 			return nil, err
 		}
 	}
-	cfg := types.Config{Sizes: types.SizesFor("gc", build.Default.GOARCH)}
+	s.files = files
+	// Ask the toolchain that selected the files. build.Default snapshots the
+	// process environment at startup and may disagree with go env -w or GOARCH.
+	cmd := exec.Command("go", "env", "GOARCH")
+	cmd.Dir = listed.Dir
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("go env GOARCH: %w", err)
+	}
+	arch := strings.TrimSpace(string(out))
+	sizes := types.SizesFor("gc", arch)
+	if sizes == nil {
+		return nil, fmt.Errorf("unsupported Go target architecture %q", arch)
+	}
+	s.intBits = sizes.Sizeof(types.Typ[types.Int]) * 8
+	cfg := types.Config{Sizes: sizes}
 	if listed.Module != nil && listed.Module.GoVersion != "" {
 		cfg.GoVersion = "go" + listed.Module.GoVersion
 	}

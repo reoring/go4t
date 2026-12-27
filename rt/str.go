@@ -57,6 +57,7 @@ func Lines(s any) any {
 func Words(s any) any { return ListFromStrings(strings.Fields(s.(string))) }
 
 func Trim(s any) any               { return strings.TrimSpace(s.(string)) }
+func EqualFold(s, other any) any   { return strings.EqualFold(s.(string), other.(string)) }
 func ToUpper(s any) any            { return strings.ToUpper(s.(string)) }
 func ToLower(s any) any            { return strings.ToLower(s.(string)) }
 func StartsWith(s, prefix any) any { return strings.HasPrefix(s.(string), prefix.(string)) }

@@ -361,6 +361,7 @@ func main() IO[Unit] { ioPure(unit()) }
 | [「証明済み」が依拠するもの](docs/laws-trust.md) | 法則検査器が信頼している部分と、それぞれの検査方法。 |
 | [Go 連携](docs/go-interop.md) | 3 つの移行構成、境界の規則、`--emit-go`、`go:` import と依存。 |
 | [CLI リファレンス](docs/cli.md) | 全コマンドと終了コード。 |
+| [Go のまま判断を検証する](docs/cli.md#keep-production-code-in-go) | [Go 関数](examples/direct-go/policy/decision.go) に [別ファイルの法則](examples/direct-go/check.gt) を付ける。Git の版間比較には注釈不要。 |
 | [例](examples/README.md) | 実行できるすべての例とコマンド。 |
 | [検証記録](docs/evaluation.md) | 本番 controller の移植、法則の検証、Go/`rapid` の比較、連続稼働試験、移行の記録。 |
 | [アーキテクチャの決定](docs/adr/README.md) | 各規則を採用した理由。 |

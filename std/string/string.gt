@@ -17,6 +17,8 @@ extern func words(s String) List[String] = "github.com/reoring/go4t/rt".Words
 
 extern func trim(s String) String = "github.com/reoring/go4t/rt".Trim
 
+extern func equalFold(s String, other String) Bool = "github.com/reoring/go4t/rt".EqualFold
+
 extern func toUpper(s String) String = "github.com/reoring/go4t/rt".ToUpper
 
 extern func toLower(s String) String = "github.com/reoring/go4t/rt".ToLower

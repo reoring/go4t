@@ -1117,6 +1117,7 @@ func main() IO[Unit] { ioPure(unit()) }
 | Tactic | Meaning |
 | --- | --- |
 | `refl` | Normalize both sides under the current assumptions and require identical normal forms. |
+| `auto` | Bounded normalization, application of already proved compatible lemmas, Boolean and constructor splits. A stuck whole scalar goal may use Z3. An unresolved branch, exhaustion or inconclusive solver is never proof. |
 | `absurd` | Close a case whose assumptions are contradictory. Replay each assumption under current case-split solutions and only the assumptions made before it; a conflicting Bool value or constructor head, or inconsistent Int/String order closure, suffices. Stuck or merely unproved assumptions do not. |
 | `match e { C(y) => refl; D => refl }` | Split an expression of datatype, tuple or Bool type into exhaustive cases. A normal form that is a proof variable uses variable splitting; otherwise assume the normalized expression equals the arm's pattern, with fresh symbols for fields and wildcards. An already decided constructor, tuple or Bool is rejected. The expression has the same termination and taint checks as an `if` condition. |
 | `match c { true => refl; false => refl }` | Split a Bool into its two exhaustive cases. Other literal patterns are rejected. |
@@ -1268,7 +1269,9 @@ allocation failure or stack exhaustion, is outside this analysis.
 
 The trusted extern whitelist is the ten prelude primitives (`EqInt`, `LtInt`,
 `EqString`, `LtString`, `EqBool`, `ShowInt`, `ShowBool`, `ShowString`,
-`DebugString`, `UnitValue`) plus the 32 `std/string` primitives. Trust is tied to
+`DebugString`, `UnitValue`) plus 33 `std/string` primitives and three opaque
+`std/timepoint` operations (`before`, `isZero`, `add`). `Instant` carries an
+unmodified Go `time.Time`, not a Unix nanosecond count. Trust is tied to
 the owning standard-library declaration, not merely a matching foreign symbol.
 String operations fold only when their arguments are constant; beyond total-order
 closure they do not reason about symbolic contents. The 13 `std/map` externs are modelled by the
@@ -1617,6 +1620,9 @@ go4t build [--full-types] [-o FILE | --emit-go DIR [--package NAME]] FILE.gt|DIR
 go4t run [--full-types] FILE.gt|DIR... [-- args...]
 go4t test FILE.gt|DIR...
 go4t eval 'EXPR' [FILE.gt|DIR...]
+go4t analyze DIR|DIR/...
+go4t check [--full-types] DIR/...
+go4t verify --base REV [--head REV] [--func NAME] [--engine auto|finite|smt] [DIR|DIR/...]
 go4t extract GO_PACKAGE --func NAME [-o NEW_FILE.gt]
 go4t verify --against GO_PACKAGE [--func NAME] [--candidate NAME] [--engine finite|smt] [--ints LOW:HIGH] [--string VALUE]... [--limit N] [--timeout DURATION] FILE.gt|DIR
 go4t explore FILE.gt|DIR [--invariant NAME] [--states N] [--depth N] [--timeout DURATION] [--replay REPORT] [--save-test NEW_test.go]
@@ -1625,6 +1631,16 @@ go4t fmt [-w|-d|-l] FILE...|DIR
 go4t lsp
 ```
 
+- `analyze` classifies Go declarations by extractability, not correctness.
+  `check` alone accepts relative `go:./` or `go:../` source imports in laws.
+  `//go4t:verify` on a named Go function selects it as a root; helpers remain
+  private. Recursive `check` validates selected extractions and checks `.gt`
+  packages. Recursive `explore` selects packages declaring `initial` and `step`.
+- `verify --base` compares changed Go functions against another revision or
+  the current working tree. It emits one JSON report per selected change.
+  No selected changes, unsupported changes or unverified results fail the
+  command. This is not verification of application behavior outside the
+  selected functions. See [ADR 0034](docs/adr/0034-direct-go.md).
 - `extract` converts a supported pure Go function and its local dependencies
   to a checked library. A Go package is a local directory or an active source
   file selecting its package. Output is stdout or a new file, never a proof.

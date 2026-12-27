@@ -32,6 +32,13 @@ type GoBinder interface {
 	Bind(importPath string) (*ast.Module, error)
 }
 
+// RelativeGoBinder opts in to go:./ and go:../ source imports. BindRelative
+// receives the absolute directory resolved from the importing file's module.
+type RelativeGoBinder interface {
+	GoBinder
+	BindRelative(directory string) (*ast.Module, error)
+}
+
 // Options configures import resolution. Without GoBinder, go: imports are errors.
 type Options struct {
 	GoBinder GoBinder
@@ -168,6 +175,7 @@ func samePackage(m *ast.Module) error {
 	return nil
 }
 func (l *loader) imports(m *ast.Module, dir string) error {
+	bindTimepoint(m)
 	for _, f := range m.Files {
 		for i := range f.Imports {
 			imp := &f.Imports[i]
@@ -176,40 +184,56 @@ func (l *loader) imports(m *ast.Module, dir string) error {
 				return &Error{File: f.Name, Pos: imp.Pos, End: imp.End, Msg: err.Error()}
 			}
 			imp.Resolved = target.Path
-			if imp.Alias == "" && strings.HasPrefix(imp.Path, "go:") {
+			if imp.Alias == "" && strings.HasPrefix(imp.Path, "go:") && !relativeGoImport(imp.Path) {
 				imp.Alias = target.Name
 			}
 		}
 	}
 	return nil
 }
+
+func relativeGoImport(p string) bool {
+	return strings.HasPrefix(p, "go:./") || strings.HasPrefix(p, "go:../")
+}
+
+func (l *loader) bindGo(identity, target string, bind func(string) (*ast.Module, error)) (*ast.Module, error) {
+	if m := l.seen[identity]; m != nil {
+		return m, nil
+	}
+	m, err := bind(target)
+	if err != nil {
+		return nil, err
+	}
+	m.Path, m.ImportPath = identity, identity
+	m.Name = m.Files[0].Package
+	if err := samePackage(m); err != nil {
+		return nil, err
+	}
+	l.seen[identity] = m
+	if err := l.imports(m, l.base); err != nil {
+		return nil, err
+	}
+	l.order = append(l.order, m)
+	return m, nil
+}
+
 func (l *loader) importModule(importPath, from string) (*ast.Module, error) {
 	bindingPath := strings.TrimPrefix(importPath, "go:")
+	if relativeGoImport(importPath) && !strings.Contains(bindingPath, "\\") {
+		if binder, ok := l.goBinder.(RelativeGoBinder); ok {
+			dir := filepath.Join(from, filepath.FromSlash(bindingPath))
+			// A Go package and its .gt sidecar can share the same directory.
+			return l.bindGo("go:"+filepath.ToSlash(dir), dir, binder.BindRelative)
+		}
+	}
 	if bindingPath == "" || path.IsAbs(bindingPath) || path.Clean(bindingPath) != bindingPath || strings.Contains(bindingPath, "\\") || bindingPath == ".." || strings.HasPrefix(bindingPath, "../") {
 		return nil, fmt.Errorf("invalid import path %q", importPath)
 	}
 	if strings.HasPrefix(importPath, "go:") {
-		if m := l.seen[importPath]; m != nil {
-			return m, nil
-		}
 		if l.goBinder == nil {
 			return nil, fmt.Errorf("go import %q requires the go4t CLI", importPath)
 		}
-		m, err := l.goBinder.Bind(bindingPath)
-		if err != nil {
-			return nil, err
-		}
-		m.Path, m.ImportPath = importPath, importPath
-		m.Name = m.Files[0].Package
-		if err := samePackage(m); err != nil {
-			return nil, err
-		}
-		l.seen[importPath] = m
-		if err := l.imports(m, l.base); err != nil {
-			return nil, err
-		}
-		l.order = append(l.order, m)
-		return m, nil
+		return l.bindGo(importPath, bindingPath, l.goBinder.Bind)
 	}
 	dir, err := l.resolveDirectory(importPath, from)
 	if err != nil {
@@ -217,8 +241,9 @@ func (l *loader) importModule(importPath, from string) (*ast.Module, error) {
 	}
 	if dir != "" {
 		if m := l.seen[dir]; m != nil {
-			if strings.HasPrefix(importPath, "std/") {
+			if strings.HasPrefix(importPath, "std/") && m.ImportPath != importPath {
 				m.ImportPath = importPath
+				bindTimepoint(m)
 			}
 			return m, nil
 		}

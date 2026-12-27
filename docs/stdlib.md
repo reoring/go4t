@@ -31,9 +31,9 @@ eligible implementations, and concrete uses must exclude Float and IO.
 No means a direct or transitive unsafe dependency; — marks non-function
 declarations (including instances whose individual methods are classified in
 the [detailed reach report](laws-std-reach.md)).
-The trusted set includes the ten prelude primitives and all 32 `std/string`
-primitives; string folding requires constant arguments. Map, Set and Array
-externs remain excluded. The detailed report lists the first tainting reason.
+The trusted set includes the ten prelude primitives and all 33 `std/string`
+primitives; string folding requires constant arguments. Timepoint operations
+stay opaque in proofs. See the detailed report for map models and exclusions.
 
 ## Builtin types (not source declarations)
 
@@ -671,7 +671,7 @@ Source: [`state/state.gt`](../std/state/state.gt). 10 top-level declarations.
 
 ## `std/string`
 
-Source: [`string/string.gt`](../std/string/string.gt). 32 top-level declarations.
+Source: [`string/string.gt`](../std/string/string.gt). 33 top-level declarations.
 
 | Source signature | Semantics | Boundary behaviour | Law-eligible |
 | --- | --- | --- | --- |
@@ -682,6 +682,7 @@ Source: [`string/string.gt`](../std/string/string.gt). 32 top-level declarations
 | `extern func lines(s String) List[String] = "github.com/reoring/go4t/rt".Lines` | Split at LF and drop exactly one trailing empty field. | Splits only on `\n` and drops exactly one trailing empty field. Empty input gives `Nil`; `"\n" → [""]`; `"a\n\n" → ["a", ""]`; CR is retained in CRLF input. | Yes |
 | `extern func words(s String) List[String] = "github.com/reoring/go4t/rt".Words` | Split into nonempty Unicode-whitespace-delimited words. | Empty/Unicode-whitespace-only input gives `Nil`; runs of Unicode whitespace delimit nonempty fields. | Yes |
 | `extern func trim(s String) String = "github.com/reoring/go4t/rt".Trim` | Remove Unicode whitespace from both ends. | Removes Unicode whitespace only at the ends; empty or all-whitespace becomes `""`. | Yes |
+| `extern func equalFold(s String, other String) Bool = "github.com/reoring/go4t/rt".EqualFold` | Go `strings.EqualFold`, Unicode simple folding. | No trimming or locale-specific normalization; `ß` does not equal `ss`. | Yes |
 | `extern func toUpper(s String) String = "github.com/reoring/go4t/rt".ToUpper` | Apply Unicode simple uppercase conversion. | Empty unchanged; Unicode simple case mapping, not locale-specific or full case folding. | Yes |
 | `extern func toLower(s String) String = "github.com/reoring/go4t/rt".ToLower` | Apply Unicode simple lowercase conversion. | Empty unchanged; Unicode simple case mapping, not locale-specific or full case folding. | Yes |
 | `extern func startsWith(s String, prefix String) Bool = "github.com/reoring/go4t/rt".StartsWith` | Test a literal string prefix. | Empty prefix/suffix/substring matches every string, including empty; a nonempty needle does not match empty input. | Yes |
@@ -707,6 +708,17 @@ Source: [`string/string.gt`](../std/string/string.gt). 32 top-level declarations
 | `extern func splitOnce(sep String, s String) Option[(String, String)] = "github.com/reoring/go4t/rt".SplitOnce` | split before/after the first separator. | First occurrence only; no match gives `None`; separators at an end produce an empty side. Empty separator gives `Some(("", s))`, even for empty s. | Yes |
 | `extern func charAt(s String, i Int) Option[String] = "github.com/reoring/go4t/rt".CharAt` | one-rune string at zero-based index i. | Empty, negative/minimum Int index, or index >= rune count gives `None`; valid index gives exactly one rune; malformed UTF-8 decodes as U+FFFD. | Yes |
 | `extern func showQuoted(s String) String = "github.com/reoring/go4t/rt".ShowQuoted` | strconv.Quote: surrounding quotes and Go escapes. | Empty gives `"\"\""`; escapes quotes, backslashes, control characters using Go string syntax; printable Unicode remains readable. | Yes |
+
+## `std/timepoint`
+
+Source: [`timepoint/timepoint.gt`](../std/timepoint/timepoint.gt). 4 top-level declarations.
+
+| Source signature | Semantics | Boundary behaviour | Law-eligible |
+| --- | --- | --- | --- |
+| `type Instant = _InstantHandle` | Native Go `time.Time` value. | Only supplied by Go; no structural equality or Debug. | — |
+| `extern func before(a Instant, b Instant) Bool = "github.com/reoring/go4t/rt".TimeBefore` | Go `a.Before(b)`. | Uses monotonic readings when both exist; equal is false. | Yes |
+| `extern func isZero(a Instant) Bool = "github.com/reoring/go4t/rt".TimeIsZero` | Go `a.IsZero()`. | The zero time is not the Unix epoch. | Yes |
+| `extern func add(a Instant, nanos Int) Instant = "github.com/reoring/go4t/rt".TimeAdd` | Add a Go duration in nanoseconds. | Preserves Go's range and monotonic clock behavior. | Yes |
 
 ## `std/dyn`
 

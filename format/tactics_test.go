@@ -3,6 +3,8 @@ package format_test
 import "testing"
 
 var tacticsFormatSeeds = []string{
+	"package main; law p(auto Bool) { auto || !auto } proof { auto }",
+	"package main; proof p(x) { match x { true => auto; false => auto } }",
 	"package main; proof p(x) { absurd }",
 	"package main; proof p(x) { match x }",
 	"package main; proof p(x) { match (x) }",

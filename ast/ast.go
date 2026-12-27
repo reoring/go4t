@@ -315,6 +315,9 @@ type Tactic interface {
 // TRefl is `refl`: both goal sides normalise to the same term.
 type TRefl struct{ Pos, End Pos }
 
+// TAuto is `auto`: bounded proof search over the current goal.
+type TAuto struct{ Pos, End Pos }
+
 // TAbsurd is `absurd` (ADR 0018): the assumptions of the current case are
 // contradictory, so the case holds vacuously.
 type TAbsurd struct{ Pos, End Pos }
@@ -385,6 +388,7 @@ func (d *ProofDecl) GetEnd() Pos    { return d.End }
 func (d *ProofDecl) SetEnd(end Pos) { d.End = end }
 
 func (*TRefl) tacticNode()    {}
+func (*TAuto) tacticNode()    {}
 func (*TAbsurd) tacticNode()  {}
 func (*TSample) tacticNode()  {}
 func (*TMatch) tacticNode()   {}
@@ -394,6 +398,9 @@ func (*TRewrite) tacticNode() {}
 func (t *TRefl) GetPos() Pos       { return t.Pos }
 func (t *TRefl) GetEnd() Pos       { return t.End }
 func (t *TRefl) SetEnd(end Pos)    { t.End = end }
+func (t *TAuto) GetPos() Pos       { return t.Pos }
+func (t *TAuto) GetEnd() Pos       { return t.End }
+func (t *TAuto) SetEnd(end Pos)    { t.End = end }
 func (t *TAbsurd) GetPos() Pos     { return t.Pos }
 func (t *TAbsurd) GetEnd() Pos     { return t.End }
 func (t *TAbsurd) SetEnd(end Pos)  { t.End = end }

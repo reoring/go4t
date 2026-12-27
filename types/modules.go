@@ -44,6 +44,7 @@ type moduleResolver struct {
 	file                          *ast.File
 	scope                         *moduleScope
 	imports                       map[string]*moduleScope
+	direct                        []*moduleScope
 }
 
 // qualifyModules separates source namespaces before the ordinary HM checker.
@@ -175,6 +176,7 @@ func qualifyModules(input []*ast.Module) (*moduleResolver, []*ast.File) {
 		for _, f := range m.Files {
 			r.file = f
 			r.imports = make(map[string]*moduleScope)
+			r.direct = r.direct[:0]
 			for _, imp := range f.Imports {
 				alias := imp.Alias
 				if alias == "" {
@@ -187,6 +189,12 @@ func qualifyModules(input []*ast.Module) (*moduleResolver, []*ast.File) {
 				s := r.scopes[target]
 				if s == nil {
 					r.fail(imp.Pos, "module %q not loaded", imp.Path)
+				}
+				// Only unaliased relative Go imports expose source declarations.
+				// Keep them file-scoped so no other sidecar inherits the names.
+				if imp.Alias == "" && (strings.HasPrefix(imp.Path, "go:./") || strings.HasPrefix(imp.Path, "go:../")) {
+					r.direct = append(r.direct, s)
+					continue
 				}
 				if alias == "_" || alias == "." || r.imports[alias] != nil {
 					r.fail(imp.Pos, "duplicate or invalid import alias %s", alias)
@@ -307,7 +315,22 @@ func (r *moduleResolver) lookup(name string, pos ast.Pos, typ bool) string {
 		}
 		r.fail(pos, "module %s has no exported name %s", target.module.Path, member)
 	}
-	if resolved := own[name]; resolved != "" {
+	resolved := own[name]
+	if len(r.direct) != 0 && !strings.HasPrefix(name, "_") {
+		for _, source := range r.direct {
+			table := source.values
+			if typ {
+				table = source.types
+			}
+			if member := table[name]; member != "" {
+				if resolved != "" && resolved != member || implicit[name] != "" {
+					r.fail(pos, "ambiguous unqualified name %s; import the Go package with an alias", name)
+				}
+				resolved = member
+			}
+		}
+	}
+	if resolved != "" {
 		return resolved
 	}
 	if resolved := implicit[name]; resolved != "" {
@@ -558,7 +581,7 @@ func (r *moduleResolver) law(name string, pos ast.Pos) string {
 
 func (r *moduleResolver) tactic(t ast.Tactic, ts, vs map[string]bool) {
 	switch t := t.(type) {
-	case *ast.TRefl, *ast.TAbsurd, *ast.TSample:
+	case *ast.TRefl, *ast.TAbsurd, *ast.TSample, *ast.TAuto:
 	case *ast.TMatch:
 		if t.Scrut != nil {
 			t.Scrut = r.expr(t.Scrut, ts, vs)

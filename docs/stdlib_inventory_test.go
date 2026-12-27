@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/reoring/go4t/ast"
+	"github.com/reoring/go4t/modules"
 	"github.com/reoring/go4t/parser"
 	"github.com/reoring/go4t/std"
 )
@@ -169,8 +170,30 @@ func TestStdlibInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Opaque Go handles cannot expose a structural Debug instance. Check
+	// the actual loader metadata rather than exempting names by convention.
 	for name := range typeNames {
-		if !debugInstances[name] {
+		if debugInstances[name] {
+			continue
+		}
+		module, typ, _ := strings.Cut(name, ".")
+		importPath := "std/" + module
+		dir := t.TempDir()
+		src := fmt.Sprintf("package inventory\nimport %q\n", importPath)
+		if err := os.WriteFile(path.Join(dir, "inventory.gt"), []byte(src), 0600); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := modules.Load([]string{dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		opaque := false
+		for _, m := range loaded {
+			if m.ImportPath == importPath {
+				_, opaque = m.ForeignHandleKeys[typ]
+			}
+		}
+		if !opaque {
 			t.Errorf("%s: missing derived or explicit Debug instance", name)
 		}
 	}

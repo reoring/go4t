@@ -62,6 +62,44 @@ differ. Missing or unparsable entries are regenerated, and cache write failures
 do not prevent compilation. `GO4T_TRACE=1` reports per-package cache hits,
 misses, disabled caching, and cache errors on stderr.
 
+## Keep production code in Go
+
+Run from a trusted checkout with a Go toolchain. No generated files or go4t
+runtime dependencies are needed in the target. Put `//go4t:verify` immediately
+above each Go function to expose to a law, including unexported functions.
+See [the Go source](../examples/direct-go/policy/decision.go) and
+[its sidecar](../examples/direct-go/check.gt). Only `check` binds relative
+`go:./policy` and `go:../policy` imports from the importing file's directory.
+Without an alias the annotated names are available unqualified; with an
+alias use `alias.name`. Use `proof { auto }` for bounded search; the optional
+Z3 fallback and [trust boundary](laws-trust.md) apply.
+
+```sh
+go4t analyze ./...
+go4t check ./...
+go4t verify --base origin/main --head HEAD
+go4t verify --base HEAD --func decide --engine finite --ints -1:10
+go4t explore ./... --invariant safe
+```
+
+`analyze` reports extractability, including unmarked functions. Recursive
+`check` reports bare extractions separately: an annotation alone proves no
+law. `explore` selects machines by `initial` and `step`. Recursive package
+discovery skips nested modules, hidden directories, vendor, testdata and
+generated directories. Run separately in each module.
+
+`verify --base` needs no annotations. Omit `--head` for current files,
+including nonignored untracked Go sources. Select a subtree or `.` for one
+package. Results are JSON lines with directory and function; added, removed
+and unsupported declarations do not pass. The scope is the selected active
+build and package-local dependencies, not downstream integration or all
+architectures. `--func` restricts this claim to one spelling. The default
+uses SMT for supported scalar changes when Z3 is available, finite comparison
+otherwise. Explicit finite domains select the finite engine. No successful
+exit on empty selection, a bound, missing domain or an inconclusive result.
+Input and output record fields are matched by their exported spelling;
+same-package wrappers can read private fields without unsafe operations.
+
 ## Checking a refactoring
 
 Work with **trusted, pure, terminating code**. The driver builds in a temporary
@@ -83,12 +121,20 @@ containing package, respecting build tags; tests are excluded. `extract`
 uses the typed bodies, preserves lexical binding and tuple assignment order,
 and turns joins into local continuations. It accepts bool, int64, string,
 named value records, field reads, local assignments, branches, switches,
-early returns and supported local calls. Loops, recursion, pointers, channels,
-goroutines, foreign calls and reads of mutable globals are rejected. Check
+early returns and supported local calls. It accepts `int` on 64-bit targets,
+resolved scalar constants, `strings.EqualFold`, `strings.TrimSpace` and
+`time.Time` observations (`Before`, `IsZero`, `Add`). Unrepresented input
+fields must be unobserved; projected records cannot be returned or compared.
+Loops, recursion, pointer access, channels, goroutines, other foreign calls
+and reads of mutable globals are rejected. Check
 the emitted names: initial capitals are lowered and collisions renamed.
 
-`verify` takes an importable, self-contained Go package (standard library
-and embedded go4t runtime available; no cgo, assembly or external modules).
+`verify` takes an importable Go package. For an application with unrelated
+third-party imports, the driver can isolate typed declarations of a supported
+decision, keeping the original Go function bodies. The isolated program must
+still build with only the standard library and embedded go4t runtime. No cgo
+or assembly. An eligible extraction does not imply an enumerable domain:
+in particular, native times need an application-side comparison fixture.
 `--func` is the exact Go name, including private names; `--candidate` defaults
 to that spelling with the first letter capitalized for the Go export. Supply
 the actual mirror name if the export has an `Fn` suffix. One return value only.

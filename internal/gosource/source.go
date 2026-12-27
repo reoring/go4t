@@ -4,6 +4,7 @@ package gosource
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,10 @@ import (
 	"slices"
 	"strings"
 )
+
+// ErrNoFiles distinguishes a directory excluded by the current build from
+// a broken package. Explicit extraction still treats either as an error.
+var ErrNoFiles = errors.New("no Go source selected by the current build")
 
 // Package contains metadata for the active, non-test build of one package.
 type Package struct {
@@ -49,7 +54,13 @@ func Select(path string) (Package, error) {
 		data, err = cmd.Output()
 	}
 	if exit, ok := err.(*exec.ExitError); ok {
-		return Package{}, fmt.Errorf("go list %s: %s", dir, strings.TrimSpace(string(exit.Stderr)))
+		msg := strings.TrimSpace(string(exit.Stderr))
+		// go list emits no package JSON when every file is build-constrained.
+		if abs, err := filepath.Abs(dir); err == nil && !strings.Contains(msg, "\n") &&
+			strings.HasSuffix(msg, "build constraints exclude all Go files in "+abs) {
+			return Package{}, fmt.Errorf("%s: %w", dir, ErrNoFiles)
+		}
+		return Package{}, fmt.Errorf("go list %s: %s", dir, msg)
 	}
 	if err != nil {
 		return Package{}, err
@@ -62,7 +73,7 @@ func Select(path string) (Package, error) {
 		return Package{}, fmt.Errorf("%s: unsupported cgo package", dir)
 	}
 	if len(p.GoFiles) == 0 {
-		return Package{}, fmt.Errorf("%s: no Go source selected by the current build", dir)
+		return Package{}, fmt.Errorf("%s: %w", dir, ErrNoFiles)
 	}
 	if file != "" && !slices.Contains(p.GoFiles, file) {
 		return Package{}, fmt.Errorf("%s: not selected by the current Go build", path)

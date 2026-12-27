@@ -48,7 +48,7 @@ type assumption struct {
 type evaluator struct {
 	p                 *types.Program
 	ctors             map[string]*types.Ctor
-	trustedModules    map[string]bool
+	trustedModules    map[string]string
 	listFunctions     map[string]string
 	listFunctor       *dictionary
 	fuel, nextID      int
@@ -67,10 +67,10 @@ type evaluator struct {
 }
 
 func newEvaluator(p *types.Program) *evaluator {
-	e := &evaluator{p: p, fuel: StepLimit, ctors: make(map[string]*types.Ctor), solutions: make(map[int]*term), trustedModules: make(map[string]bool)}
+	e := &evaluator{p: p, fuel: StepLimit, ctors: make(map[string]*types.Ctor), solutions: make(map[int]*term), trustedModules: make(map[string]string)}
 	for _, module := range p.Modules {
-		if module.ImportPath == "std/prelude" || module.ImportPath == "std/string" || module.ImportPath == "std/map" {
-			e.trustedModules[module.Path] = true
+		if module.ImportPath == "std/prelude" || module.ImportPath == "std/string" || module.ImportPath == "std/map" || module.ImportPath == "std/timepoint" {
+			e.trustedModules[module.Path] = module.ImportPath
 		}
 	}
 	for _, data := range p.DataTypes {

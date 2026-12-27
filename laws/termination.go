@@ -2,6 +2,7 @@ package laws
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/reoring/go4t/ast"
 	"github.com/reoring/go4t/types"
@@ -187,6 +188,44 @@ func (c *terminationChecker) node(decl ast.Node, name string, params []ast.Param
 	n := &terminationNode{decl: decl, name: name, params: params, block: block, expr: expr, captured: env, dicts: dicts}
 	c.nodes = append(c.nodes, n)
 	return n
+}
+
+// Both the dependency scan and the evaluator check the declaration, not just
+// the Go symbol. A user extern naming the same runtime function is not trusted.
+func (e *evaluator) trustedExtern(f *types.FuncInfo) bool {
+	ref := f.Decl.Extern
+	owner := primitiveOwner(ref)
+	if owner == "" || e.trustedModules[e.p.Owners[f.Name]] != owner {
+		return false
+	}
+	sig := f.Scheme.Type
+	matches := func(name string, result types.Type, params ...types.Type) bool {
+		return e.sourceName(f.Name) == name && len(f.Scheme.TParams) == 0 &&
+			sig.Ret == result && slices.Equal(sig.Params, params)
+	}
+	if ref.Name == "EqualFold" {
+		return matches("equalFold", types.Bool, types.String, types.String)
+	}
+	if owner != "std/timepoint" {
+		return true
+	}
+	if len(sig.Params) == 0 {
+		return false
+	}
+	instant, ok := sig.Params[0].(*types.TCon)
+	if !ok || e.p.Owners[instant.Name] != e.p.Owners[f.Name] || e.sourceName(instant.Name) != "Instant" ||
+		e.p.ForeignHandleKeys[instant.Name] != (ast.ForeignHandle{PackagePath: "time", TypeName: "Time"}) {
+		return false
+	}
+	switch ref.Name {
+	case "TimeBefore":
+		return matches("before", types.Bool, instant, instant)
+	case "TimeIsZero":
+		return matches("isZero", types.Bool, instant)
+	case "TimeAdd":
+		return matches("add", instant, instant, types.Int)
+	}
+	return false
 }
 
 func (c *terminationChecker) function(name string, dicts []*dictionary) *terminationNode {

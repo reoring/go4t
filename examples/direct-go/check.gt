@@ -1,0 +1,15 @@
+package checks
+
+import "go:./policy"
+
+law revokedNeverPublishes(ready Bool, confirmed Bool) {
+  canPublish(ready, true, confirmed) == false
+} proof {
+  auto
+}
+
+law publishingRequiresConfirmation(ready Bool, revoked Bool, confirmed Bool) {
+  canPublish(ready, revoked, confirmed) == (ready && !revoked && confirmed)
+} proof {
+  auto
+}

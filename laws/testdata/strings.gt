@@ -16,6 +16,10 @@ law foldWords() { string.words("  a\tb ") == ["a", "b"] }
 proof foldWords() { refl }
 law foldTrim() { string.trim("  é\n") == "é" }
 proof foldTrim() { refl }
+law foldEqualFold() {
+  (string.equalFold("Σ", "ς"), (string.equalFold("ß", "SS"), string.equalFold("İ", "i"))) == (true, (false, false))
+}
+proof foldEqualFold() { refl }
 law foldToUpper() { string.toUpper("éa") == "ÉA" }
 proof foldToUpper() { refl }
 law foldToLower() { string.toLower("ÉA") == "éa" }

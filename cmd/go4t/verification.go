@@ -23,6 +23,7 @@ import (
 )
 
 type verificationOptions struct {
+	formula                                                                               *verify.Formula // already translated when auto chose the SMT engine
 	command, input, against, function, candidate, invariant, output, engine, replay, test string
 	domain                                                                                verify.Domain
 	limits                                                                                verify.Limits
@@ -30,6 +31,7 @@ type verificationOptions struct {
 
 func runVerification(command string, args []string) error {
 	o := verificationOptions{command: command}
+	var base, head string
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	switch command {
@@ -37,7 +39,9 @@ func runVerification(command string, args []string) error {
 		flags.StringVar(&o.function, "func", "", "Go function")
 		flags.StringVar(&o.output, "o", "", "new .gt file")
 	case "verify":
-		flags.StringVar(&o.function, "func", "decide", "Go function")
+		flags.StringVar(&o.function, "func", "", "Go function")
+		flags.StringVar(&base, "base", "", "base revision")
+		flags.StringVar(&head, "head", "", "candidate revision (default: working tree)")
 		flags.StringVar(&o.candidate, "candidate", "", "go4t function")
 		flags.StringVar(&o.against, "against", "", "Go package directory or file")
 		flags.StringVar(&o.engine, "engine", "finite", "finite or smt")
@@ -79,10 +83,39 @@ func runVerification(command string, args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("%s: %w", command, err)
 	}
-	if flags.NArg() != 1 {
+	if base != "" {
+		if flags.NArg() > 1 || o.against != "" || o.candidate != "" || o.limits.Timeout <= 0 ||
+			(o.function != "" && !validName(o.function)) {
+			return errors.New(usage)
+		}
+		o.input = "./..."
+		if flags.NArg() == 1 {
+			o.input = flags.Arg(0)
+		}
+		explicit := false
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == "engine" {
+				explicit = true
+			}
+		})
+		if !explicit && o.domain.Ints == nil && o.domain.Strings == nil {
+			o.engine = "auto"
+		}
+		if o.engine != "auto" && o.engine != "finite" && o.engine != "smt" {
+			return errors.New("expected --engine auto, finite or smt")
+		}
+		if o.engine != "finite" && (o.domain.Ints != nil || o.domain.Strings != nil) {
+			return errors.New("finite domains require --engine finite")
+		}
+		return o.compareRevisions(base, head)
+	}
+	if flags.NArg() != 1 || head != "" {
 		return errors.New(usage)
 	}
 	o.input = flags.Arg(0)
+	if command == "verify" && o.function == "" {
+		o.function = "decide"
+	}
 	if command != "explore" && !validName(o.function) {
 		return errors.New("expected --func GoIdentifier")
 	}
@@ -139,6 +172,17 @@ func (o verificationOptions) extract() error {
 	if err != nil {
 		return fmt.Errorf("UNSUPPORTED: %w", err)
 	}
+	if err := checkExtraction(src, false); err != nil {
+		return err
+	}
+	if o.output == "" {
+		_, err = os.Stdout.Write(src)
+		return err
+	}
+	return writeNew(o.output, src)
+}
+
+func checkExtraction(src []byte, fullTypes bool) error {
 	file, err := parser.Parse(string(src))
 	if err != nil {
 		return fmt.Errorf("extracted program: %w", err)
@@ -148,14 +192,10 @@ func (o verificationOptions) extract() error {
 	if err != nil {
 		return err
 	}
-	if _, err := checkFiles(files, false); err != nil {
+	if _, err := checkFiles(files, fullTypes); err != nil {
 		return fmt.Errorf("extracted program: %w", err)
 	}
-	if o.output == "" {
-		_, err = os.Stdout.Write(src)
-		return err
-	}
-	return writeNew(o.output, src)
+	return nil
 }
 
 func writeNew(name string, data []byte) error {

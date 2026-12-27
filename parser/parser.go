@@ -684,6 +684,9 @@ func (p *Parser) tactic() (tactic ast.Tactic) {
 	case p.isK("refl"):
 		p.next()
 		return &ast.TRefl{Pos: pos}
+	case p.is(lexer.Ident, "auto"):
+		p.next()
+		return &ast.TAuto{Pos: pos}
 	case p.is(lexer.Ident, "absurd"):
 		p.next()
 		return &ast.TAbsurd{Pos: pos}

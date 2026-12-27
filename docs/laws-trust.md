@@ -20,7 +20,7 @@ left side and the right side at run time yields the same value.
 | 3 | Order decisions | A comparison is decided only by the total-order closure of assumed facts, or after it is shown wrap-free by interval analysis over the integers ([ADR 0012](adr/0012-law-preconditions-and-order-reasoning.md)) | `laws/order.go`, `laws/requires.go` |
 | 4 | Termination check | Every function a law can reach, and every self-`rewrite`, decreases a pattern-bound structural subterm; law-to-law `rewrite` cycles are rejected | `laws/termination.go` |
 | 5 | Taint analysis | No law reaches `IO`, an untrusted `extern`, `Float` arithmetic, or `/` `%` with a non-literal divisor | `laws/termination.go` |
-| 6 | Extern whitelist | The 10 prelude primitives and 32 `std/string` primitives are pure, total, and are folded by calling the real `rt` implementation, only when every argument is a constant | `laws/primitives.go`, `laws/strings.go` |
+| 6 | Extern whitelist | The 10 prelude primitives and 33 `std/string` primitives (including Go Unicode `EqualFold`) fold on constants. Native `time.Time` observations stay symbolic: no assumption about wall vs monotonic order. | `laws/primitives.go`, `laws/strings.go`, `rt/timepoint.go` |
 | 7 | `std/map` model | The 13 map externs behave as the symbolic model says, for comparators that identify `compare(a, b) == EQ` with `a == b` (prelude Int/String/Bool, derived `Ord`, tuples of those) | `laws/mapterm.go`, [ADR 0002](adr/0002-laws-map-and-diagnostics.md) |
 | 8 | `std/list` models | The structural equations used instead of unfolding 14 accumulator loops (`length`, `sum`, `product`, `count`, `reverse`, `zipWith`, `unzip`, `partition`, `flatten`, `intercalate`, `init`, `span`, `findIndex`, `indexed`) equal the run-time result for every input, Int wraparound included ([ADR 0014](adr/0014-structural-models-for-std-list.md)) | `laws/listterm.go` |
 | 9 | Tactics | `match`/`induction` cases are exhaustive; `rewrite` instantiates a proved law, checks its precondition, and replaces only alpha-equal occurrences; `if` assumes exactly the condition and its negation | `laws/laws.go`, `laws/rewrite.go`, `types/laws.go` |
@@ -31,6 +31,20 @@ left side and the right side at run time yields the same value.
 Trust in rows 6–8 is tied to the **owning standard-library declaration**, not
 to a name: a user function called `length`, or a user `extern` bound to the
 same Go symbol, gets none of it.
+
+`proof { auto }` tries checked lemmas and case splits. Only a whole scalar
+law may fall back to `laws/autosmt.go`. That path additionally trusts the
+translation and the `z3` executable on PATH. It checks a difference over
+Bool and signed 64-bit bit vectors; a precondition must also yield a model
+that independently satisfies it in the evaluator. It rejects calls, partial
+operators and unsupported dictionaries. Use explicit proof tactics to keep
+the solver out of a proof and its lemma dependencies.
+
+A relative Go source law is about the extracted value function. Its
+correspondence to Go depends on typed extraction, the selected build and
+library models. It does not prove a clock read was fresh or that production
+called that decision. Git comparisons execute the two original Go bodies;
+they do not compare two outputs of the extractor.
 
 ## 2. What is not trusted
 

@@ -79,6 +79,14 @@ specification's complexity, not the prover's.
 
 ## Writing less
 
+`proof { auto }` tries normalization, already checked local lemmas on
+type-compatible consecutive parameters, Boolean splits and constructor
+cases. It cannot invent a value for an opaque Go handle. If the entire
+proof is `auto`, a stuck scalar equation can also use an installed `z3`;
+nested tactics and exhausted searches do not take that path. See
+[what is trusted](laws-trust.md) and the [Go sidecar](../examples/direct-go/check.gt).
+Omitting a proof still means `refl`, not `auto`.
+
 - A law with no proof is checked by `refl`. `} proof { tactic }` after the body
   is an inline proof; the separate `proof name(x, y) { … }` form still exists.
 - Several `requires` clauses, one per line, mean their conjunction in order.

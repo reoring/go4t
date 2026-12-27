@@ -158,15 +158,23 @@ func (e *evaluator) unfoldMethod(method *ast.InstMethod, dicts []*dictionary, ar
 	return true
 }
 
-func primitive(ref *ast.ExternRef) bool {
+func primitiveOwner(ref *ast.ExternRef) string {
 	if ref.ImportPath != "github.com/reoring/go4t/rt" {
-		return false
+		return ""
 	}
 	switch ref.Name {
 	case "EqInt", "LtInt", "EqString", "LtString", "EqBool", "ShowInt", "ShowBool", "ShowString", "DebugString", "UnitValue":
-		return true
+		return "std/prelude"
+	case "TimeBefore", "TimeIsZero", "TimeAdd":
+		return "std/timepoint"
 	}
-	return stringPrimitive(ref.Name) || modeledMap(ref.Name)
+	if stringPrimitive(ref.Name) {
+		return "std/string"
+	}
+	if modeledMap(ref.Name) {
+		return "std/map"
+	}
+	return ""
 }
 
 func externError(ref *ast.ExternRef) error {
@@ -174,11 +182,16 @@ func externError(ref *ast.ExternRef) error {
 }
 
 func (e *evaluator) extern(ref *ast.ExternRef, args []*term) (*term, error) {
-	if !primitive(ref) {
+	owner := primitiveOwner(ref)
+	switch owner {
+	case "":
 		return nil, externError(ref)
-	}
-	if modeledMap(ref.Name) {
+	case "std/map":
 		return e.mapExtern(ref.Name, args)
+	case "std/timepoint":
+		// Congruence and branch assumptions only. No constructor, default
+		// value, or arithmetic model can stand in for a native instant.
+		return &term{kind: "primitive", name: "rt." + ref.Name, args: args}, nil
 	}
 	if ref.Name == "UnitValue" {
 		return &term{kind: "unit"}, nil
@@ -208,7 +221,7 @@ func (e *evaluator) extern(ref *ast.ExternRef, args []*term) (*term, error) {
 		}
 		return &term{kind: "primitive", name: "rt." + ref.Name, args: args}, nil
 	}
-	if stringPrimitive(ref.Name) {
+	if owner == "std/string" {
 		return e.stringExtern(ref.Name, args), nil
 	}
 	switch ref.Name {

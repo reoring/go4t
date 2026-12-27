@@ -13,7 +13,7 @@ func TestStringConstantFolding(t *testing.T) {
 	if errors := CheckProgram(p); errors != nil {
 		t.Fatal(errors)
 	}
-	count := 0
+	ev := newEvaluator(p)
 	for _, mod := range p.Modules {
 		if mod.ImportPath != "std/string" {
 			continue
@@ -24,8 +24,7 @@ func TestStringConstantFolding(t *testing.T) {
 				if !ok || f.Extern == nil {
 					continue
 				}
-				count++
-				if !primitive(f.Extern) {
+				if !ev.trustedExtern(p.Funcs[f.Name]) {
 					t.Errorf("missing string primitive %s", f.Extern.Name)
 				}
 				name := p.ModuleNames[f.Name]
@@ -35,9 +34,6 @@ func TestStringConstantFolding(t *testing.T) {
 				}
 			}
 		}
-	}
-	if count != 32 {
-		t.Fatalf("string extern inventory = %d, want 32", count)
 	}
 	// Concurrent compiler clients share the runtime's shape ABI, but not terms
 	// or evaluator state. Calls must restore the shape table before unlocking.

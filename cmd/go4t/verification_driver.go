@@ -18,6 +18,8 @@ import (
 
 	runtimefs "github.com/reoring/go4t"
 	"github.com/reoring/go4t/codegen"
+	"github.com/reoring/go4t/extract"
+	"github.com/reoring/go4t/internal/gobridge"
 	"github.com/reoring/go4t/internal/gosource"
 	"github.com/reoring/go4t/verify"
 	"github.com/reoring/go4t/verify/gosem"
@@ -63,7 +65,7 @@ func (o verificationOptions) evaluate() (verify.Report, error) {
 	if o.command == "explore" {
 		driver, err = o.explorationDriver(variants["Event"])
 	} else {
-		original, err = stageOriginal(module.dir, o.against, o.function, variants)
+		original, err = stageGo(module.dir, "original", o.against, o.function, variants)
 		if err == nil {
 			driver = o.comparisonDriver(variants)
 		}
@@ -71,6 +73,11 @@ func (o verificationOptions) evaluate() (verify.Report, error) {
 	if err != nil {
 		return report, err
 	}
+	return o.executeVerification(module, driver, variants, original, generated, exportName(o.candidate))
+}
+
+func (o verificationOptions) executeVerification(module buildModule, driver string, variants map[string][]string, original, generated map[string][]byte, right string) (verify.Report, error) {
+	var report verify.Report
 	if err := os.WriteFile(filepath.Join(module.dir, "main.go"), []byte(driver), 0o600); err != nil {
 		return report, err
 	}
@@ -82,13 +89,16 @@ func (o verificationOptions) evaluate() (verify.Report, error) {
 	}
 	var args []string
 	if o.engine == "smt" {
-		f, err := gosem.Difference(original, generated, o.function, exportName(o.candidate))
-		if err != nil {
-			return verify.Report{Verdict: verify.Unsupported, Reason: err.Error()}, nil
+		if o.formula == nil {
+			f, err := gosem.Difference(original, generated, o.function, right)
+			if err != nil {
+				return verify.Report{Verdict: verify.Unsupported, Reason: err.Error()}, nil
+			}
+			o.formula = &f
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), o.limits.Timeout)
 		defer cancel()
-		result := smt.Solve(ctx, f)
+		result := smt.Solve(ctx, *o.formula)
 		if result.Verdict != verify.Counterexample {
 			return result, nil
 		}
@@ -142,7 +152,7 @@ func writePackage(root, name string, sources map[string][]byte) error {
 	return emitModules(dir, sources)
 }
 
-func stageOriginal(root, path, name string, variants map[string][]string) (map[string][]byte, error) {
+func stageGo(root, slot, path, name string, variants map[string][]string) (map[string][]byte, error) {
 	pkg, err := gosource.Select(path)
 	if err != nil {
 		return nil, err
@@ -151,13 +161,32 @@ func stageOriginal(root, path, name string, variants map[string][]string) (map[s
 		return nil, errors.New("UNSUPPORTED: expected a pure Go package")
 	}
 	original := make(map[string][]byte, len(pkg.GoFiles))
-	structs := make(map[string]bool)
-	found := false
-	for _, file := range pkg.GoFiles {
-		data, err := os.ReadFile(filepath.Join(pkg.Dir, file))
+	// Revision comparisons require a closed pure body. Isolate it also for
+	// application packages whose unrelated dependencies aren't in the driver.
+	if variants == nil || slices.ContainsFunc(pkg.Imports, func(path string) bool {
+		first, _, _ := strings.Cut(path, "/")
+		return strings.Contains(first, ".") && !strings.HasPrefix(path, "github.com/reoring/go4t/rt")
+	}) {
+		loaded, err := extract.Load(path)
 		if err != nil {
 			return nil, err
 		}
+		original, err = loaded.Original(name)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		for _, file := range pkg.GoFiles {
+			data, err := os.ReadFile(filepath.Join(pkg.Dir, file))
+			if err != nil {
+				return nil, err
+			}
+			original[file] = data
+		}
+	}
+	structs := make(map[string]bool)
+	found := false
+	for file, data := range original {
 		f, err := parser.ParseFile(token.NewFileSet(), file, data, parser.SkipObjectResolution)
 		if err != nil {
 			return nil, err
@@ -175,7 +204,6 @@ func stageOriginal(root, path, name string, variants map[string][]string) (map[s
 				}
 			}
 		}
-		original[file] = data
 	}
 	if !found {
 		return nil, fmt.Errorf("no Go function %s in %s", name, path)
@@ -195,11 +223,21 @@ func stageOriginal(root, path, name string, variants map[string][]string) (map[s
 			variants["original."+key] = constructors
 		}
 	}
-	if err := writePackage(root, "original", original); err != nil {
+	if err := writePackage(root, slot, original); err != nil {
 		return nil, err
 	}
-	bridge := fmt.Sprintf("package %s\nvar Go4tReference = %s\n", pkg.Name, name)
-	if err := writeNew(filepath.Join(root, "original", "go4t_reference.go"), []byte(bridge)); err != nil {
+	bridge, err := gobridge.Source(original, name)
+	if err != nil && !errors.Is(err, gobridge.ErrUnsupported) {
+		return nil, err
+	}
+	// The mirror's sealed sums and int enums already have an explicit ABI.
+	if err != nil || len(variants) != 0 {
+		if variants == nil {
+			return nil, fmt.Errorf("unsupported Go comparison signature: %w", err)
+		}
+		bridge = []byte(fmt.Sprintf("package %s\nvar Go4tReference = %s\n", pkg.Name, name))
+	}
+	if err := writeNew(filepath.Join(root, slot, "go4t_reference.go"), bridge); err != nil {
 		return nil, err
 	}
 	return original, nil
@@ -241,7 +279,7 @@ const driverHead = `package main
 import (
  "os"
  "encoding/json"
- "go4trun/candidate"
+ candidate "go4trun/candidate"
  "github.com/reoring/go4t/verify"
 )
 `

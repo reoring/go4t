@@ -126,7 +126,7 @@ func lawParams(params []ast.Param, types []Type) *locals {
 
 func (b *bodyChecker) tactic(t ast.Tactic, env *locals, proof *ProofInfo) {
 	switch t := t.(type) {
-	case *ast.TRefl, *ast.TAbsurd:
+	case *ast.TRefl, *ast.TAuto, *ast.TAbsurd:
 	case *ast.TSample:
 		if proof.Decl.Body != t {
 			fail(t.Pos, "sample must be the whole proof body")
