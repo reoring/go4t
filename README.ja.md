@@ -2,10 +2,54 @@
 
 [English](README.md)
 
-go4t は、通常の Go にコンパイルされる小さなプログラミング言語です。
-reconciler の判断、認可のチェック、料金ルールなど、
-*すべてのケースを正しく扱うこと*が重要な部分を書きます。
-go4t には、Go にはない次の 3 つがあります。
+go4t は、Go の検証ツールであり、通常の Go にコンパイルできる小さな言語です。
+**製品コードは Go のままでも使えます。** 変更前後の返り値を比較し、Go 関数が
+満たすべき法則を証明し、API 呼び出しの間に古くなった判断を検出できます。
+検証のためにアプリケーションを go4t ランタイムに依存させる必要はありません。
+
+## 既存の Go プログラムを検証する
+
+| 確かめたいこと | コマンド | 検査する範囲 |
+| --- | --- | --- |
+| どの関数を抽出できるか | `go4t analyze ./...` | 抽出できる関数と未対応の関数を一覧にします。証明ではありません。 |
+| 判断が仕様を満たすか | `go4t check ./...` | [注釈を付けた Go 関数](examples/direct-go/policy/decision.go)や go4t のコードについて法則を検査します。注釈だけでは抽出の確認にとどまります。 |
+| 変更で返り値が変わったか | `go4t verify --base HEAD` | HEAD と作業ツリーの変更関数を比較します。注釈は不要です。コミット間なら `--base origin/main --head HEAD` を指定します。 |
+| 前に観測した事実をまだ使えるか | `go4t freshness policy.gt --go . --func Reconcile` | 途中の呼び出しで何が変わり得るかを宣言し、関数内の各経路を検査します。 |
+| どのイベント順序で安全条件が破れるか | `go4t explore ./...` | モデルの到達可能状態を探索し、違反があれば最短のイベント列を返します。 |
+
+`verify` が比較するのは返り値で、副作用は含みません。`PROVED` は対応する範囲での証明、
+`EXHAUSTIVE` は宣言した入力領域・解析経路・到達可能状態の網羅を表します。
+探索の打ち切り、未対応、判定不能は検証成功になりません。入力範囲の指定、任意の
+Z3 連携、移植時の `extract` と `verify --against` は [CLI リファレンス](docs/cli.md#keep-production-code-in-go)を参照してください。
+
+### 判断が正しくても、根拠が古いことがある
+
+休止期限に達したら接続を開かず、休止処理に入る Gate を考えます。
+[修正前の Go](examples/freshness/before/gate.go) は起動要求を問い合わせる**前**に時計を読みます。
+期限の 1 ns 前に問い合わせを始め、期限ちょうどに応答が返ると、先ほどの「まだ期限前」
+という判断で `Open` を選んでしまいます。[修正後](examples/freshness/after/gate.go) は
+問い合わせの**後**に時計を読み、`Drain` を選びます。
+
+Go 1.22 以上を PATH に入れ、このリポジトリのルートで実行します。
+`@latest` は最新のタグを選ぶため、開発版のコマンドが含まれないことがあります。
+
+```sh
+go build -o ./go4t ./cmd/go4t
+./go4t check examples/direct-go/...
+./go4t freshness examples/freshness/deadline.gt --go examples/freshness/after --func Reconcile --against examples/freshness/before
+./go4t explore examples/verified-time --invariant safe
+```
+
+比較結果は修正前が `before.verdict: COUNTEREXAMPLE`、修正後が `verdict: EXHAUSTIVE` です。
+[ポリシー](examples/freshness/deadline.gt)では、時計は進んでも期限は固定です。
+「期限切れ」はその後も成り立ちますが、**「まだ期限前」は成り立たなくなります**。
+呼び出し順序は Go から読み取り、同じ対象に対して各 API が変え得る事実は人が宣言します。
+検査は呼び出し時点までです。送信が間に合っても受理が間に合うとは限らないことを、
+[時間モデル](examples/verified-time/time.gt)で別に検証しています。
+
+## go4t で判断を書く
+
+判断そのものを go4t で書くと、コンパイラが次の 3 つを検査します。
 
 1. **状態をデータで表す。** 値は名前の付いたケースのいずれかです
    (`NoTtl | InvalidTtl | TtlNanos(Int)`)。
@@ -24,7 +68,7 @@ go4t には、Go にはない次の 3 つがあります。
 (`import "go:net/http"`)。
 プログラム全体を go4t で書いても、Go プログラムを残して関数を 1 つだけ移してもかまいません。
 
-## 2 分で試す
+### 言語を 2 分で試す
 
 PATH に **Go 1.22 以上**が必要です。
 
@@ -197,8 +241,8 @@ func main() IO[Unit] {
 
 ## Go プログラムへの組み込み方
 
-どこまで移すかは選べます。次の 3 つの構成には、いずれも実行できる例があり、
-同じ決定ロジックを共有しています。
+まずは Go のまま[別ファイルに法則を書く](examples/direct-go/check.gt)だけで始められます。
+Go を生成する場合も、どこまで移すかは選べます。
 
 | 構成 | Go に残す部分 | go4t が担当する部分 | 例 |
 | --- | --- | --- | --- |
@@ -274,6 +318,8 @@ func main() IO[Unit] { ioPure(unit()) }
 
 証明は `refl`、コンストラクタの `match`、ガードの `if`、`rewrite`、
 `induction` を組み合わせて書きます。
+`proof { auto }` は証明済みの補題や場合分けを試し、対応するスカラー式では
+必要に応じて Z3 も使います。
 証明済みの法則から実行時コードは生成されません。
 法則は一階のデータ (直和型、レコード、リスト、マップ、`Int`、`String` など) と、
 それらを扱う純粋関数を対象とします。I/O は対象外です。
@@ -293,6 +339,13 @@ func main() IO[Unit] { ioPure(unit()) }
 
 ## 使われてきた場所
 
+- **既存の Go 関数。** AppThrust から選んだ判断関数 10 件のうち 9 件を自動抽出し、
+  生成 Go と元の Go の返り値が計 13,390 入力で一致しました。7 件は手書きの変換なしで
+  CLI から比較でき、2 件はアプリケーション側に比較用のコードが必要でした。
+  残る 1 件は外部メソッドが未対応でした。controller 全体の同値性を証明したわけではありません。
+- **controller のモデル。** [状態遷移の例](examples/verified-lifecycle/lifecycle.gt)では、
+  再起動・応答消失・許可撤回を検証します。[呼び出し削減の例](examples/verified-refinement/refinement.gt)では、
+  同じスナップショットを読める場合だけ重複する読み取りを省き、SQL の前後の許可確認は残します。
 - **Kubernetes controller。** AppThrust プラットフォームで本番利用されている
   controller を 2 つ移植しました。元の Go のテストを正しさの基準として残しています
   ([approval-controller](examples/approval-controller)、
@@ -343,8 +396,8 @@ func main() IO[Unit] { ioPure(unit()) }
   文法、標準ライブラリ、Go ABI は、上記の移植に使える程度に安定しており、
   [SPEC.md](SPEC.md) に記述しています。ただし、リリース間で変わる可能性があります。
   既知の制限は [SPEC §9](SPEC.md#9-known-limitations) にあります。
-- **Go の代替ではありません。** Go プログラムは残し、利点のある部分を移してください。
-  法則は I/O について何も保証しません。
+- **Go や結合試験の代替ではありません。** 法則が検査するのは純粋な判断です。
+  API が最新の値を返したことや、操作の成功までは保証しません。
 - **証明支援系ではありません。** 法則は一階のデータについての等式検査器で、
   使える証明戦術は固定されています。
 - **エフェクトシステムの研究言語ではありません。** 作用の型は `IO` の 1 つです。

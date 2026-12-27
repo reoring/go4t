@@ -2,10 +2,58 @@
 
 [日本語](README.ja.md)
 
-go4t is a small programming language that compiles to ordinary Go. You write
-the parts of a program where *getting every case right* matters — a
-reconciler's decision, an authorization gate, a pricing rule — and go4t gives
-you three things Go does not:
+go4t is a verification tool for Go and a small language that compiles to Go.
+**You can keep your production code in Go.** Compare two revisions, check a
+rule against a Go function, or find a decision that went stale during an API
+call. None of these requires linking go4t into your application.
+
+## Check an existing Go program
+
+| Question | Command | What a passing result covers |
+| --- | --- | --- |
+| Which functions can I check? | `go4t analyze ./...` | Lists extractable and unsupported Go functions. Not a proof. |
+| Does a decision satisfy a rule? | `go4t check ./...` | Checks laws over [annotated Go functions](examples/direct-go/policy/decision.go) and go4t code. An annotation alone only requests extraction. |
+| Did a refactor change the answer? | `go4t verify --base HEAD` | Compares changed Go functions with the working tree. No annotations needed. Use `--base origin/main --head HEAD` for two commits. |
+| Can I still use an earlier observation? | `go4t freshness policy.gt --go . --func Reconcile` | Checks paths within one function under the declared effects of intervening calls. |
+| Can a sequence of events break an invariant? | `go4t explore ./...` | Searches reachable model states and returns a shortest violating event sequence if one exists. |
+
+`verify` compares return values, not side effects. `PROVED` means a proof
+in the supported fragment; `EXHAUSTIVE` means the declared domain, paths
+or reachable states were fully checked. A bound, an unsupported operation
+or an inconclusive search is not a successful verification. See the
+[CLI reference](docs/cli.md#keep-production-code-in-go) for input domains,
+optional Z3 support and `extract` / `verify --against` for Go-to-go4t ports.
+
+### A correct decision can use a stale fact
+
+A gate must drain at its deadline. The [original Go code](examples/freshness/before/gate.go)
+reads the clock **before** checking for a wake request. If that lookup starts
+1 ns before the deadline and returns exactly at it, the old answer still
+allows `Open`. The [revised code](examples/freshness/after/gate.go) reads the
+clock **after** the lookup and chooses `Drain`.
+
+Run these examples from this checkout with Go 1.22+ on PATH. `@latest`
+installs the latest tag, which may not include these commands.
+
+```sh
+go build -o ./go4t ./cmd/go4t
+./go4t check examples/direct-go/...
+./go4t freshness examples/freshness/deadline.gt --go examples/freshness/after --func Reconcile --against examples/freshness/before
+./go4t explore examples/verified-time --invariant safe
+```
+
+The comparison reports `before.verdict: COUNTEREXAMPLE` and
+`verdict: EXHAUSTIVE` for the revision. The [policy](examples/freshness/deadline.gt)
+says the clock can advance but the deadline is fixed. Once expired, it stays
+expired; **not yet expired** can become false. go4t reads the call order from
+Go, but you supply those assumptions for one logical resource. The check ends
+at call entry. The [timed model](examples/verified-time/time.gt) separately
+shows why a timely send does not guarantee timely acceptance.
+
+## Write a decision in go4t
+
+If you want the compiler to enforce the shape of the decision itself, go4t
+provides three features:
 
 1. **States as data.** A value is one of several named cases (`NoTtl |
    InvalidTtl | TtlNanos(Int)`), and a `match` that forgets a case is a
@@ -24,7 +72,7 @@ through bindings generated at build time (`import "go:net/http"`). You can
 write a whole program in go4t, or keep your Go program and move one function
 into it.
 
-## Try it in two minutes
+### Try the language in two minutes
 
 Requires **Go 1.22+** on PATH.
 
@@ -199,8 +247,8 @@ garbage it exits 1 with `invalid input: TimestampInvalid`. Nothing in
 
 ## How it fits into a Go program
 
-You choose how much to move. All three shapes have runnable examples and
-share the same decision code:
+Start with [laws beside existing Go](examples/direct-go/check.gt) and move
+nothing. If you want to generate Go, choose how much to move:
 
 | Shape | Go keeps | go4t owns | Example |
 | --- | --- | --- | --- |
@@ -274,7 +322,9 @@ func main() IO[Unit] { ioPure(unit()) }
 ```
 
 Proofs combine `refl`, constructor `match`, guard `if`, `rewrite` and
-`induction`. Proved laws generate no runtime code. Laws cover first-order
+`induction`. `proof { auto }` tries checked lemmas and case splits, with an
+optional Z3 fallback for supported scalar equations. Proved laws generate no
+runtime code. Laws cover first-order
 data (sums, records, lists, maps, `Int`, `String`, …) and the pure functions
 over them; they do not cover I/O, and an equation that depends on an opaque
 Go function can only be *sampled* (`sample(N)`), which `go4t test` runs
@@ -293,6 +343,15 @@ is in [docs/laws-trust.md](docs/laws-trust.md); worked examples are in
 
 ## Where it has been used
 
+- **Existing Go decisions.** In a trial on ten selected AppThrust functions,
+  nine extracted automatically. The generated Go agreed with the originals
+  on 13,390 inputs. Seven ran through the CLI without handwritten adapters;
+  two needed application-side fixtures. The tenth called an unsupported
+  external method. This measures the selected functions, not whole controllers.
+- **Controller models.** The [lifecycle example](examples/verified-lifecycle/lifecycle.gt)
+  checks restart, lost replies and revocation. The [refinement example](examples/verified-refinement/refinement.gt)
+  saves a redundant read under a stable snapshot while preserving both grant
+  checks across a SQL operation.
 - **Kubernetes controllers.** Two production controllers from the AppThrust
   platform were ported with their original Go tests kept as the oracle
   ([approval-controller](examples/approval-controller),
@@ -340,8 +399,8 @@ exact `>=`/`>` boundaries on deadlines, "a full zone is never chosen",
   and Go ABI are stable enough for the ports above and are written down in
   [SPEC.md](SPEC.md), but they can still change between releases. Known
   limits: [SPEC §9](SPEC.md#9-known-limitations).
-- **Not a replacement for Go.** Keep your Go program and move the parts that
-  benefit; laws say nothing about I/O.
+- **Not a replacement for Go or integration tests.** Laws check pure decisions.
+  They do not establish that an API returned fresh data or an effect succeeded.
 - **Not a proof assistant.** Laws are an equational checker over first-order
   data with a fixed set of tactics.
 - **Not an effect-system research language.** There is one effect type, `IO`.
