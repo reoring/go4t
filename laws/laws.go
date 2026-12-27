@@ -24,9 +24,20 @@ type lawGoal struct {
 	Requires ast.Expr
 }
 
-// StepLimit bounds normalization and proof traversal. Exhaustion is an error,
-// never evidence of equality, even after the termination check succeeds.
+// StepLimit bounds each proof path, including all its ancestors. Exhaustion
+// is an error, never evidence of equality. Sibling cases may reuse the fuel
+// available at a split, up to a total of ten paths' worth per law.
 const StepLimit = 10000
+
+const proofLimit = 10 * StepLimit
+
+// Checking one constructor should not consume another constructor's path
+// budget. Charge the reserve only for actual work, including nested splits.
+func (e *evaluator) nextBranch(atSplit int) {
+	refill := min(atSplit-e.fuel, e.branchFuel)
+	e.fuel += refill
+	e.branchFuel -= refill
+}
 
 // CheckProgram verifies proofs and validates sampled laws, including imports.
 // It returns positioned failures; accepted samples are never proof evidence.
@@ -113,6 +124,7 @@ func CheckProgram(p *types.Program) []*types.Error {
 		env, vars := e.proofEnvironment(law, proof)
 		err = e.assumePrecondition(law, env)
 		if err == nil {
+			e.branchFuel = proofLimit - StepLimit
 			err = e.prove(law, proof.Decl.Body, env, vars)
 		}
 		if err != nil {
@@ -330,7 +342,9 @@ func (e *evaluator) prove(law lawGoal, proof ast.Tactic, env *environment, vars 
 		if condition.kind == "bool" {
 			return fmt.Errorf("condition already decided")
 		}
+		atSplit := e.fuel
 		for i, arm := range []ast.Tactic{tactic.Then, tactic.Else} {
+			e.nextBranch(atSplit)
 			parent := e.assumptions
 			e.addAssumption(condition, i == 0)
 			err := e.prove(law, arm, env, vars)
@@ -348,12 +362,14 @@ func (e *evaluator) prove(law lawGoal, proof ast.Tactic, env *environment, vars 
 		if tactic.Bare {
 			arms = e.inductionArms(tactic, v.typ)
 		}
+		atSplit := e.fuel
 		for _, arm := range arms {
 			patterns := arm.Alts
 			if patterns == nil {
 				patterns = ast.Alternatives(arm.Pat)
 			}
 			for _, pattern := range patterns {
+				e.nextBranch(atSplit)
 				if handle := e.handlePattern(pattern); handle != "" {
 					return fmt.Errorf("cannot case-split opaque handle %s: a handle carries Go identity the checker cannot see", handle)
 				}

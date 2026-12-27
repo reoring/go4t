@@ -41,6 +41,7 @@ ADRs written in Japanese carry an English summary.
 | [0030](0030-extraction.md) | Extract a typed Go subset | Accepted |
 | [0031](0031-translation-validation.md) | Validate concrete Go translations | Accepted |
 | [0032](0032-refinement.md) | Observations, traces and cost | Accepted |
+| [0033](0033-proof-branch-fuel.md) | Bound individual proof paths and total work | Accepted |
 
 The [standard-library law reach report](../laws-std-reach.md) is a generated
 snapshot maintained by `laws/taint_reach_test.go`, not a decision record.

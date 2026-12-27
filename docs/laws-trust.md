@@ -43,6 +43,10 @@ same Go symbol, gets none of it.
 - **User `Eq` instances.** Law equality is definitional equality of normal
   forms, not a call to `==`.
 - **Fuel.** Running out of normalization steps is an error, never a proof.
+  [ADR 0033](adr/0033-proof-branch-fuel.md) bounds both branch depth in
+  evaluation steps and total proof work; a sibling never skips a check.
+- **Refactoring tools.** `extract`, `verify` and `explore` cannot close a
+  `law`. Their evidence and assumptions are [separate](cli.md#checking-a-refactoring).
 
 ## 3. What a proved law does not say
 

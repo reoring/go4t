@@ -5,6 +5,9 @@
 | Command | Purpose |
 | --- | --- |
 | `go4t check [--full-types] FILE.gt\|DIR...` | Load, type-check and verify laws/proofs; warnings do not fail; foreign ABI is not checked here. |
+| `go4t extract DIR --func NAME [-o NEW_FILE.gt]` | Extract a pure Go function and its local helpers. |
+| `go4t verify --against DIR FILE.gt\|DIR` | Compare executable return values on a finite domain or validate scalar Go via Z3. |
+| `go4t explore FILE.gt\|DIR --invariant NAME` | Check reachable states, reporting a shortest violating event path. |
 | `go4t build [--full-types] [-o FILE] FILE.gt\|DIR...` | Build an executable; retain generated Go sources beside the input. |
 | `go4t build [--full-types] --emit-go DIR [--package NAME] FILE.gt\|DIR...` | Emit Go sources only; package defaults to `main`. Other package names produce typed exports (§8.7). |
 | `go4t run [--full-types] FILE.gt\|DIR... [-- args...]` | Build and execute; inherits stdin; preserves exit status. |
@@ -58,6 +61,69 @@ Checking and building can have separate entries because their shim import paths
 differ. Missing or unparsable entries are regenerated, and cache write failures
 do not prevent compilation. `GO4T_TRACE=1` reports per-package cache hits,
 misses, disabled caching, and cache errors on stderr.
+
+## Checking a refactoring
+
+Work with **trusted, pure, terminating code**. The driver builds in a temporary
+module, not a sandbox. Running it can run Go package initializers. It compares
+return values, not side effects, transport retries, timing or observation
+freshness. Model significant effects as explicit trace values. Run `check`
+separately for proofs.
+
+```sh
+go4t extract ./controller --func decide -o original.gt
+go4t check simplified.gt
+go4t verify --against ./controller simplified.gt
+go4t verify --against ./controller --engine smt simplified.gt
+go4t explore examples/verified-lifecycle --invariant safe
+```
+
+Put the single target before or after the options. A Go file selects its
+containing package, respecting build tags; tests are excluded. `extract`
+uses the typed bodies, preserves lexical binding and tuple assignment order,
+and turns joins into local continuations. It accepts bool, int64, string,
+named value records, field reads, local assignments, branches, switches,
+early returns and supported local calls. Loops, recursion, pointers, channels,
+goroutines, foreign calls and reads of mutable globals are rejected. Check
+the emitted names: initial capitals are lowered and collisions renamed.
+
+`verify` takes an importable, self-contained Go package (standard library
+and embedded go4t runtime available; no cgo, assembly or external modules).
+`--func` is the exact Go name, including private names; `--candidate` defaults
+to that spelling with the first letter capitalized for the Go export. Supply
+the actual mirror name if the export has an `Fn` suffix. One return value only.
+
+- `--engine finite` (default): Bool, records and tuples by exact exported
+  field names, enums by zero-based `int` ordinal, nonrecursive sums by named
+  constructor struct and payload. Match the original ABI to §8.7. The domain
+  comes from the **candidate**, not extra original enum cases. Use inclusive
+  `--ints -3:7` (at most one million values) and repeat `--string` once per
+  distinct UTF-8 string for every such leaf. Missing domains are unsupported.
+  `--limit` defaults to one million calls per function; zero removes that cap.
+- `--engine smt`: put `z3` on PATH. The two build-checked Go sources, including
+  the generated wrapper, are translated independently of `extract` and `law`.
+  Only total scalar Bool and signed wrapping int64 operations, direct helpers,
+  conditionals and supported local bindings are modeled. Division, shifts,
+  recursion, global dependencies and foreign operations are not modeled.
+  No finite-domain flags. A satisfiable difference is replayed on both Go
+  functions; a nonreproducing witness or missing solver is `UNKNOWN`.
+- `explore` needs `initial() State`, `step(s State, e Event) State` and
+  `safe(s State) Bool` (or `--invariant NAME`). Use immutable comparable
+  records, enums, Bool, Int and String. `Event` must be a nullary enum.
+  `--states` defaults to 100000 (zero unlimited); `--depth` defaults to -1
+  (unlimited); zero checks only the initial state. Ties follow declaration order.
+- `--timeout` is a positive Go duration (default `30s`) for each execution
+  or solver invocation, excluding compilation. A cut frontier or execution
+  limit is `BOUNDED`, not proof. Only `EXHAUSTIVE` and `PROVED` exit zero.
+  Reports include `checked`, a reason when applicable, and witness `inputs`,
+  `want` / `got` or ordered `events`. `checked` counts completed pairs or
+  distinct states, not the number of assignments covered by an SMT proof.
+
+For a failing exploration, save stdout as JSON and use `--replay trace.json`.
+A safe replay is `TESTED` (nonzero), never a proof. `--save-test trace_test.go`
+writes a new Go regression test only on violation. Put it beside output from
+`go4t build --emit-go DIR --package candidate MODEL` in a Go module providing
+go4t. It fails on the violating prefix and passes after regeneration with a fix.
 
 ## Documentation tests
 

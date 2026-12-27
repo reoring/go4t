@@ -6,6 +6,9 @@ Commands run from the checkout root. Network-using examples are marked.
 
 | Example | Shows | Run |
 | --- | --- | --- |
+| [verified-lifecycle](verified-lifecycle/lifecycle.gt) | Induction over failures, stale observations and restart. Assumes authorization is fenced at each effect, not that Ready is instantly withdrawn. | `go4t check examples/verified-lifecycle && go4t explore examples/verified-lifecycle` |
+| [verified-projection](verified-projection/decide.gt) | Pod UID, runtime container and worker identity, exclusive proof deadline. Uses Kubernetes bindings (module download). | `go4t check examples/verified-projection` |
+| [verified-refinement](verified-refinement/refinement.gt) | Preserve ordered checkpoints and effects while saving a stable read; measure client method counts. | `cd examples/verified-refinement && go generate execute.go && go test .` |
 | [go-decision-template](go-decision-template) | Start here to adopt go4t in a Go repository: one decision in a `.gt` file behind a Go API, `//go:generate`, committed output, laws and a Go test. A copyable Go module. | `cd examples/go-decision-template && go generate ./... && go test ./...` |
 | [surface](surface) | The shorter spellings: record shorthand, constants, or-patterns, negative literal patterns, operator sections, an inline proof. | `go4t run examples/surface` |
 | [literals](literals) | Int literal forms and the leading-minus rule, with laws in every form; compiled by both compilers in the bootstrap. | `go4t run examples/literals` |

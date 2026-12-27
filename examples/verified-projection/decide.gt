@@ -1,0 +1,201 @@
+package projection
+
+import "std/list"
+import core "go:k8s.io/api/core/v1"
+import meta "go:k8s.io/apimachinery/pkg/apis/meta/v1"
+
+// The Worker reports its process identity independently of the Pod. A trusted
+// proof binds one instance of each to an exclusive deadline on the same clock
+// as now. These are snapshots; the laws do not establish that a read was fresh.
+type Worker = Worker{instanceID: String}
+
+type Proof = Proof{
+  podName: String,
+  podUID: String,
+  containerName: String,
+  containerID: String,
+  workerID: String,
+  expiresAt: Int
+}
+
+type Observation = Observation{
+  pod: core.Pod,
+  worker: Worker,
+  evidence: Proof,
+  now: Int
+}
+
+type Facts = Facts{
+  podSame: Bool,
+  containerSame: Bool,
+  workerSame: Bool,
+  proofFresh: Bool
+} deriving Eq, Debug
+
+type Action = KeepClosed | RequestOpen deriving Eq, Debug
+
+// Kubernetes identifies regular container statuses by name, not position.
+// A restart can preserve the name and Pod UID but changes the runtime ID.
+func _sameContainer(statuses List[core.ContainerStatus], expected Proof) Bool {
+  match list.find(statuses, func(s core.ContainerStatus) => s.name == expected.containerName) {
+    None => false
+    Some(s) => s.containerID == expected.containerID && s.containerID != ""
+  }
+}
+
+func project(o Observation) Facts {
+  let e = o.evidence
+  Facts{
+    podSame: o.pod.name == e.podName && o.pod.uID == e.podUID && o.pod.uID != "",
+    containerSame: _sameContainer(o.pod.status.containerStatuses, e),
+    workerSame: o.worker.instanceID == e.workerID && o.worker.instanceID != "",
+    proofFresh: o.now < e.expiresAt
+  }
+}
+
+func decide(f Facts) Action {
+  if f.proofFresh && f.podSame && f.workerSame && f.containerSame {
+    RequestOpen
+  } else {
+    KeepClosed
+  }
+}
+
+func requestsOpen(a Action) Bool {
+  match a {
+    KeepClosed => false
+    RequestOpen => true
+  }
+}
+
+// Vary just the status list, leaving the rest of the typed Pod arbitrary.
+func _withStatuses(o Observation, statuses List[core.ContainerStatus]) Observation {
+  o{pod: o.pod{status: o.pod.status{containerStatuses: statuses}}}
+}
+
+law sameNameStillChecksUID(o Observation) {
+  project(o{pod: o.pod{name: o.evidence.podName}}).podSame == (o.pod.uID == o.evidence.podUID && o.pod.uID != "")
+}
+
+law differentUIDCannotOpen(o Observation) {
+  (o.pod.uID != o.evidence.podUID && requestsOpen(decide(project(o)))) == false
+} proof {
+  if o.pod.uID != o.evidence.podUID {
+    if project(o).proofFresh {
+      if o.pod.name == o.evidence.podName {
+        refl
+      } else {
+        refl
+      }
+    } else {
+      refl
+    }
+  } else {
+    refl
+  }
+}
+
+law missingContainerCannotMatch(o Observation) {
+  project(_withStatuses(o, Nil)).containerSame == false
+}
+
+// A sidecar is irrelevant, even if its runtime ID happens to match. Once the
+// named status is reached, only its current ID counts, never a later entry.
+law selectNamedContainer(o Observation, s core.ContainerStatus, rest List[core.ContainerStatus]) {
+  project(_withStatuses(o, Cons(s, rest))).containerSame == (if s.name == o.evidence.containerName {
+    s.containerID == o.evidence.containerID && s.containerID != ""
+  } else {
+    project(_withStatuses(o, rest)).containerSame
+  })
+} proof {
+  if s.name == o.evidence.containerName {
+    refl
+  } else {
+    refl
+  }
+}
+
+law restartedContainerCannotOpen(o Observation, s core.ContainerStatus, rest List[core.ContainerStatus]) {
+  (s.containerID != o.evidence.containerID && requestsOpen(decide(project(_withStatuses(o, Cons(s{
+    name: o.evidence.containerName
+  }, rest)))))) == false
+} proof {
+  if s.containerID != o.evidence.containerID {
+    if project(o).proofFresh && project(o).podSame && project(o).workerSame {
+      refl
+    } else {
+      refl
+    }
+  } else {
+    refl
+  }
+}
+
+// No Pod or container details should be needed to reject a stale worker ID.
+law replacedWorkerLosesProof(o Observation) {
+  project(o{worker: Worker("new"), evidence: o.evidence{workerID: "old"}}).workerSame == false
+}
+
+law workerMismatchCannotOpen(o Observation) {
+  (o.worker.instanceID != o.evidence.workerID && requestsOpen(decide(project(o)))) == false
+} proof {
+  if o.worker.instanceID != o.evidence.workerID {
+    if project(o).proofFresh && project(o).podSame {
+      refl
+    } else {
+      refl
+    }
+  } else {
+    refl
+  }
+}
+
+law expiredProofCannotOpen(o Observation) {
+  (o.now >= o.evidence.expiresAt && requestsOpen(decide(project(o)))) == false
+} proof {
+  if o.now >= o.evidence.expiresAt {
+    refl
+  } else {
+    refl
+  }
+}
+
+law closedAtExpiry(o Observation) {
+  decide(project(o{now: o.evidence.expiresAt})) == KeepClosed
+}
+
+law timestampCannotAffectFacts(o Observation, t meta.Time) {
+  project(o{pod: o.pod{creationTimestamp: t}}) == project(o)
+}
+
+// An empty identity is not evidence, even when both sides are empty.
+law matchingIdentities(p core.Pod, s core.ContainerStatus, uid String, cid String, wid String, now Int, deadline Int) {
+  project(Observation{
+    pod: p{uID: uid, status: p.status{containerStatuses: [s{containerID: cid}]}},
+    worker: Worker(wid),
+    evidence: Proof(p.name, uid, s.name, cid, wid, deadline),
+    now: now
+  }) == Facts(uid != "", cid != "", wid != "", now < deadline)
+}
+
+law currentWorkerOpensBeforeExpiry(p core.Pod, s core.ContainerStatus, now Int, deadline Int) {
+  decide(project(Observation{
+    pod: p{
+      uID: "pod-1",
+      status: p.status{containerStatuses: [s{containerID: "runtime://1"}]}
+    },
+    worker: Worker("worker-1"),
+    evidence: Proof(p.name, "pod-1", s.name, "runtime://1", "worker-1", deadline),
+    now: now
+  })) == (if now < deadline {
+    RequestOpen
+  } else {
+    KeepClosed
+  })
+} proof {
+  if now < deadline {
+    refl
+  } else {
+    refl
+  }
+}

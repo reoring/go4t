@@ -7,7 +7,8 @@ Status: Accepted
 A law between two handwritten models does not check the transcription. A
 sample of executions does not establish induction. Putting a solver in the law
 checker would expand its trusted base without checking the generated program.
-Instead keep the checker unchanged and share only evidence contracts. The
+Instead keep the proof rules unchanged and share only evidence contracts.
+[0033](0033-proof-branch-fuel.md) adjusts resource accounting for wide proofs. The
 compiler owns CLI integration, isolated builds, witness replay and reporting.
 `verify/verify.go` defines results. Only PROVED and EXHAUSTIVE are successful
 verification exits; the latter is relative to the declared domain. A bound,

@@ -1,0 +1,330 @@
+package lifecycle
+
+// One request, bound to one grant, pod UID and deadline. Acknowledging SQL,
+// reaching its WAL position and committing the ledger are separate events.
+type SQLStage = PendingSQL | ExecutedSQL | DurableWAL deriving Eq, Debug
+
+type World = {
+  granted: Bool,
+  samePod: Bool,
+  unexpired: Bool,
+  sql: SQLStage,
+  committed: Bool,
+  open: Bool
+} deriving Debug
+
+type Phase = Idle | Preparing | Probing | Serving | Closing deriving Eq, Debug
+
+// Grant, pod and deadline checks in a snapshot may already be stale. A lost
+// acknowledgement is not evidence of failure, nor permission to advance.
+type Observation = Unseen | Authorized | CommitUnknown | CommitConfirmed | Unconfirmed | Confirmed | Denied deriving Eq, Debug
+
+type Status = NotReady | Ready deriving Eq, Debug
+
+// The action of this transition only, so even an idempotent retry is visible.
+type Action = Wait | ReadWorld | ExecuteSQL | VerifyWAL | CommitLedger | OpenConnection | PublishReady | CloseConnection deriving Debug
+
+type State = {
+  world: World,
+  observed: Observation,
+  phase: Phase,
+  status: Status,
+  action: Action
+} deriving Debug
+
+type Event = Observe | SQLSucceeded | WALReached | CommitSucceeded | CommitReplyLost | OpenSucceeded | OpenReplyLost | Retry | Publish | Revoke | ReplacePod | Expire | Restart | StaleObservation | Close deriving Debug
+
+func initial() State {
+  State(World(true, true, true, PendingSQL, false, false), Unseen, Idle, NotReady, Wait)
+}
+
+func _authorized(w World) Bool {
+  w.granted && w.samePod && w.unexpired
+}
+
+func _committed(w World) Bool {
+  w.committed && w.sql == DurableWAL
+}
+
+func _opened(w World) Bool {
+  _committed(w) && w.open
+}
+
+func _denied(w World) State {
+  let phase = if _opened(w) {
+    Closing
+  } else {
+    Idle
+  }
+  State(w, Denied, phase, NotReady, ReadWorld)
+}
+
+// The ledger can be read back after a lost reply or restart. The stale case
+// supplies an old positive grant and no reliable worker acknowledgement.
+func _observe(s State, stale Bool) State {
+  if !stale && !_authorized(s.world) {
+    _denied(s.world)
+  } else if _opened(s.world) {
+    if stale {
+      State(s.world, Unconfirmed, Probing, NotReady, ReadWorld)
+    } else {
+      match s.status {
+        Ready => State(s.world, Confirmed, Serving, Ready, ReadWorld)
+        NotReady => State(s.world, Confirmed, Probing, NotReady, ReadWorld)
+      }
+    }
+  } else if _committed(s.world) {
+    State(s.world, CommitConfirmed, Preparing, NotReady, ReadWorld)
+  } else {
+    State(s.world, Authorized, Preparing, NotReady, ReadWorld)
+  }
+}
+
+func _canExecute(s State) Bool {
+  (s.phase == Idle || s.phase == Preparing) && s.world.sql == PendingSQL && !s.world.committed && !s.world.open && _authorized(s.world)
+}
+
+func _preparing(s State) Bool {
+  s.phase == Preparing && s.observed == Authorized && !s.world.open && _authorized(s.world)
+}
+
+func _canVerify(s State) Bool {
+  !s.world.committed && s.world.sql == ExecutedSQL && _preparing(s)
+}
+
+func _canCommit(s State) Bool {
+  !s.world.committed && s.world.sql == DurableWAL && _preparing(s)
+}
+
+func _commit(s State, result Observation) State {
+  if _canCommit(s) {
+    State(s.world{committed: true}, result, Preparing, NotReady, CommitLedger)
+  } else {
+    s{action: Wait}
+  }
+}
+
+func _canOpen(s State) Bool {
+  s.observed == CommitConfirmed && s.phase == Preparing && _committed(s.world) && !s.world.open
+}
+
+func _canRetry(s State) Bool {
+  s.phase == Probing && s.observed == Unconfirmed && _committed(s.world)
+}
+
+func _canPublish(s State) Bool {
+  s.phase == Probing && s.observed == Confirmed && _opened(s.world) && _authorized(s.world)
+}
+
+// Assumption: each guarded effect (including retry and publication) checks the
+// current grant, UID and deadline at its linearization point. A separate read
+// followed by an unfenced write does not implement this assumption.
+func _attempt(s State, result Observation) State {
+  if _authorized(s.world) {
+    State(s.world{open: true}, result, Probing, NotReady, OpenConnection)
+  } else {
+    _denied(s.world)
+  }
+}
+
+func step(s State, e Event) State {
+  let wait = s{action: Wait}
+  match e {
+    Observe => _observe(s, false)
+    StaleObservation => _observe(s, true)
+    | SQLSucceeded => if _canExecute(s) {
+      State(s.world{sql: ExecutedSQL}, Authorized, Preparing, NotReady, ExecuteSQL)
+    } else {
+      wait
+    }
+    | WALReached => if _canVerify(s) {
+      State(s.world{sql: DurableWAL}, Authorized, Preparing, NotReady, VerifyWAL)
+    } else {
+      wait
+    }
+    CommitSucceeded => _commit(s, CommitConfirmed)
+    CommitReplyLost => _commit(s, CommitUnknown)
+    | OpenSucceeded => if _canOpen(s) {
+      _attempt(s, Confirmed)
+    } else {
+      wait
+    }
+    | OpenReplyLost => if _canOpen(s) {
+      _attempt(s, Unconfirmed)
+    } else {
+      wait
+    }
+    | Retry => if _canRetry(s) {
+      _attempt(s, Confirmed)
+    } else {
+      wait
+    }
+    | Publish => if _canPublish(s) {
+      s{phase: Serving, status: Ready, action: PublishReady}
+    } else {
+      wait
+    }
+    // These events change reality, not the controller's cached observation or
+    // published status. Observe discovers the change and initiates cleanup.
+    Revoke => wait{world: s.world{granted: false}}
+    ReplacePod => wait{world: s.world{samePod: false}}
+    Expire => wait{world: s.world{unexpired: false}}
+    Restart => State(s.world, Unseen, Idle, NotReady, Wait)
+    | Close => if s.phase == Closing && _opened(s.world) {
+      State(s.world{open: false}, Unseen, Idle, NotReady, CloseConnection)
+    } else {
+      wait
+    }
+  }
+}
+
+// Authorization is checked on effects, not claimed continuously for a
+// previously published Ready. Open implies ledger commit, which implies WAL.
+func safe(s State) Bool {
+  let durable = !s.world.committed || s.world.sql == DurableWAL
+  let ordered = s.world.committed || !s.world.open
+  let evidence = match s.status {
+    NotReady => true
+    Ready => s.phase == Serving && s.observed == Confirmed && _opened(s.world)
+  }
+  let permitted = match s.action {
+    ExecuteSQL => _authorized(s.world) && s.world.sql == ExecutedSQL
+    VerifyWAL => _authorized(s.world) && s.world.sql == DurableWAL
+    CommitLedger => _authorized(s.world) && _committed(s.world)
+    OpenConnection => _authorized(s.world) && _opened(s.world)
+    PublishReady => _authorized(s.world) && s.status == Ready
+    CloseConnection => !s.world.open
+    Wait | ReadWorld => true
+  }
+  durable && ordered && evidence && permitted
+}
+
+law initialIsSafe() {
+  safe(initial())
+}
+
+law preservesSafety(s State, e Event) requires safe(s) {
+  safe(step(s, e))
+} proof {
+  match e {
+    | Observe => if _authorized(s.world) {
+      if _committed(s.world) {
+        if s.world.open {
+          match s.status
+        } else {
+          refl
+        }
+      } else {
+        refl
+      }
+    } else {
+      refl
+    }
+    | StaleObservation => if _committed(s.world) {
+      if s.world.open {
+        refl
+      } else {
+        refl
+      }
+    } else {
+      refl
+    }
+    | SQLSucceeded => if _canExecute(s) {
+      refl
+    } else {
+      refl
+    }
+    | WALReached => if _canVerify(s) {
+      refl
+    } else {
+      refl
+    }
+    | CommitSucceeded | CommitReplyLost => if _canCommit(s) {
+      refl
+    } else {
+      refl
+    }
+    | OpenSucceeded | OpenReplyLost => if _canOpen(s) {
+      match _authorized(s.world)
+    } else {
+      refl
+    }
+    | Retry => if _canRetry(s) {
+      match _authorized(s.world)
+    } else {
+      refl
+    }
+    | Publish => if _canPublish(s) {
+      refl
+    } else {
+      refl
+    }
+    Revoke | ReplacePod | Expire | Restart => refl
+    | Close => if s.phase == Closing && _opened(s.world) {
+      refl
+    } else {
+      refl
+    }
+  }
+}
+
+law restartPreservesWorld(s State) {
+  step(s, Restart).world == s.world
+}
+
+law commitSurvivesRestart(s State) {
+  step(step(s, CommitReplyLost), Restart).world.committed == (_canCommit(s) || s.world.committed)
+} proof {
+  match _canCommit(s)
+}
+
+law cannotCommitTwice(s State) {
+  step(s{world: s.world{committed: true}}, CommitSucceeded).action == Wait
+}
+
+law lostCommitNeedsObservation(s State) {
+  step(s{observed: CommitUnknown}, OpenSucceeded).action == Wait
+}
+
+law lostReplyIsNotReady(w World) requires _authorized(w) {
+  step(State(w{sql: DurableWAL, committed: true, open: false}, CommitConfirmed, Preparing, NotReady, Wait), OpenReplyLost) == State(w{
+    sql: DurableWAL,
+    committed: true,
+    open: true
+  }, Unconfirmed, Probing, NotReady, OpenConnection)
+}
+
+law unconfirmedCannotPublish(s State) {
+  step(s{phase: Probing, observed: Unconfirmed, status: NotReady}, Publish).status == NotReady
+}
+
+law noStaleGrantRetry(s State) {
+  match step(step(s, Revoke), Retry).action {
+    OpenConnection => false
+    _ => true
+  }
+} proof {
+  match _canRetry(s)
+}
+
+law revocationNeedsObservation(s State) {
+  step(s, Revoke).status == s.status
+}
+
+law reobserveRevokedClearsReady(s State) {
+  step(step(s, Revoke), Observe).status == NotReady
+}
+
+law readyAfterOpen() {
+  step(step(step(step(step(initial(), SQLSucceeded), WALReached), CommitSucceeded), OpenSucceeded), Publish).status == Ready
+}
+
+// CommitReplyLost made the ledger durable. Restart forgets the reply, Observe
+// recovers the commitment and the next effect is Open, not a second commit.
+law lostCommitRestartRecoversWithoutRecommit() {
+  step(step(step(step(step(step(step(initial(), SQLSucceeded), WALReached), CommitReplyLost), Restart), Observe), OpenSucceeded), Publish).status == Ready
+}
+
+law readyAfterLostOpenAndRestart() {
+  step(step(step(step(step(step(step(initial(), SQLSucceeded), WALReached), CommitSucceeded), OpenReplyLost), Restart), Observe), Publish).status == Ready
+}

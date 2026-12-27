@@ -1128,6 +1128,11 @@ func main() IO[Unit] { ioPure(unit()) }
 | `induction x { C(y) => tactic; D => tactic }` | Split a quantified datatype variable into exhaustive constructor cases. Before each arm, rewrite with the enclosing law instantiated at every field of the same datatype, leaving other arguments unchanged. Existing structural-descent and argument-order checks apply. |
 | `induction x` | Perform constructor induction, closing contradictory cases with `absurd`, otherwise applying the automatic induction-hypothesis rewrites and `refl`. |
 
+The checker allows 10,000 normalization and tactic steps per proof path,
+including ancestors. Sibling branches of `if` and `match` can recover steps
+spent since their split, up to 100,000 steps total per proof. Exhaustion is
+an error, not proof. This accounting does not add a reduction rule.
+
 A sampled law is tested, not proved, and cannot be used by `rewrite`. `check`
 validates sampled laws without normalization and emits one positioned
 tested-not-proved notice per accepted sampled law.
@@ -1612,10 +1617,31 @@ go4t build [--full-types] [-o FILE | --emit-go DIR [--package NAME]] FILE.gt|DIR
 go4t run [--full-types] FILE.gt|DIR... [-- args...]
 go4t test FILE.gt|DIR...
 go4t eval 'EXPR' [FILE.gt|DIR...]
+go4t extract GO_PACKAGE --func NAME [-o NEW_FILE.gt]
+go4t verify --against GO_PACKAGE [--func NAME] [--candidate NAME] [--engine finite|smt] [--ints LOW:HIGH] [--string VALUE]... [--limit N] [--timeout DURATION] FILE.gt|DIR
+go4t explore FILE.gt|DIR [--invariant NAME] [--states N] [--depth N] [--timeout DURATION] [--replay REPORT] [--save-test NEW_test.go]
 go4t bind IMPORT [FILE.gt|DIR...] [-o FILE.gt|DIR] [--prefix STR] [--shim DIR]
 go4t fmt [-w|-d|-l] FILE...|DIR
 go4t lsp
 ```
+
+- `extract` converts a supported pure Go function and its local dependencies
+  to a checked library. A Go package is a local directory or an active source
+  file selecting its package. Output is stdout or a new file, never a proof.
+- `verify` compares the original Go function (default `decide`) with the
+  candidate's emitted Go export. `finite` exhausts the declared candidate
+  product, not all possible original Go values. `smt` checks total scalar
+  Bool/int64 Go with Z3, independent of extraction. A solver witness must
+  reproduce at runtime. Unsupported operations do not fall back to sampling.
+- `explore` checks `initial()` and reachable states of `step(State, Event)`
+  against a Boolean invariant (default `safe`). The event domain is the
+  nullary `Event` enum in declaration order. Breadth-first search returns
+  a shortest violation. A trace may be replayed or saved as a regression test.
+- `verify` and `explore` do not check laws. They report JSON and succeed only
+  on `PROVED` (solver unsatisfiability in the supported fragment) or
+  `EXHAUSTIVE` (closed declared domain). `COUNTEREXAMPLE`, `BOUNDED`,
+  `TESTED`, `UNKNOWN`, `UNSUPPORTED` and tool errors exit nonzero. See the
+  [CLI reference](docs/cli.md#checking-a-refactoring) for bounds and ABI.
 
 - `init` creates `go.mod` and `go4t.mod` in the current directory; it refuses
   to overwrite either existing file. `go.mod` contains `module <module-path>`,

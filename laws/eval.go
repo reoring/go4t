@@ -52,6 +52,7 @@ type evaluator struct {
 	listFunctions     map[string]string
 	listFunctor       *dictionary
 	fuel, nextID      int
+	branchFuel        int // bounded reserve for sibling proof branches, not recursion
 	solutions         map[int]*term
 	assumptions       *assumption
 	renormalizing     bool

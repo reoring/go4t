@@ -1,0 +1,129 @@
+package model
+
+// Both checks call the same API. Only the two adjacent Pod reads can
+// share a snapshot; the grant may change across ExecuteSQL.
+type Operation = ReadPod | CheckGrant | ExecuteSQL | OpenConnection deriving Eq, Debug
+
+func originalPlan() List[Operation] {
+  [ReadPod, ReadPod, CheckGrant, ExecuteSQL, CheckGrant, OpenConnection]
+}
+
+func optimizedPlan(stable Bool) List[Operation] {
+  let plan = originalPlan()
+  match plan {
+    [ReadPod, ReadPod, ..rest] if stable => Cons(ReadPod, rest)
+    _ => plan
+  }
+}
+
+// Stable is a guarantee about the Pod only. MayChange includes the case
+// where the two versions happen to agree but that was not known ahead of time.
+type PodReads = Stable{version: Int} | MayChange{first: Int, later: Int} deriving Eq, Debug
+
+type Observation = Observation{pod: PodReads, granted: Bool, afterSQL: Bool} deriving Eq, Debug
+
+type Outcome = Closed | Provisioned{version: Int} | Opened{version: Int} deriving Eq, Debug
+
+type Call = PodRead{version: Int} | GrantChecked{allowed: Bool} | SQLExecuted{
+  version: Int
+} | ConnectionOpened{version: Int} deriving Eq, Debug
+
+type Execution = Execution{result: Outcome, trace: List[Call]} deriving Eq, Debug
+
+func _stable(pod PodReads) Bool {
+  match pod {
+    Stable(_) => true
+    MayChange(_, _) => false
+  }
+}
+
+func _record(call Call, rest Execution) Execution {
+  Execution(rest.result, Cons(call, rest.trace))
+}
+
+// Execute just the prefix reached by this client. A denial stops the plan
+// without undoing SQL. Both plans load the version register before using it.
+func _run(ops List[Operation], o Observation, version Int, result Outcome) Execution {
+  match ops {
+    [] => Execution(result, [])
+    | [ReadPod, ..rest] => match o.pod {
+      Stable(v) => _record(PodRead(v), _run(rest, o, v, result))
+      MayChange(v, next) => _record(PodRead(v), _run(rest, o{pod: Stable(next)}, v, result))
+    }
+    | [CheckGrant, ..rest] => if o.granted {
+      _record(GrantChecked(true), _run(rest, o, version, result))
+    } else {
+      Execution(result, [GrantChecked(false)])
+    }
+    | [ExecuteSQL, ..rest] => _record(SQLExecuted(version), _run(rest, o{
+      granted: o.afterSQL
+    }, version, Provisioned(version)))
+    [OpenConnection, ..rest] => _record(ConnectionOpened(version), _run(rest, o, version, Opened(version)))
+  }
+}
+
+func original(o Observation) Execution {
+  _run(originalPlan(), o, 0, Closed)
+}
+
+func optimized(o Observation) Execution {
+  _run(optimizedPlan(_stable(o.pod)), o, 0, Closed)
+}
+
+func _checkpointOrEffect(call Call) Bool {
+  match call {
+    PodRead(_) => false
+    GrantChecked(_) | SQLExecuted(_) | ConnectionOpened(_) => true
+  }
+}
+
+// Keep the order, arguments and answers, not just the set of operations.
+// Without snapshot stability the Pod observations are significant too.
+func observable(o Observation, e Execution) List[Call] {
+  if _stable(o.pod) {
+    filter(e.trace, _checkpointOrEffect)
+  } else {
+    e.trace
+  }
+}
+
+// Each event represents one Client method call, including a failed check.
+func apiCalls(e Execution) Int {
+  length(e.trace)
+}
+
+law sameResult(o Observation) {
+  original(o).result == optimized(o).result
+} proof {
+  match o.pod
+}
+
+law sameObservations(o Observation) {
+  observable(o, original(o)) == observable(o, optimized(o))
+} proof {
+  match o.pod
+}
+
+law noMoreCalls(o Observation) {
+  apiCalls(optimized(o)) <= apiCalls(original(o))
+} proof {
+  match o.pod {
+    | Stable(_) | MayChange(_, _) => if o.granted {
+      match o.afterSQL
+    } else {
+      refl
+    }
+  }
+}
+
+law fewerCallsWhenStable(o Observation, version Int) {
+  apiCalls(optimized(o{pod: Stable(version)})) < apiCalls(original(o{
+    pod: Stable(version)
+  }))
+} proof {
+  if o.granted {
+    match o.afterSQL
+  } else {
+    refl
+  }
+}
