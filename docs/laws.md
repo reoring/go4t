@@ -10,9 +10,13 @@ write that down, first as a Go test and then as a go4t law.
 
 ### 1. Start with a Go test
 
-We keep track of two things: what the client is doing (`Stage`) and what's
-in transit (`Wire`). Save this as `restart_test.go` and run
-`go test restart_test.go`.
+`Stage` tells us whether the client is waiting for a reply (`Waiting`) or
+not (`Idle`). `Wire` tells us what's in transit. For example, `Creating`
+means a create request is on its way to the server.
+
+Go tests often call the result they **got** `got` and the result they
+**want** `want`. The test fails if they differ (`got != want`).
+Save this as `restart_test.go` and run `go test restart_test.go`.
 
 ```go
 package restart
@@ -43,7 +47,9 @@ already `Idle`? We'd like to make the same claim without choosing a stage.
 
 ### 2. Say it as a law
 
-Here's the part to read first. The complete go4t file is in step 9.
+A **law** is a claim we ask go4t to prove. `step` is our function for
+computing the next state when an event such as `Restart` happens.
+Here's the claim on its own. The complete go4t file is in step 9.
 
 ```text
 law restartKeepsCreate(s State) {
@@ -65,9 +71,15 @@ step(s{wire: Creating}, Restart).wire == Creating
                  got                        want
 ```
 
-On the left, `step` computes the state after the restart. `.wire` picks out
-one field. On the right is the value we expect for that field. We're **not**
-asking whether the whole state stayed the same.
+The checker names the two sides by their position around `==`:
+
+- **LHS** (left-hand side): here, `.wire` picks out the value we got after
+  the restart.
+- **RHS** (right-hand side): here, `Creating` is the value we wanted.
+
+We're **not** asking whether the whole state stayed the same. And `got`
+and `want` are just the roles we chose here. A law can compare two
+calculations, too.
 
 ### 4. Where does `Creating` come from?
 
@@ -82,8 +94,12 @@ type Event = Restart
 
 The `|` separates alternatives. A `Wire` can hold no message (`Quiet`),
 a create or update request (`Creating` or `Updating`), or a reply to an
-accepted write (`AcceptedReply`). `deriving Eq` lets `_request` compare
-these values. `Restart` is the only event we need for this example.
+accepted write (`AcceptedReply`). Each name, such as `Creating`, is a
+**constructor**: it gives us a value of that type. `deriving Eq` asks go4t
+to generate the equality comparison for `Wire` values used inside functions.
+
+`State` is a **record**, like a Go struct. Read `wire: Wire` as “the field
+named `wire` has type `Wire`.” `Restart` is the only event in this model.
 
 ### 5. Why does `Creating` appear twice?
 
@@ -107,8 +123,13 @@ step(s{wire: Creating}, Restart)      → State(Idle, Creating)
 step(s{wire: Creating}, Restart).wire → Creating
 ```
 
-Why did only `stage` change? For a `Restart` event, `step` calls `_restart`.
-The first thing `_restart` asks is whether a request is in flight:
+Why did only `stage` change? In `step`, `match e` selects a branch for the
+event `e`, much like a Go `switch`. Read `Restart => _restart(s)` as “if
+the event is `Restart`, return `_restart(s)`.”
+
+The leading `_` marks a helper private to this module. `_restart` calls
+`_request` to ask whether a request is in flight. `w Wire` names the input
+and its type. `Bool` is the result type: either `true` or `false`.
 
 ```text
 func _request(w Wire) Bool {
@@ -145,25 +166,29 @@ for every `s`:
 Creating == Creating
 ```
 
-Both sides are the same. That's the whole proof. go4t calls this `refl`
-and tries it when you leave out the proof. It proves a property of the model,
-not that a real server will accept the request.
+Both sides are the same. That's the whole proof. The idea that a value
+equals itself is called **reflexivity**, hence `refl`. If you omit the
+proof, go4t uses `refl`: it simplifies both sides and checks that they
+match. This proves a property of the model, not that a real server will
+accept the request.
 
 ### 8. Break the rule and see a counterexample
 
-In a copy of the file below, change the first branch of `_restart` from
+A **counterexample** is one input that makes the claim false. In a copy
+of the file below, change the first branch of `_restart` from
 `s{stage: Idle}` to `s{stage: Idle, wire: Quiet}`. Run `go4t check restart.gt`
-again. Look for these lines:
+again. Here's one counterexample, followed by the values on the left
+(`LHS`) and right (`RHS`) of `==`:
 
 ```text
-LHS: Quiet
-RHS: Creating
+counterexample: s = State(Idle, Quiet)
+  LHS: Quiet
+  RHS: Creating
 ```
 
-`LHS` is what we got; `RHS` is what we wanted. The checker can show
-`s = State(Idle, Quiet)` as a counterexample. Why `Quiet`? That's the
-original `s`. The law sets `wire` to `Creating` **before** calling `step`,
-and the broken restart rule clears it.
+Why does the input say `Quiet`? That's the original `s`. The law sets
+`wire` to `Creating` **before** calling `step`. The broken restart rule
+clears it, so we got `Quiet` instead of `Creating`.
 
 ### 9. Try the complete example
 
@@ -206,8 +231,11 @@ law restartKeepsCreate(s State) {
 
 ## What a law is
 
-State an equation once and have `go4t check` verify it for every input, rather
-than only selected test cases:
+A law can also compare two ways of computing the same result. Below, `Int`
+is a signed 64-bit integer. `law` states the claim; `proof` tells go4t how
+to check it. The last line is just an empty program: `IO[Unit]` describes
+an action with no useful result, and `ioPure(unit())` returns without doing
+anything. You don't need `main` to check a law.
 
 ```go4t
 package main
@@ -216,35 +244,54 @@ proof distribute(a, b, c) { refl }
 func main() IO[Unit] { ioPure(unit()) }
 ```
 
-Proved laws use definitional equality, independent of `Eq` instances. Proofs
-combine `refl`, constructor `match`, guard `if`, `rewrite` and `induction`.
-Only eligible pure, terminating dependencies are admitted to proofs; untrusted
-externs are excluded. Float expressions are excluded from proofs, but data types that merely
-contain Float (such as `dyn.Value`) are allowed as quantified values. Quantities you
-want laws about (money, counts, totals) therefore belong in `Int` units such as
-cents; `Float` is for measurements and formatting, and Float sums are genuinely
-order-sensitive, so no law could hold for them anyway. `Map` is modelled symbolically, so
-`mapLookup(mapInsert(m, k, v), k2)` reduces to a key-equality case split.
+The checker simplifies each side as far as its rules allow. This process
+is **normalization**; the resulting expression is a **normal form**.
+If the forms match, the two sides are **definitionally equal**. The outer
+`==` in a law uses this rule, not the `Eq` comparison a function would run.
+
+A **tactic** is one instruction in a proof. If `refl` alone isn't enough,
+`match` splits the proof by constructor and `if` by whether a condition
+is true or false. `rewrite` replaces one side of a proved equation with
+the other, from left to right. `induction` lets you use the claim for
+smaller pieces of the input, such as the tail of a list.
+
+Functions used in proofs must be pure (no side effects) and terminate
+(finish for every input). An `extern` names a Go function implemented
+outside go4t. Only explicitly trusted externs are eligible. Proofs exclude
+floating-point (`Float`) expressions but can take a value whose type merely
+contains a `Float`, such as `dyn.Value`. Use `Int` units such as cents for
+exact totals: changing the order of floating-point additions can change
+the result.
+
+The checker can reason about a key-value map (`Map`) without knowing its
+contents. For example, looking up `k2` after inserting `v` at `k` in
+`mapLookup(mapInsert(m, k, v), k2)` splits the proof on whether `k == k2`.
 Nested updates over a symbolic single-constructor record merge into one update
 with later writes winning and fields ordered by declaration index, so
 `r{f: a}{f: b}` and `r{f: b}`, and `r{g: c, f: b}` and `r{f: b, g: c}`, share
 normal forms; multi-constructor record updates are not merged.
 Proved laws generate no runtime code. See
-[tutorial §14](tutorial.md#14-laws) for cancellation, the `freshness`
-`staleIff` guard law and list induction, and `laws/testdata/placement.gt`,
-`refactor_v2.gt` for a Map-based core and a refactoring-equivalence proof.
+[tutorial §14](tutorial.md#14-laws) for cancellation, the `staleIff` law
+about expiry and induction on lists. `laws/testdata/placement.gt` and
+`refactor_v2.gt` show how to reason about maps and prove that a refactoring
+preserves the result.
 
 Parenthesize a conditional used as either equation operand:
 `(if c { a } else { b }) == x` or `x == (if c { a } else { b })`.
 Without parentheses, the left-hand form is rejected with
 `law body must be an equality (lhs == rhs)`; the right-hand form fails with
 `expected expression, found "if"`.
-A failed `refl` shows the two stuck normal forms and the failing proof branch,
-then searches for a counterexample using the original law parameter names.
-The normalizer tries 64 edge-case candidates and 64 fixed-seed random candidates,
-each bounded by its step limit; no Go toolchain is needed. Alongside standard
-values such as `""` and `0`, it tries String and Int literals from the law,
-its `requires` clause and the functions they call. For example:
+
+If `refl` fails, go4t shows both normal forms and the proof branch that
+failed. `stuck on:` identifies an expression it couldn't simplify further;
+`differs at:` shows the first mismatch. Neither alone proves the law false.
+
+The checker then tries to find a counterexample. It tries up to 64 edge
+cases and 64 reproducible random inputs, with a step limit for each input.
+This runs without the Go toolchain. Alongside values such as `""` and `0`,
+it tries strings and integers written in the law, its precondition
+(`requires`, a restriction on the inputs), and the functions they call.
+For example, consider the claim `(a + 1 > a) == true`:
 
 ```text
 counterexample: a = 9223372036854775807
@@ -252,58 +299,75 @@ counterexample: a = 9223372036854775807
   RHS: true
 ```
 
-This witness refutes `(a + 1 > a) == true`: Int addition wraps. If no candidate
+This input refutes the claim: adding one to the largest `Int` wraps
+around to the smallest `Int`. If no candidate
 refutes the law, the diagnostic says
 `no counterexample in 128 candidates: the law may hold; this proof needs a case split, rewrite or induction`.
-That is not proof that the law holds. If a parameter has no generator, it says
-`counterexample search skipped: no candidates for <type>`. Float-bearing data,
-handles, unsupported map keys and types with no bounded inhabitant are skipped.
-Only unequal closed data normal forms produce a witness; residual neutral terms
-and fuel exhaustion are discarded. Passing proofs only search for a satisfying
-precondition, when they have `requires`; they do not search for counterexamples.
+That is not proof that the law holds. A **generator** supplies concrete
+inputs of a given type. If it can't supply any, the checker reports
+`counterexample search skipped: no candidates for <type>`. It skips data
+containing floats, opaque handles (Go values it can't inspect), unsupported
+map keys and types it can't construct within the depth limit.
+Only two different concrete results count as a counterexample. Unresolved
+expressions and calculations that hit the step limit don't count. After a
+successful proof, the only input search is for an example satisfying
+`requires`, if present.
 
 Diagnostic terms use source variable names, adding `#n` only for a real name
 collision within the diagnostic. Polynomials print as `now - at` or
 `2 * a - b + 1`. Comparisons keep their canonical orientation but omit redundant
 outer parentheses; `stuck on:` uses the same spelling as `LHS:` and `RHS:`.
 
-What laws cover: first-order data (ADTs, records, `List`, `Option`, `Result`,
-`Map`), "every other field is arbitrary" invariants via `o{field: v}`, gate
-order, early return, idempotence, branch coverage, structural induction
-(including std `filter`/`head`/`append` and the owner-checked structural models
-for `length`, `sum`, `product`, `count`, `reverse`, `zipWith`, `unzip`,
-`partition`, `flatten`, `intercalate`, `init`, `span`, `findIndex`, `indexed`),
-equivalence of two `decide`s, and conditional equations with `requires`.
-What they do not: `Set`/`Array`, reasoning about string contents, unrestricted
-ordered arithmetic, automatic accumulator generalization for other folds, and
-equality of two symbolic maps. Proof length grows with the number of branches; that is the
-specification's complexity, not the prover's.
+**What laws cover:** data without function values, including algebraic data
+types (ADTs) built from alternatives like `Wire` or fields like `State`,
+as well as `List`, `Option`, `Result` and `Map`. You can prove that a
+property always holds (an invariant) while leaving other fields arbitrary
+with `o{field: v}`. Other uses include checking the order of decisions,
+early returns, idempotence (repeating an operation has the same effect as
+doing it once), branch coverage, equivalence of two decision functions and
+conditional equations with `requires`.
+
+Structural induction works with the standard library's `filter`, `head`
+and `append`. The checker also knows structural rules for `length`, `sum`,
+`product`, `count`, `reverse`, `zipWith`, `unzip`, `partition`, `flatten`,
+`intercalate`, `init`, `span`, `findIndex` and `indexed`. These rules apply
+only to the standard library (`std`), not to functions with the same names
+in your code.
+
+**What laws don't cover:** `Set`/`Array`, reasoning about string contents,
+unrestricted arithmetic comparisons, or equality of two maps with unknown
+contents. For other folds (functions that carry a running result through
+a collection), the checker doesn't automatically generalize the proof to
+every starting value of that running result.
 
 ## Writing less
 
-`proof { auto }` tries normalization, already checked local lemmas on
-type-compatible consecutive parameters, Boolean splits and constructor
-cases. It cannot invent a value for an opaque Go handle. If the entire
-proof is `auto`, a stuck scalar equation can also use an installed `z3`;
-nested tactics and exhausted searches do not take that path. See
-[what is trusted](laws-trust.md) and the [Go sidecar](../examples/direct-go/check.gt).
+`proof { auto }` asks go4t to try simplifying, applying local lemmas
+(previously proved laws) to consecutive parameters of matching types,
+and splitting on Boolean values or constructors. It cannot invent a value
+for an opaque Go handle. If the entire proof is `auto`, a remaining
+Boolean or integer equation may also go to Z3, an optional solver
+installed as `z3`. Nested tactics and exhausted searches do not take
+that path. See
+[what is trusted](laws-trust.md) and the [example of laws kept alongside
+their Go implementation](../examples/direct-go/check.gt).
 Omitting a proof still means `refl`, not `auto`.
 
 - A law with no proof is checked by `refl`. `} proof { tactic }` after the body
   is an inline proof; the separate `proof name(x, y) { … }` form still exists.
-- Several `requires` clauses, one per line, mean their conjunction in order.
+- Several `requires` clauses, one per line, must all hold in order, just
+  like conditions joined with `&&` (“and”).
 - A body that is a Bool expression (`{ a + 1 > a }`) states that it is `true`.
   `a && b == b && a` is rejected as ambiguous: `==` binds tighter than `&&`.
 - `absurd` closes a case that the assumptions rule out; `match e` splits on any
   expression, `match c` with no arms closes every case, and arms may list
   alternatives (`Held | Done => absurd`).
-- `law name[A](xs List[A])` quantifies over a type. Type parameters take no
-  class constraints, so a value of type `A` can only be moved around.
+- In `law name[A](xs List[A])`, `A` stands for **any** element type.
+  The proof can rearrange elements but can't assume it can compare them.
 
-What a proved law rests on — the normalizer, the termination and taint
-checks, the extern whitelist, the `std/map` and `std/list` models — and how
-that base is tested against the real runtime on every CI run is in
-[laws-trust.md](laws-trust.md).
+[What “proved” rests on](laws-trust.md) explains how go4t checks that
+functions terminate, rejects dependencies on unsupported operations and
+tests its proof rules against the running program.
 
 ## Preconditions and order
 
@@ -318,10 +382,12 @@ func main() IO[Unit] { ioPure(unit()) }
 
 `requires` is contextual, not a reserved word. Its Bool expression obeys the
 same purity, termination, Float and first-order restrictions as the law sides.
-The proof assumes it true, splitting top-level `&&` conjuncts. Rewriting a
-conditional law (including an induction hypothesis) requires its instantiated
-precondition to normalize to `true`. Preconditions generate no runtime checks,
-and `sample` on a law with `requires` is rejected.
+The proof assumes each condition joined by a top-level `&&` (each
+**conjunct**) in turn. To use a conditional law in `rewrite`, the checker
+must establish its precondition for the arguments used. This also applies
+when reusing the law on a smaller input during induction. Preconditions
+generate no runtime checks. `sample(N)` tests a law on `N` generated inputs
+instead of proving it; it can't be combined with `requires`.
 
 A reusable range can be an ordinary Bool function, for example
 `func inRange(t Int, at Int, now Int) Bool { 0 <= t && t <= 1000 && 0 <= at && at <= now && now <= 2000 }`.
@@ -350,25 +416,33 @@ warning: law <name>: no arguments satisfying requires were found in 128 candidat
 
 The warning does not change the exit status: a bounded search can miss a narrow
 but satisfiable range. An unsupported parameter type means zero candidates
-were tried. Both CLI and editor diagnostics report the warning.
+were tried. The warning appears both on the command line and in the editor.
 
-Total-order closure treats normalized Int/String terms as opaque atoms:
+The checker first uses just the order of integers or strings, without
+looking inside the expressions:
 `a < b && b < c` establishes `a < c`, even if those terms contain wrapping
 arithmetic. It does not relate `a + 1` to `a`.
 
 For Int arithmetic, literal bounds derived from those facts feed
 arbitrary-precision interval analysis. Only if both operands, their exact
 polynomial difference and intermediate monomials fit int64 does a comparison
-become `0 ⋈ (q - p)`. Constant differences decide; a linear goal may also be
+become `0 ⋈ (q - p)`. Here `⋈` stands for the comparison operator:
+for example, `p < q` becomes `0 < q - p`. Constant differences decide
+the comparison; a linear goal may also be
 one or two assumed nonnegative polynomials plus a nonnegative constant.
 Strictness requires a strict summand or a positive constant; the symmetric
 rule refutes comparisons. This is a bounded fragment, not a general solver:
 no nonlinear decision, `/`/`%` reasoning, or String arithmetic.
 Without a wrap-free range, `a + 1 > a` stays unproved and
 `now >= at + t` need not equal `now - at >= t`. See
-[`requires_ttl.gt`](../laws/testdata/requires_ttl.gt) for an elapsed-time TTL law.
+[`requires_ttl.gt`](../laws/testdata/requires_ttl.gt) for a law about
+time to live (TTL), the interval before an item expires.
 
 ## Structural induction
+
+For a list `xs`, first prove the claim for the empty list (`Nil`). Then
+prove it for a first element and the rest of the list (`Cons(head, tail)`),
+assuming it already holds for `tail`. That's **structural induction**.
 
 `induction xs` splits a quantified data value into every constructor case.
 Each field of the same instantiated data type supplies a self-rewrite on that
@@ -384,14 +458,15 @@ proof appNil(xs) {
 }
 ```
 
-This is sugar for constructor `match` plus the existing structural `rewrite`,
-not stronger recursion reasoning. The same descent, argument-order and
-left-to-right rewrite checks apply. Library `length` now normalizes structurally,
+This is shorthand for `match` followed by `rewrite` on smaller inputs.
+It doesn't change which recursive calls are allowed, the required argument
+order or the left-to-right direction of a rewrite. The checker knows how
+the library's `length` function behaves on `Nil` and `Cons`,
 so `length(append(xs, ys)) == length(xs) + length(ys)` proves directly by
 `induction xs`. The models replace runtime unfolding only for declarations
 owned by `std/list`; runtime implementations and callback eligibility are
 unchanged. Other accumulator lemmas still need explicit generalization and
-rewrites. [ADR 0014](adr/0014-structural-models-for-std-list.md) records the
+rewrites. [Architecture decision record 0014](adr/0014-structural-models-for-std-list.md) records the
 equations, wraparound reasoning and exclusions.
 
 ## Sampled laws: tested, not proved
@@ -408,16 +483,19 @@ file.gt:line:column: law name: tested by go4t test (sample N), not proved
 The notice does not fail the check. `go4t test` runs the sampled laws, including
 imported ones, alongside ordinary test functions. It generates N reproducible
 random assignments, with a fixed edge-case prefix, and reports the first
-counterexample using each binding's custom `Debug` when available, otherwise a
-structural display. Set `GO4T_SAMPLE_SEED` to an Int to change the random seed;
+counterexample using `Debug` (the type's own display format) when available,
+otherwise a structural display. Set `GO4T_SAMPLE_SEED` to an `Int` to choose
+a different repeatable sequence of inputs;
 a counterexample includes its seed and sample index.
 
-Generators support Int extremes, Float NaN/signed-zero/infinities and random
-bits, Bool, Unit, empty and short strings, tuples and constructor-recursive data
-including lists, and maps built through `std/map.mapFromList`. Constructor depth
+Generators support extreme `Int` values, floating-point values (including
+NaN, “not a number,” signed zeros, infinities and random bit patterns),
+`Bool`, `Unit`, empty and short strings, tuples and recursive data such as
+lists, and maps built through `std/map.mapFromList`. Constructor depth
 is bounded at four. Every parameter requires a usable generator;
-map keys require `Ord`. Functions, IO values, handles and types with no
-bounded inhabitant are rejected. The result requires `Eq`; a direct Float
+map keys require `Ord`, which defines how to order them. Functions, `IO`
+values, handles and types with no value within the depth limit are
+rejected. The result requires `Eq`; a direct `Float`
 result compares bits instead, so equal NaN payloads agree and signed zeros differ.
 
 Sampling an equation whose dependencies are all law-eligible is rejected:
