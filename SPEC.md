@@ -998,6 +998,16 @@ constructs Response. The server passes six individual Request fields to a
 go4t adapter which constructs Request and returns the handler's Response as a
 triple. Codegen emits `rt_tuple3`/`rt_untuple3` with source directives like Tuple2.
 
+### Finite synthesis inputs
+
+`go4t synth FILE.gt [-o FILE.gt]` accepts a single library source with one
+`synth func` signature in place of a function definition. `synth` is contextual
+and the signature has no executable meaning. The finite fragment, preconditions
+and outcomes are defined in [ADR 0037](docs/adr/0037-finite-law-synthesis.md).
+`go4t controller FILE.gt -o DIR` specializes the
+[OwnedConfigMap recipe](docs/adr/0038-controller-recipes.md). Both generate
+ordinary go4t source; neither changes the meaning of a law or proof below.
+
 ### 6.5 Laws and proofs
 
 A `law` declares an equation universally quantified over its typed parameters
