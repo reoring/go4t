@@ -1,0 +1,18 @@
+type Dependency = Unread | Missing | Replaced | Pending | Ready
+type Child = Unseen | Absent | Blocked | Terminating | Drifted | Current
+type Facts = {
+  deleting: Bool,
+  valid: Bool,
+  suspended: Bool,
+  database: Dependency,
+  secret: Dependency,
+  configMap: Child,
+  deployment: Child,
+  service: Child,
+  available: Bool,
+  statusChanged: Bool
+}
+type Action = Noop | ReadDatabase | ReadSecret | ReadChildren | Publish | SyncConfigMap | SyncDeployment | SyncService
+type Health = Healthy | Unhealthy | Indeterminate
+type Reason = NoReason | InvalidSpec | Suspended | DatabaseMissing | DatabaseReplaced | DatabasePending | SecretMissing | SecretReplaced | SecretPending | ChildBlocked | ChildTerminating | Progressing | RollingOut | Synchronized
+type Decision = { action: Action, health: Health, reason: Reason }

@@ -1008,6 +1008,12 @@ and outcomes are defined in [ADR 0037](docs/adr/0037-finite-law-synthesis.md).
 [OwnedConfigMap recipe](docs/adr/0038-controller-recipes.md). Both generate
 ordinary go4t source; neither changes the meaning of a law or proof below.
 
+The [finite record fragment](docs/adr/0040-finite-record-synthesis.md) admits
+one flat record argument with Bool or nullary-enum fields. Its guards can
+conjoin signed Bool field projections. The exported signature stays a record.
+The [WebApplication profile](docs/adr/0039-controller-composition.md) composes
+this intent with a checked action planner using the same `controller` command.
+
 ### 6.5 Laws and proofs
 
 A `law` declares an equation universally quantified over its typed parameters
