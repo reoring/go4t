@@ -1014,6 +1014,13 @@ conjoin signed Bool field projections. The exported signature stays a record.
 The [WebApplication profile](docs/adr/0039-controller-composition.md) composes
 this intent with a checked action planner using the same `controller` command.
 
+Synthesis inputs may group finite record laws with contextual `rules` and
+`when` ([ADR 0042](docs/adr/0042-grouped-laws-and-lifecycle.md)). Grouping
+introduces no priority. Native synthesis binds a decision to an existing
+package-level Go function and requires separate finite core and raw executable
+comparisons before publishing a review bundle
+([ADR 0041](docs/adr/0041-native-go-synthesis.md)).
+
 ### 6.5 Laws and proofs
 
 A `law` declares an equation universally quantified over its typed parameters
@@ -1641,6 +1648,7 @@ go4t check [--full-types] DIR/...
 go4t verify --base REV [--head REV] [--func NAME] [--engine auto|finite|smt] [DIR|DIR/...]
 go4t extract GO_PACKAGE --func NAME [-o NEW_FILE.gt]
 go4t synth FILE.gt [-o FILE.gt]
+go4t synth FILE.gt --against DIR --func NAME [--domain FILE.json] --emit-go DIR [--limit N] [--timeout DURATION]
 go4t controller FILE.gt -o DIR
 go4t verify --against GO_PACKAGE [--func NAME] [--candidate NAME] [--engine finite|smt] [--ints LOW:HIGH] [--string VALUE]... [--limit N] [--timeout DURATION] FILE.gt|DIR
 go4t explore FILE.gt|DIR [--invariant NAME] [--states N] [--depth N] [--timeout DURATION] [--replay REPORT] [--save-test NEW_test.go]
