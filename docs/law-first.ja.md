@@ -79,6 +79,50 @@ go test "$out"
 その後、別のプロセスが実際にリリースを公開したかどうかまでは分かりません。
 [合成できる型と上限](cli.md#synthesize-a-decision)も参照してください。
 
+## 法則の間違いを見つける
+
+終了したブランチを再開するのは、新しいリビジョンが届いたときだけとします。
+[元の Go 関数](../cmd/go4t/testdata/retirement/decision.go)は `func decide(s snapshot) plan`。
+非公開の型を変換するコードは不要です。比較時にはパッケージの初期化処理も実行されるため、
+**信頼できるコードだけ**を対象にしてください。リポジトリのルートから実行します。
+
+```sh
+work=$(mktemp -d)
+go build -o "$work/go4t" ./cmd/go4t
+fixture=cmd/go4t/testdata/retirement
+"$work/go4t" synth "$fixture/retirement.gt" --against "$fixture" \
+  --func decide --domain "$fixture/domain.json" --emit-go "$work/review"
+```
+
+[前段](../cmd/go4t/testdata/retirement/eligibility.gt)がブランチを維持するか判定し、
+[後段](../cmd/go4t/testdata/retirement/retirement.gt)がその結果と現在の状態から操作を選びます。
+`rules` の中の `when` は、内側の各法則に前提を加えます。
+維持対象のブランチが存在せず、終了記録が残っているとき、次の 2 行がリビジョンの違いを判定します。
+
+```text
+identicalHead: o.hasHead && o.sameHead => Retired
+newActivity: o.hasHead && !o.sameHead => Rearm
+```
+
+`$work` の下にある `review/candidate.go` と `review/evidence.json` を見てください。
+各段の判定はそれぞれ 4 通りと 512 通りの全入力で検査します。
+それとは別に、元の Go と候補に 7 個のフラグ、前回と今回のリビジョン各 3 種を組み合わせた
+1,152 通りの入力を渡します。`EXHAUSTIVE` はこの範囲での一致で、任意の文字列に対する証明ではありません。
+
+次に、一時コピーの `identicalHead` だけを書き換えます。元の Go は変更しません。
+
+```sh
+cp "$fixture/eligibility.gt" "$work/"
+sed '/identicalHead:/s/=> Retired/=> Rearm/' "$fixture/retirement.gt" > "$work/wrong.gt"
+"$work/go4t" synth "$work/wrong.gt" --against "$fixture" \
+  --func decide --domain "$fixture/domain.json" --emit-go "$work/rejected"
+```
+
+今度は `COUNTEREXAMPLE` が表示され、終了コードは 0 以外になります。
+変更後も法則から答えは一つに決まり、証明は通ります。しかし、同じ空でないリビジョンを渡すと、
+元の Go は終了状態を保ち、候補は再開します。`rejected` ディレクトリは作られず、先ほどの `review` は残ります。
+自分のコードに使うときは[型の対応と比較の条件](cli.ja.md#既存の-go-型を使って合成する)も確認してください。
+
 ## Controller に使う 4 本の法則
 
 **依存先が両方とも使えないとき、どちらを待っていると報告しますか。**

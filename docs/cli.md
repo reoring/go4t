@@ -6,6 +6,7 @@
 | --- | --- |
 | `go4t check [--full-types] FILE.gt\|DIR...` | Load, type-check and verify laws/proofs; warnings do not fail; foreign ABI is not checked here. |
 | `go4t synth FILE.gt [-o FILE.gt]` | [Derive a finite function from its laws](#synthesize-a-decision) and check its proof. |
+| `go4t synth FILE.gt --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR` | [Compare a replacement with the original Go function](#keep-the-original-go-signature) before publishing a review bundle. |
 | `go4t controller FILE.gt -o DIR` | [Generate an OwnedConfigMap or WebApplication reconciler](#generate-a-controller) for a typed Kubernetes API. |
 | `go4t extract DIR --func NAME [-o NEW_FILE.gt]` | Extract a pure Go function and its local helpers. |
 | `go4t verify --against DIR FILE.gt\|DIR` | Compare executable return values on a finite domain or validate scalar Go via Z3. |
@@ -117,6 +118,85 @@ entire binder to the target and may use a direct field as the result.
 Fields can be Boolean or local nullary enums; guards can only conjoin signed
 Boolean fields. Guards restrict a law, not the input domain. Removing `active`
 leaves two inputs unspecified. See [ADR 0040](adr/0040-finite-record-synthesis.md).
+
+### Group related laws
+
+A `rules` block shares the binder and target. Each enclosing `when` contributes
+one more precondition to every row inside it. For example, replace the two laws
+in the record example above with:
+
+```text
+rules allow(o Facts) {
+  disabled: !o.enabled => false
+  when o.enabled {
+    pending: !o.approved => false
+    accepted: o.approved => true
+  }
+}
+```
+
+These are equations, **not ordered branches**. Two matching rows must agree.
+No catch-all is inserted. The checked output contains ordinary named laws,
+so an explicit proof can refer to a row by name. Use `synth` on the input
+and `check` on its output. See [ADR 0042](adr/0042-grouped-laws-and-lifecycle.md).
+
+## Keep the original Go signature
+
+Use this mode when replacing a pure package-level Go decision with one
+argument and one result. It keeps private types and fields in their owning
+package. The generated Go has no go4t runtime dependency. Run only on
+trusted code: the comparison builds and runs Go in the target module,
+including package initialization. Supply dependencies locally; this is
+not a sandbox. Keep credentials and production inputs out of the trial.
+
+From the repository root with a freshly built `go4t`:
+
+```sh
+fixture=cmd/go4t/testdata/retirement
+out=$(mktemp -d)
+./go4t synth "$fixture/retirement.gt" --against "$fixture" --func decide \
+  --domain "$fixture/domain.json" --emit-go "$out/review"
+./go4t check "$out/review/stage0.gt"
+./go4t check "$out/review/stage1.gt"
+```
+
+The [Go reference](../cmd/go4t/testdata/retirement/decision.go) accepts an
+unexported `snapshot` and returns a `plan`. The [entry rules](../cmd/go4t/testdata/retirement/retirement.gt)
+read a Bool from [a second stage](../cmd/go4t/testdata/retirement/eligibility.gt).
+Each stage has a flat Bool record and returns Bool or a nullary enum.
+
+* `//go4t:fact next.sameHead = x.previous == x.revision` names the projection.
+  `x` always means the raw argument. Exact same-name Boolean fields are
+  implicit. Use direct fields, constants, literals, equality, inequality,
+  negation and Boolean conjunction or disjunction. No calls or conversions.
+* `//go4t:stage eligible eligibility.gt` loads one local file below the entry
+  directory. `//go4t:from next.keep = eligible.keep` connects its Boolean
+  result to one entry field. Bind upstream fields using the alias `eligible`.
+* `//go4t:yield Rearm = plan{action: rearm}` maps a result by name, never by
+  enum position. Specify every field of the original result, including zero
+  values. Copy a dynamic reason directly from `x.failure`. A direct Bool
+  answer needs no mapping. See [the single-stage example](adr/0041-native-go-synthesis.md#interface).
+
+Use the invoking module for `--against`. The [JSON domain](../cmd/go4t/testdata/retirement/domain.json)
+gives an array per open input (`x` for a scalar, `x.field` for a record).
+Include every string or integer field, even an unused one. Boolean axes always
+include both values. Include compared literals and another value, and cover
+both equal and unequal field pairs. Compared revision strings need `""` and
+two distinct nonempty values. Defaults: `--limit 1000000` raw cases and
+`--timeout 30s` for comparison. Do not combine native mode with `-o`.
+
+On success, stdout and `evidence.json` contain the same report. Inspect
+`stages[].core` (all finite rows), `stages[].uncovered` (rows not reached by
+the raw domain) and `raw` (the entire original Go return value). The fixture
+checks 4 and 512 stage rows, then 1,152 raw inputs. `EXHAUSTIVE` is relative
+to those domains, not a proof about arbitrary strings. A `COUNTEREXAMPLE`
+can follow successful law checking. [Try changing a single rule](law-first.md#catch-a-wrong-law).
+Any failure stops publication.
+
+`--emit-go` must name a new directory. Review `candidate.go`, the numbered
+checked stages and their digests. The candidate **replaces** the function;
+do not compile two definitions together. Test the replacement with the
+unchanged callers before adopting it. The command does not edit the target.
 
 ## Generate a controller
 

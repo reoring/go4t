@@ -6,6 +6,31 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- **Generate a decision from laws.** `go4t synth` derives a function and
+  checked proofs for finite inputs and results, including flat records of
+  Booleans and payload-free enums. Missing or contradictory requirements
+  produce a concrete input instead of a guessed default. [Start with four laws](docs/law-first.md).
+- **Group related laws.** Share a target and an argument in `rules`, then
+  use `when` to give several rows the same precondition. Matching rows must
+  agree; changing their order cannot change the answer.
+- **Keep an existing Go signature.** `go4t synth --against` generates a
+  replacement for a supported pure Go function, including private types,
+  without a go4t runtime dependency. Connect two decisions with a Boolean
+  result, or use one stage. The CLI checks each finite decision and compares
+  the complete Go results over the declared inputs before writing a new
+  review directory. It never edits the original function. [Try a mismatch](docs/law-first.md#catch-a-wrong-law).
+- **Generate Kubernetes reconcilers.** `go4t controller` combines application
+  laws with the OwnedConfigMap or WebApplication policy. The separate
+  [controller module](controller) includes examples of finalizer cleanup
+  and a receiver that rejects stale operations. The application still
+  supplies its API types, manager and permissions.
+
+Use a checkout of `main` for these commands. Native comparison executes Go
+code, including package initialization. Use trusted packages only.
+`EXHAUSTIVE` covers the declared input domain, not every possible Go value.
+
 ## [0.2.0] - 2026-12-28
 
 ### Added

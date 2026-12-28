@@ -6,6 +6,7 @@
 | --- | --- |
 | `go4t check [--full-types] FILE.gt\|DIR...` | 読み込み・型検査・法則と証明の検証。warning では失敗しない。foreign ABI はここでは検査しない。 |
 | `go4t synth FILE.gt [-o FILE.gt]` | [有限型の法則から関数と証明を生成](#法則から実装を生成する)し、検査。 |
+| `go4t synth FILE.gt --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR` | [元の Go 型で候補を生成](#既存の-go-型を使って合成する)し、比較に合格した場合だけ出力。 |
 | `go4t controller FILE.gt -o DIR` | [OwnedConfigMap または WebApplication の Reconciler](../controller/example) を生成。 |
 | `go4t analyze ./...` | Go の各関数を抽出できるか調査。証明ではない。 |
 | `go4t check ./...` | `//go4t:verify` の付いた Go 関数を抽出し、各パッケージの法則を検査。[例](../examples/direct-go/check.gt) |
@@ -78,6 +79,31 @@ law proceed() { allow(true, true) == true }
 `Bool` と引数なしの列挙型に加え、それらをフィールドに持つ[平坦なレコード1個](cli.md#synthesize-a-decision)も入力にできます。
 法則にはレコード全体を渡し、`requires !o.suspended` のように直接フィールドを指定します。
 生成した Go の引数もレコードのままです。
+
+## 既存の Go 型を使って合成する
+
+元の関数と同じパッケージ、引数型、戻り値型の候補を生成し、元の Go 関数と実行結果を比較します。
+非公開フィールドも利用できます。信頼できるコードだけで実行してください。
+対象パッケージの初期化処理も実行され得ます。
+
+```sh
+fixture=cmd/go4t/testdata/retirement
+out=$(mktemp -d)
+./go4t synth "$fixture/retirement.gt" --against "$fixture" --func decide \
+  --domain "$fixture/domain.json" --emit-go "$out/review"
+./go4t check "$out/review/stage0.gt"
+./go4t check "$out/review/stage1.gt"
+```
+
+[入力例](../cmd/go4t/testdata/retirement/retirement.gt) の `rules` は法則をまとめ、
+`when` は配下の各法則に前提を追加します。先に書いた規則が優先されるわけではありません。
+`fact` は Go の値から事実を取り出し、`from` は前段の判定をつなぎ、`yield` は元の型で結果を返します。
+
+出力先は新しいディレクトリに限ります。`candidate.go`、検査済みの `stage0.gt` と
+`stage1.gt`、比較結果の `evidence.json` が入ります。例では各段の全4通り・512通りと、
+元の Go に渡す1,152通りを別々に検査します。`EXHAUSTIVE` は指定した範囲での一致です。
+法則が証明できても元の戻り値と異なれば `COUNTEREXAMPLE` を報告し、出力しません。
+[不一致を試す](law-first.ja.md#法則の間違いを見つける) · [対応する式・入力範囲・制限](cli.md#keep-the-original-go-signature)
 
 ## Kubernetes Controller を生成する
 

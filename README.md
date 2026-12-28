@@ -54,6 +54,17 @@ Synthesis accepts Booleans, enums without payloads and flat records of those
 types. You still decide which facts matter and whether the laws express
 your intent. [Try a conflict and call the result from Go](docs/law-first.md).
 
+## Replace a Go decision without changing its types
+
+A retired branch should reopen on a **new** revision. What if the laws say
+to reopen it on the same revision too? The compiler can prove that policy
+and still produce the wrong replacement for your application.
+
+`go4t synth --against` compares the generated function with the original
+on the inputs you specify. It keeps private Go types, adds no go4t runtime
+dependency and leaves your source untouched. [Try the one-line mistake](docs/law-first.md#catch-a-wrong-law)
+or [see the release notes for `main`](CHANGELOG.md#unreleased).
+
 ## Four laws, one Kubernetes reconciler
 
 [WebApplication](controller/example/policies/web/policy.gt) binds an existing Go
@@ -250,6 +261,7 @@ operations, search limits and inconclusive results don't count as successes.
 
 ## Examples
 
+- **Generated replacements.** Three ChangePreview decisions matched the original Go on 27,677 inputs and passed 27 existing tests. None of the 16 measured paths allocated on the heap. [Measurements and limits](docs/adr/0041-native-go-synthesis.md#measured-consequences).
 - **Existing Go functions.** Of ten functions selected from AppThrust, go4t extracted nine automatically. The original and generated Go agreed on 13,390 inputs. Two functions needed extra comparison code. The tenth called an unsupported external method.
 - **Kubernetes.** One [controller keeps its client in Go](examples/approval-controller). Another [runs entirely in go4t](examples/node-drain-typed) and completed all 839 drain and recovery cycles in a three-hour test.
 - **Runtime cost.** In [our benchmarks](bench/PERF.md), updating a persistent `Map` in a loop took 19–24 times as long as the equivalent Go code. That figure doesn't apply to reads.

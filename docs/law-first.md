@@ -80,6 +80,55 @@ only `101` may publish. `build` alone does not check laws. The proof covers
 the pure answer, not whether another process publishes the release later.
 See [the finite fragment and limits](cli.md#synthesize-a-decision).
 
+## Catch a wrong law
+
+Suppose a retired branch should reopen only on a new revision. The
+[original Go function](../cmd/go4t/testdata/retirement/decision.go) has a
+private signature, `func decide(s snapshot) plan`. No adapter is needed.
+Run this example from the repository root on **trusted code only**: comparison
+executes Go package initialization as well as the decision.
+
+```sh
+work=$(mktemp -d)
+go build -o "$work/go4t" ./cmd/go4t
+fixture=cmd/go4t/testdata/retirement
+"$work/go4t" synth "$fixture/retirement.gt" --against "$fixture" \
+  --func decide --domain "$fixture/domain.json" --emit-go "$work/review"
+```
+
+The [first stage](../cmd/go4t/testdata/retirement/eligibility.gt) decides
+whether to keep the branch. The [second](../cmd/go4t/testdata/retirement/retirement.gt)
+uses that answer and the current state to pick an action. Inside `rules`,
+each `when` adds a condition to every enclosed law. For an eligible, absent
+branch with a recorded retirement, these two rows distinguish revisions:
+
+```text
+identicalHead: o.hasHead && o.sameHead => Retired
+newActivity: o.hasHead && !o.sameHead => Rearm
+```
+
+Inspect `review/candidate.go` and `review/evidence.json` under `$work`.
+The two stages cover 4 and 512 Boolean input combinations independently.
+The Go comparison checks 1,152 snapshots: seven flags and three choices
+each for the previous and current revisions. `EXHAUSTIVE` covers those
+snapshots, not all strings.
+
+Now change only `identicalHead` in a scratch copy. Leave the original Go alone.
+
+```sh
+cp "$fixture/eligibility.gt" "$work/"
+sed '/identicalHead:/s/=> Retired/=> Rearm/' "$fixture/retirement.gt" > "$work/wrong.gt"
+"$work/go4t" synth "$work/wrong.gt" --against "$fixture" \
+  --func decide --domain "$fixture/domain.json" --emit-go "$work/rejected"
+```
+
+Expect a nonzero exit and `COUNTEREXAMPLE`. The new rules still specify one
+answer for every input. But for the same nonempty revision the candidate
+reopens the branch and the original leaves it retired. No `rejected`
+directory is created. The earlier `review` still holds the successful
+candidate. [Read the binding and comparison rules](cli.md#keep-the-original-go-signature)
+before using this on your own package.
+
 ## Four laws in a controller
 
 **When both dependencies are unavailable, which one should the operator
