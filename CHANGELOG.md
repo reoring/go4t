@@ -6,6 +6,30 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-28
+
+### Added
+
+- **Check permissions and related decisions.** An `invariant` can now ask
+  whether a policy permits the chosen action, or compare several calls on
+  updates of the same record with a tuple of expected results. The compiler
+  generates ordinary proofs for both. [Try the access example](docs/cli.md#plan-a-decision-and-check-independent-requirements).
+- **Name a shared precondition.** A local Boolean helper can group required
+  fields and their negations for use in `invariant` guards.
+
+### Changed
+
+- The 65,536-assignment budget for independent invariants now counts only
+  inputs satisfying their guards. `premises` reports that count; the new
+  `examined` field counts representative cases inspected for diagnostics.
+  The full decision table, defining laws and proof limits are unchanged.
+
+### Fixed
+
+- `go4t check` now constructs a witness for supported conjunctions of Boolean
+  fields instead of warning when a narrow precondition happens to miss the
+  first 128 candidates. Other preconditions retain bounded diagnostics.
+
 ## [0.4.0] - 2026-12-28
 
 ### Added
@@ -214,7 +238,8 @@ First tagged release: the language, standard library, `go:` imports,
 `--emit-go`, equational laws, LSP server and self-hosted compiler as described
 in `SPEC.md` at that tag.
 
-[Unreleased]: https://github.com/reoring/go4t/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/reoring/go4t/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/reoring/go4t/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/reoring/go4t/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/reoring/go4t/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/reoring/go4t/compare/v0.1.0...v0.2.0
