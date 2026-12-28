@@ -6,17 +6,71 @@
   <img src="docs/gopher-proof.svg" width="520" alt="The Go Gopher finishing a proof on a blackboard: if A implies B and B implies C, then A implies C.">
 </p>
 
-go4t checks whether a **Go function follows a rule for every input**. You can
-keep the function in Go without adding a runtime dependency, or write it in
-the go4t language and compile it to Go.
+**Let AI draft the laws. Let the compiler derive the implementation.**
 
-Suppose a release is ready and someone has confirmed it. Then, just before
-publication, someone revokes permission. Will your code still publish it?
+go4t can turn rules for a finite decision into a function, check a proof
+against the original rules, and compile it to Go. You can also
+[check an existing Go function](#check-one-go-function) without adding a
+runtime dependency. Neither path needs an AI service.
+
+## Start with the laws
+
+Suppose you ask a coding agent when a release may go out. It gives you
+three sensible rules: don't publish if the release isn't ready, permission
+was revoked, or nobody confirmed it. **A function that always returns
+`false` satisfies all three.** What's missing?
+
+Save this as `rules.gt`. The last law supplies the positive case.
+There is no function body and no hand-written proof.
+
+```text
+package publish
+
+synth func canPublish(ready Bool, revoked Bool, confirmed Bool) Bool
+
+law notReady(v Bool, c Bool) { canPublish(false, v, c) == false }
+law revoked(r Bool, c Bool) { canPublish(r, true, c) == false }
+law unconfirmed(r Bool, v Bool) { canPublish(r, v, false) == false }
+law publishWhenReady() { canPublish(true, false, true) == true }
+```
+
+From a checkout of `main` with Go 1.22 or newer:
+
+```sh
+go build -o ./go4t ./cmd/go4t
+./go4t synth rules.gt -o generated/publish.gt
+./go4t check generated/publish.gt
+./go4t eval 'canPublish(true, false, true)' generated/publish.gt
+./go4t eval 'canPublish(true, true, true)' generated/publish.gt
+```
+
+The calls print `true` and `false`. Open `generated/publish.gt` to inspect
+the decision and its proofs. Remove `publishWhenReady` from the **input**
+and rerun `synth`: `UNDERSPECIFIED` identifies `canPublish(true, false, true)`.
+Both answers are still legal. The compiler asks you to settle the policy
+instead of guessing.
+
+Synthesis accepts Booleans, enums without payloads and flat records of those
+types. You still decide which facts matter and whether the laws express
+your intent. [Try a conflict and call the result from Go](docs/law-first.md).
+
+## Four laws, one Kubernetes reconciler
+
+[WebApplication](controller/example/policies/web/policy.gt) binds an existing Go
+API to four choices: pause, wait for a Database, wait for a Secret, or maintain
+the application. go4t derives that decision and checks it together with a
+reusable controller policy. The generated reconciler uses a Go library to
+watch dependencies, manage a ConfigMap, Deployment and Service, and report
+`Ready`. The application supplies the types, manager and permissions.
+
+We tested the exported planner on **172,800 input combinations**. In Kind,
+a config change rolled a new Pod without changing the Service IP.
+[Reproduce the checks and see what the proofs don't cover](docs/law-first.md#four-laws-in-a-controller).
 
 ## Check one Go function
 
-[This Go function](examples/direct-go/policy/decision.go) returns `true` if the
-release can go ahead. The `//go4t:verify` comment tells go4t which function to read.
+Already have an implementation? [This Go function](examples/direct-go/policy/decision.go)
+makes the same decision. The `//go4t:verify` comment tells go4t which function to read.
 
 ```go
 //go4t:verify
@@ -89,7 +143,7 @@ See [Laws: scope and limits](docs/laws.md) for more examples and
 ## Use go4t in your own Go project
 
 ```sh
-go install github.com/reoring/go4t/cmd/go4t@latest
+go install github.com/reoring/go4t/cmd/go4t@main
 ```
 
 Put the install directory on `PATH`. In your Go module, start with
@@ -178,11 +232,6 @@ go4t run publish.gt
 - `canPublish` can only use the values it's given. Printing the answer is the job of `main`, which returns `IO[Unit]`.
 - Proved laws add no runtime code. You can [call a single generated function from Go](examples/go-decision-template).
 
-If you only have laws, [synthesize a finite decision](docs/cli.md#synthesize-a-decision)
-with `go4t synth`. It reports an input if two answers are still possible.
-For Kubernetes, [generate a reconciler](docs/cli.md#generate-a-controller) from
-two intent laws and a binding to your Go API.
-
 ## When is a test enough?
 
 With three booleans, it's easy to test all eight combinations in Go. Now
@@ -211,6 +260,7 @@ The [evaluation](docs/evaluation.md) includes a comparison with randomized Go te
 
 | Document | What you'll find |
 | --- | --- |
+| [From laws to Go](docs/law-first.md) | Review an AI-written policy, synthesize a function and test a generated reconciler. |
 | [CLI reference](docs/cli.md) | Commands, exit codes and [observation freshness](docs/cli.md#observation-freshness). |
 | [Tutorial for Go developers](docs/tutorial.md) | Types, I/O and laws explained through Go examples. |
 | [Laws](docs/laws.md) | What you can prove and how to write proofs. |
@@ -220,8 +270,8 @@ The [evaluation](docs/evaluation.md) includes a comparison with randomized Go te
 | [Editor setup](editors/README.md) and [agent skill](skills/go4t-dev/SKILL.md) | VS Code, LSP and coding agent instructions. |
 | [Architecture decisions](docs/adr/README.md) and [design history](docs/history/DESIGN.md) | Why the language works the way it does. |
 
-**Version:** go4t is pre-1.0. Syntax and Go interop can change. Replace
-`@latest` with `@v0.2.0` to pin [release v0.2.0](https://github.com/reoring/go4t/releases/tag/v0.2.0).
+**Version:** These examples target `main`, not [release v0.2.0](https://github.com/reoring/go4t/releases/tag/v0.2.0).
+Pin a commit for reproducible builds. Syntax and Go interop can change before 1.0.
 See [known limitations](SPEC.md#9-known-limitations).
 
 ## License

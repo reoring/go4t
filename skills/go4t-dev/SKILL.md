@@ -1,20 +1,85 @@
 ---
 name: go4t-dev
-description: Write, check, and embed go4t (`.gt`) code — the language at github.com/reoring/go4t that compiles to Go and machine-checks `law`s. Use when editing or creating `.gt` files, writing a pure `decide` for a Go program or Kubernetes controller, stating or fixing laws/proofs, reading `go4t check` diagnostics, or generating Go with `--emit-go`. Not for changing the go4t compiler itself (follow CONTRIBUTING.md).
+description: Write, check and embed go4t (.gt) programs. Use for laws and proofs, go4t synth (finite decisions and flat records), go4t controller (OwnedConfigMap and WebApplication), Go exports, and check diagnostics. For compiler changes follow CONTRIBUTING.md.
 ---
 
 # go4t development
 
-go4t compiles to Go. Its value is in three compile-time guarantees for a pure
-function: every `match` is exhaustive, a function without `IO` in its type
-cannot perform I/O, and a `law` is verified for **all** inputs, not for chosen
-test cases.
+**Draft the laws before the implementation.** Include a successful action,
+a denial and what happens when several conditions hold at once. Ask which
+input facts carry authority and which actor can still refuse an operation.
+A proof covers the stated pure decision for every input satisfying its
+guards, not the truth of the requirements, a sampled law or actual I/O.
 
 Source of truth: the go4t repository this file ships in. Read before guessing
 syntax: `docs/tutorial.md`, `docs/laws.md`, `docs/go-interop.md`,
 `docs/cli.md`, `SPEC.md` (§8.3 bindings, §8.7 exported Go API), and
-`docs/stdlib.md` for library names. Every example under `examples/` compiles.
-Where this file and `SPEC.md` differ, `SPEC.md` wins.
+`docs/stdlib.md` for library names. Use the checkout's CLI, not an assumed
+release: see [From laws to Go](../../docs/law-first.md). Where this file
+and `SPEC.md` differ, `SPEC.md` wins.
+
+## Choose the input before generating
+
+| Starting point | Route |
+| --- | --- |
+| An existing Go function | `go4t analyze ./...` then `go4t check` with a verified Go import and laws. Extraction alone is not proof. |
+| A missing finite decision | Write one `synth func` signature and equations. Let `synth` derive the body and missing proofs. |
+| A supported Kubernetes profile | Use `controller` with the existing Go API fields and local intent laws. Do not add a `synth func` signature. |
+| Other decisions, recursive data or arithmetic | Write an ordinary pure function and laws, as below. |
+
+### Finite synthesis
+
+Use `Bool` and local nullary enums, or one flat record of them. The result
+must be a scalar. A record law passes the entire record binder to the target;
+use direct fields for signed Boolean guards and a literal, constructor or
+compatible field on the right. Keep this one-file input free of imports.
+
+```text
+package gate
+type Facts = { enabled: Bool, approved: Bool }
+synth func allow(f Facts) Bool
+law disabled(o Facts) requires !o.enabled { allow(o) == false }
+law active(o Facts) requires o.enabled { allow(o) == o.approved }
+```
+
+```sh
+go4t synth rules.gt -o generated/gate.gt &&
+go4t check generated/gate.gt &&
+go4t build --emit-go core --package gate generated/gate.gt
+```
+
+- Check the **output**, not the unresolved signature. Never hand-edit generated
+  code. On failure stop: a previous output can remain on disk.
+- `UNDERSPECIFIED`: show the input and both answers. Resolve the missing rule
+  from owner intent; never choose a silent default. `CONFLICT`: reconcile both
+  laws at the witness; reordering cannot help. `UNSUPPORTED` and `UNKNOWN`
+  are not contradictions or proof. Do not weaken guards to force success.
+- Exercise the exported Go function against independent expected results.
+  Remove one law in a scratch copy and require the specific gap or conflict.
+
+### Controller generation
+
+Start from `controller/example/policies/{message,web}/policy.gt` and the
+typed APIs in `controller/example/api/`. Use the application module's pinned
+toolchain, compiler and `github.com/reoring/go4t/controller` library.
+The recipe supplies the signature, planner and mandatory laws. Only `intent`
+is synthesized. Application code supplies the schema, scheme, manager,
+permissions and field bindings.
+
+```sh
+cd controller &&
+go generate ./example ./finalizer &&
+go run github.com/reoring/go4t/cmd/go4t check example/web/policy.gt &&
+go test ./example -run '^TestWeb' &&
+go run github.com/reoring/go4t/cmd/go4t explore example/model --invariant safe
+```
+
+Check UID replacement, generation, read failure, lost replies and a quiet
+steady pass. Name what wakes a wait. A child version check cannot enforce
+another object's current approval. `explore` covers only the declared
+model; replay is not exhaustive. Report envtest and disposable Kind runs
+separately from the cluster-free command. See `docs/cli.md` for the
+opt-in finalizer and receiver-side epoch and deadline checks.
 
 ## Default shape: decide in go4t, read and write in Go
 
@@ -34,7 +99,7 @@ compares the three shapes.
 
 ## Workflow
 
-1. **Model the observation as sums, not a value plus a flag.** One constructor
+1. **Use records for independent facts and sums for alternatives.** One constructor
    per situation the decision distinguishes. Use named payloads
    (`Held{owner: String}`), which become named Go fields; positional payloads
    become `F0`, `F1`.
@@ -47,7 +112,8 @@ compares the three shapes.
    not enough.
 5. **Emit Go and call it** from the shell; write the Go tests.
 6. **Mutate.** Break `decide` in a temp copy, one edit per invariant, and confirm
-   a law rejects each. A mutation nothing rejects is a missing law.
+   a law rejects each. Distinguish a missing law from an equivalent or
+   unreachable mutation. A compiler error is not a behavioral counterexample.
 
 ## Commands
 
@@ -62,9 +128,9 @@ go4t build --emit-go _gen --package NAME DIR     # Go sources for a library
 go4t eval 'debug(decide("a", Observed(true, NoLease, 0)))' DIR   # prints Acquire; needs deriving Debug
 ```
 
-- **Only `check` verifies laws.** `build`, `run`, `test` and `eval` compile a
-  file whose laws fail and exit 0. Always run `check` before `build`, and gate
-  CI on both: `go4t check DIR` then `go generate ./... && git diff --exit-code`.
+- **Run `check` explicitly.** `synth` and `controller` check their emitted
+  policies. `build`, `run`, `test` and `eval` do not discharge proof obligations.
+  Check the owning package, regenerate it and check for generated-output drift.
 - A library package needs no `main`. `run`, `build -o` and `--emit-go` with the
   default package `main` do.
 - A directory is one package; pass the directory, not one file, when it has
@@ -238,6 +304,6 @@ alone does not establish.
 
 ## Report
 
-State separately: `go4t check` result (laws proved, hand-written proofs),
+State separately: synthesis outcome and domain, `go4t check` result (laws proved, hand-written proofs),
 emitted package builds, Go tests, mutation results, and what the model does not
 cover. A passing `check` proves the decision, not the system.

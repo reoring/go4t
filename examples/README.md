@@ -6,6 +6,7 @@ Commands run from the checkout root. Network-using examples are marked.
 
 | Example | Shows | Run |
 | --- | --- | --- |
+| [WebApplication](../controller/example/policies/web/policy.gt) | Four laws and typed bindings generate a Kubernetes reconciler. [Walkthrough and results](../docs/law-first.md). Go 1.26.9+, module download; no cluster required. | `cd controller && go generate ./example ./finalizer && go test ./example -run '^TestWeb'` |
 | [freshness](freshness/deadline.gt) | Compare the order of clock reads and API calls in two Go functions. | `cd examples/freshness && go4t freshness deadline.gt --go after --func Reconcile --against before` |
 | [kubernetes](kubernetes/main.gt) | Four Reconcile invariants and a Pod list induction, without a cluster. Run the scenarios with `go4t run examples/kubernetes`. | `go4t check examples/kubernetes && go4t explore examples/kubernetes/...` |
 | [verified-time](verified-time) | A fixed deadline, independent clock ticks and delayed delivery. | `go4t check examples/verified-time && go4t explore examples/verified-time` |

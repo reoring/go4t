@@ -6,16 +6,69 @@
   <img src="docs/gopher-proof.svg" width="520" alt="黒板で「AならばB、BならばC。よってAならばC」の証明を仕上げるGopherくん">
 </p>
 
-go4t は、**Go の関数が、指定したルールをすべての入力で守るか**を検証するツールです。
-既存の Go コードを検証するだけなら、アプリケーションに新しい依存は増えません。
-判断を go4t という言語で書いて、Go にコンパイルすることもできます。
+**AI が法則を書き、コンパイラが実装を導く。**
 
-たとえば、リリースの準備も確認も済んだ後で、公開許可が取り消されました。
-このとき、公開を止められるでしょうか？
+go4t は、入力と出力が有限の判定なら、法則から関数を生成できます。
+生成した関数が元の法則を守ることを証明し、Go にコンパイルします。
+[既存の Go 関数を検証する](#go-の関数を一つ検証する)だけなら、アプリに新たな依存は増えません。
+どちらも AI サービスに接続せずに使えます。
+
+## 法則から始める
+
+リリースの公開条件を AI に書いてもらったら、次の 3 つが返ってきたとします。
+準備ができていなければ公開しない。許可が取り消されていたら公開しない。確認が済んでいなければ公開しない。
+どれももっともですが、**常に `false` を返す関数でも、3 つとも守れます。**
+何が足りないのでしょうか。
+
+次の内容を `rules.gt` に保存してください。最後の法則で「いつ公開するか」を指定します。
+関数の本体も証明の手順も書いていません。
+
+```text
+package publish
+
+synth func canPublish(ready Bool, revoked Bool, confirmed Bool) Bool
+
+law notReady(v Bool, c Bool) { canPublish(false, v, c) == false }
+law revoked(r Bool, c Bool) { canPublish(r, true, c) == false }
+law unconfirmed(r Bool, v Bool) { canPublish(r, v, false) == false }
+law publishWhenReady() { canPublish(true, false, true) == true }
+```
+
+Go 1.22 以上で、`main` をチェックアウトしたリポジトリのルートから実行します。
+
+```sh
+go build -o ./go4t ./cmd/go4t
+./go4t synth rules.gt -o generated/publish.gt
+./go4t check generated/publish.gt
+./go4t eval 'canPublish(true, false, true)' generated/publish.gt
+./go4t eval 'canPublish(true, true, true)' generated/publish.gt
+```
+
+順に `true`、`false` が表示されます。`generated/publish.gt` には判定関数と証明が入っています。
+今度は**入力側**の `publishWhenReady` を消して、`synth` をもう一度実行してみてください。
+`UNDERSPECIFIED` とともに `canPublish(true, false, true)` が示されます。
+この入力だけは、どちらの答えでも法則を守れます。コンパイラは勝手に答えを選びません。
+
+合成に使えるのは `Bool`、引数なしの列挙型、それらをフィールドに持つ平坦なレコードです。
+どの事実を入力にするか、法則が意図どおりかは人が判断します。
+[法則を矛盾させてみる・生成した関数を Go から呼ぶ](docs/law-first.ja.md)
+
+## 4 本の法則から Kubernetes の Reconciler を生成する
+
+[WebApplication](controller/example/policies/web/policy.gt) では、既存の Go API のフィールドを指定し、
+休止、Database 待ち、Secret 待ち、アプリの維持を 4 本の法則で書き分けます。
+go4t はこの判断を合成し、共通の制御ルールと組み合わせて検証します。
+生成した Reconciler は Go ライブラリを使って依存先を監視し、
+ConfigMap・Deployment・Service を管理して `Ready` を報告します。
+API 型、Manager、権限はアプリ側で用意します。
+
+生成した Go の判断関数を **172,800 通りの入力**で検査しました。
+Kind では、設定を変えると Service の IP を維持したまま Pod が入れ替わりました。
+[検証の再現手順と証明の範囲](docs/law-first.ja.md#controller-に使う-4-本の法則)
 
 ## Go の関数を一つ検証する
 
-[この Go 関数](examples/direct-go/policy/decision.go)は、公開してよいときに `true` を返します。
+すでに実装があるときはどうでしょう。[この Go 関数](examples/direct-go/policy/decision.go)も同じ公開条件を判定します。
 先頭の `//go4t:verify` は、検証する関数を go4t に伝えるコメントです。
 
 ```go
@@ -81,7 +134,7 @@ counterexample: ready = true, confirmed = true
 ## 自分の Go プロジェクトで使う
 
 ```sh
-go install github.com/reoring/go4t/cmd/go4t@latest
+go install github.com/reoring/go4t/cmd/go4t@main
 ```
 
 インストール先を `PATH` に追加し、対象の Go モジュールで実行します。
@@ -167,10 +220,6 @@ go4t run publish.gt
 - `canPublish` は渡された値だけで判断します。画面への出力は `IO[Unit]` を返す `main` が担当します。
 - 証明した法則は生成する Go コードには含まれません。[Go から関数を一つだけ呼ぶ例](examples/go-decision-template)もあります。
 
-実装がまだなければ、`go4t synth` で[法則から有限型の関数を生成](docs/cli.ja.md#法則から実装を生成する)できます。
-答えが一つに決まらないときは、その入力を表示します。Kubernetes 向けには、法則 2 本と
-Go のフィールド指定から [ConfigMap を管理する Reconciler](controller/example) を生成できます。
-
 ## テストとどう使い分けるか
 
 今回のように入力が `bool` 3 つなら、Go のテストで全 8 通りを試すのも簡単です。
@@ -196,6 +245,7 @@ API が正しい所有者一覧を返すか、実際にどの Pod を退避し�
 
 | ドキュメント | 内容 |
 | --- | --- |
+| [法則から Go へ](docs/law-first.ja.md) | AI が書いた法則をレビューし、関数を合成して、生成した Reconciler を試す。 |
 | [CLI リファレンス](docs/cli.ja.md) | コマンド、終了コード、[観測した事実の有効期間](docs/cli.ja.md#観測した事実の有効期間)。 |
 | [Go 開発者向けチュートリアル](docs/tutorial.md) | Go と比べながら型、I/O、法則を学ぶ。 |
 | [法則](docs/laws.ja.md) | 法則で扱えること、扱えないこと、証明の書き方。 |
@@ -205,8 +255,8 @@ API が正しい所有者一覧を返すか、実際にどの Pod を退避し�
 | [エディタ設定](editors/README.md)・[エージェント向け手順](skills/go4t-dev/SKILL.md) | VS Code、LSP、コーディングエージェントでの使い方。 |
 | [設計上の決定](docs/adr/README.md)・[設計履歴](docs/history/DESIGN.md) | 設計の背景と変更の経緯。 |
 
-**バージョン**：1.0 未満のため、文法や Go との連携方法は変わることがあります。
-[リリース v0.2.0](https://github.com/reoring/go4t/releases/tag/v0.2.0) に固定するには、`@latest` を `@v0.2.0` に替えてください。[既知の制限](SPEC.md#9-known-limitations)
+**バージョン**：このページの例は [リリース v0.2.0](https://github.com/reoring/go4t/releases/tag/v0.2.0) ではなく `main` が対象です。
+再現性が必要ならコミットを固定してください。1.0 までは文法や Go との連携方法が変わることがあります。[既知の制限](SPEC.md#9-known-limitations)
 
 ## ライセンス
 

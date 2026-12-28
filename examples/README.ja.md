@@ -7,6 +7,7 @@
 
 | 例 | 内容 | 実行 |
 | --- | --- | --- |
+| [WebApplication](../controller/example/policies/web/policy.gt) | 4 本の法則と型の対応から Kubernetes の Reconciler を生成。[手順と結果](../docs/law-first.ja.md)。Go 1.26.9 以上、モジュールのダウンロードあり。クラスタ不要。 | `cd controller && go generate ./example ./finalizer && go test ./example -run '^TestWeb'` |
 | [freshness](freshness/deadline.gt) | 時計を読む順序を変えた Go 関数の比較 | `cd examples/freshness && go4t freshness deadline.gt --go after --func Reconcile --against before` |
 | [kubernetes](kubernetes/main.gt) | クラスタ不要。Reconcile の不変条件4例と Pod リストの帰納法。`go4t run examples/kubernetes` で各シナリオを実行 | `go4t check examples/kubernetes && go4t explore examples/kubernetes/...` |
 | [verified-time](verified-time) | 期限到達と送信後の遅延を別に検査 | `go4t check examples/verified-time && go4t explore examples/verified-time` |
