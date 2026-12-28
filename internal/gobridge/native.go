@@ -34,6 +34,10 @@ func NativeTest(p *native.Plan, domain native.Domain, c native.Candidate, input,
 	for alias := range p.Imports {
 		g.used[alias] = true
 	}
+	for alias := range p.ProbeImports {
+		g.used[alias] = true
+	}
+	probe := len(p.Projection) != 0
 	reference = g.fresh("RawReference")
 	from := g.fresh("RawUpstream")
 	b := &g.code
@@ -49,7 +53,11 @@ func NativeTest(p *native.Plan, domain native.Domain, c native.Candidate, input,
 		return nil, "", err
 	}
 	for _, alias := range aliases {
-		fmt.Fprintf(b, "%s %q\n", alias, p.Imports[alias])
+		path := p.Imports[alias]
+		if path == "" {
+			path = p.ProbeImports[alias]
+		}
+		fmt.Fprintf(b, "%s %q\n", alias, path)
 	}
 	b.WriteString(`)
 
@@ -80,6 +88,12 @@ func _go4tString(s string) any {
 			fmt.Fprintf(b, "func _go4tSet%[1]s[T ~%[1]s](dst *T, value %[1]s) { *dst = T(value) }\n", kind)
 		}
 	}
+	rowType := func(s native.Stage) string {
+		if probe {
+			return "_go4tRow"
+		}
+		return fmt.Sprintf("[%d]bool", len(s.Axes))
+	}
 	// Keep projection expressions in their own scope: harness locals must
 	// not shadow package constants or aliases used by the bindings.
 	for i, stage := range p.Stages {
@@ -87,7 +101,8 @@ func _go4tString(s string) any {
 		if i != 0 {
 			fmt.Fprintf(b, ", %s bool", from)
 		}
-		fmt.Fprintf(b, ") [%d]bool { return [...]bool{\n", len(stage.Axes))
+		row := rowType(stage)
+		fmt.Fprintf(b, ") %s { return %s{\n", row, row)
 		for j, fact := range stage.Facts {
 			expr := fact.Text
 			if fact.From {
@@ -99,6 +114,11 @@ func _go4tString(s string) any {
 		}
 		b.WriteString("} }\n")
 	}
+	if probe {
+		if err := projectionHelpers(b, p, c); err != nil {
+			return nil, "", err
+		}
+	}
 	fmt.Fprintf(b, `func %s(_t *_go4tTest.T) {
 	var _candidate func(%s) %s = %s
 	var x %s
@@ -107,24 +127,37 @@ func _go4tString(s string) any {
 	var _axes []struct{ Values _go4tJSON.RawMessage }
 	if err := _go4tJSON.Unmarshal(_data, &_axes); err != nil { _t.Fatal(err) }
 	var _result struct {
-		Verdict string
-		Checked uint64
-		Covered map[string]uint64
-		Facts map[string]map[string]bool
-		Inputs []any
-		Want, Got any
-	}
+		Verdict string "json:\"verdict\""
+		Checked uint64 "json:\"checked\""
+		Covered map[string]uint64 "json:\"covered\""
+		Facts map[string]map[string]bool "json:\"facts,omitempty\""
+		Inputs []any "json:\"inputs,omitempty\""
+		Want any "json:\"want,omitempty\""
+		Got any "json:\"got,omitempty\""
 `, NativeTestName, p.InputType, p.OutputType, p.Ref.Name, p.InputType, input)
+	if probe {
+		b.WriteString(`Projection []_go4tClaim "json:\"projection\""` + "\n")
+	}
+	b.WriteString("}\n")
 	for i, stage := range p.Stages {
-		fmt.Fprintf(b, "_seen%d := make(map[[%d]bool]struct{})\n", i, len(stage.Axes))
+		fmt.Fprintf(b, "_seen%d := make(map[%s]struct{})\n", i, rowType(stage))
 	}
 	b.WriteString("_save := func() {\n_result.Covered = map[string]uint64{\n")
 	for i, stage := range p.Stages {
 		fmt.Fprintf(b, "%q: uint64(len(_seen%d)),\n", stage.Alias, i)
 	}
+	b.WriteString("}\n")
+	if probe {
+		fmt.Fprintf(b, `for i := range _result.Projection {
+			r := &_result.Projection[i]
+			if r.Verdict == "" {
+				if r.Checked == %d { r.Verdict = %q } else { r.Verdict = %q }
+			}
+		}
+`, domain.Expected, verify.Exhaustive, verify.Bounded)
+	}
 	// Append so that running the test twice cannot replace the first report.
-	fmt.Fprintf(b, `}
-		f, err := _go4tOS.OpenFile(%q, _go4tOS.O_WRONLY|_go4tOS.O_APPEND|_go4tOS.O_CREATE, 0600)
+	fmt.Fprintf(b, `f, err := _go4tOS.OpenFile(%q, _go4tOS.O_WRONLY|_go4tOS.O_APPEND|_go4tOS.O_CREATE, 0600)
 		if err != nil { _t.Fatal(err) }
 		if err := _go4tJSON.NewEncoder(f).Encode(_result); err != nil { _t.Fatal(err) }
 		if err := f.Close(); err != nil { _t.Fatal(err) }
@@ -133,22 +166,28 @@ func _go4tString(s string) any {
 	for i, kind := range kinds {
 		fmt.Fprintf(b, "_values%d := _go4tValues[%s](_axes[%d].Values)\n", i, kind, i)
 	}
+	if probe {
+		projectionSetup(b, p, domain, kinds)
+	}
 	// The last axis varies fastest. Reuse the same value slot, but pass a
 	// copy by value to each decision, before computing any stage projections.
 	for i, axis := range domain.Axes {
 		fmt.Fprintf(b, "for _, _value := range _values%d {\n_go4tSet%s(&%s, _value)\n", i, kinds[i], axis.Path)
 	}
 	fmt.Fprintf(b, "_want, _got := %s(x), _candidate(x)\n_result.Checked++\n", reference)
+	if probe {
+		b.WriteString("_rows := _go4tInspect(x, _got)\n")
+	}
 	for i := range p.Stages {
-		fmt.Fprintf(b, "_row%d := _go4tRow%d(x", i, i)
-		if i != 0 {
-			fmt.Fprintf(b, ", %s(", c.Cores[i-1])
-			for j := range p.Stages[i-1].Axes {
-				fmt.Fprintf(b, "_row%d[%d],", i-1, j)
-			}
-			b.WriteString(")")
+		if probe {
+			fmt.Fprintf(b, "_row%d := _rows[%d]\n", i, i)
+		} else {
+			nativeRow(b, p, c, i)
 		}
-		fmt.Fprintf(b, ")\n_seen%d[_row%d] = struct{}{}\n", i, i)
+		fmt.Fprintf(b, "_seen%d[_row%d] = struct{}{}\n", i, i)
+	}
+	if probe {
+		fmt.Fprintf(b, projectionStep, verify.Counterexample)
 	}
 	fmt.Fprintf(b, "if _want != _got {\n_result.Verdict = %q\n", verify.Counterexample)
 	fmt.Fprintf(b, "_result.Inputs = []any{%s}\n", nativeWitness(p.Ref.Input, "x"))
@@ -169,11 +208,26 @@ func _go4tString(s string) any {
 	return []byte(b.String()), reference, nil
 }
 
+func nativeRow(b *strings.Builder, p *native.Plan, c native.Candidate, i int) {
+	fmt.Fprintf(b, "_row%d := _go4tRow%d(x", i, i)
+	if i != 0 {
+		fmt.Fprintf(b, ", %s(", c.Cores[i-1])
+		for j := range p.Stages[i-1].Axes {
+			fmt.Fprintf(b, "_row%d[%d],", i-1, j)
+		}
+		b.WriteString(")")
+	}
+	b.WriteString(")\n")
+}
+
 // An alias used only in a yield belongs in the candidate, not in the test.
 func nativeImports(p *native.Plan) ([]string, error) {
 	var aliases []string
-	if len(p.Imports) == 0 {
+	if len(p.Imports) == 0 && len(p.ProbeImports) == 0 {
 		return nil, nil
+	}
+	for alias := range p.ProbeImports {
+		aliases = append(aliases, alias)
 	}
 	visit := func(text string) error {
 		expr, err := parser.ParseExpr(text)

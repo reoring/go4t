@@ -49,15 +49,22 @@ func (b *binder) fact(axis string, fact *native.Expr) error {
 		}
 		text = "x." + axis
 	}
+	expr, err := b.boolean(text)
+	if err == nil {
+		fact.Text = expr
+	}
+	return err
+}
+
+func (b *binder) boolean(text string) (string, error) {
 	e, err := b.typed(text, ast.NewIdent("bool"))
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := b.expression(e); err != nil {
-		return err
+		return "", err
 	}
-	fact.Text, err = canonical(e)
-	return err
+	return canonical(e)
 }
 
 // Only scalar input leaves have paths. A promoted selector, method, package

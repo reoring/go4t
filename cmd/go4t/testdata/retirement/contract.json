@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "target": "decide",
+  "projection": [
+    {"id": "head-identity", "stage": "next", "fact": "sameHead", "expect": "x.previous == x.revision"},
+    {"id": "has-prior", "stage": "next", "preserve": "x.previous != \"\""},
+    {"id": "retiring", "stage": "eligible", "preserve": "x.deleting"}
+  ]
+}

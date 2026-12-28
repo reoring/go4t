@@ -75,6 +75,7 @@ func (s *Session) NativeReference(path, name string) (*native.Reference, error) 
 		Package: pkg.pkg, Fset: pkg.fset, Decl: decl, Files: pkg.files, Info: &pkg.info,
 		Imports: imports, Input: input, Output: output, IntBits: int(pkg.intBits),
 		Build: build, Digest: digest,
+		SourceNames: src.syntax.GoFiles, SourceHashes: src.syntax.FileHashes,
 	}, nil
 }
 

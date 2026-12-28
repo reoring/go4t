@@ -19,7 +19,7 @@ func Bind(p *native.Plan) error {
 	if err != nil {
 		return err
 	}
-	p.Comparisons, p.Unused = nil, nil
+	p.Comparisons, p.Unused, p.ProbeImports = nil, nil, nil
 	for i := range p.Stages {
 		s := &p.Stages[i]
 		if len(s.Facts) == 0 {
@@ -54,13 +54,15 @@ func Bind(p *native.Plan) error {
 	} else if !b.used["x"] {
 		p.Unused = []string{"x"}
 	}
-	return nil
+	// Observations affect domain coverage, never the candidate's dependencies.
+	return b.projections()
 }
 
 type binder struct {
 	plan    *native.Plan
 	used    map[string]bool
 	aliases map[*types.Package]string
+	imports map[string]string
 	files   *token.FileSet
 	info    types.Info
 	checker *types.Checker
@@ -107,6 +109,7 @@ func newBinder(p *native.Plan) (*binder, error) {
 		}
 	}
 	p.Imports = make(map[string]string)
+	b.imports = p.Imports
 	var input, output ast.Expr
 	if ref.Decl != nil && ref.Info != nil {
 		input = ref.Decl.Type.Params.List[0].Type
@@ -159,6 +162,6 @@ func (b *binder) signatureType(t types.Type, syntax ast.Expr) (string, error) {
 
 func (b *binder) useImport(dep *types.Package) string {
 	alias := b.aliases[dep]
-	b.plan.Imports[alias] = dep.Path()
+	b.imports[alias] = dep.Path()
 	return alias
 }

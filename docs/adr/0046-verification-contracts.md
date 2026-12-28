@@ -24,7 +24,7 @@ These are different gaps. Neither is a reason to change the proof checker.
 
 ## Scope
 
-Add one optional versioned JSON contract (`--contract FILE`) to native
+Use one optional versioned JSON contract (`--contract FILE`) with native
 `synth --against` and `explore`, and a small Go test API for replay. No
 new `.gt` syntax, external process launcher, persistent service, solver,
 Kubernetes dependency or change to unflagged commands. Keep
@@ -39,7 +39,7 @@ refers to a source counterexample and a separately identified target build.
 
 Use the [retirement fixture](../../cmd/go4t/testdata/retirement/retirement.gt)
 with the existing `--against`, `--func`, `--domain` and `--emit-go` flags.
-A proposed contract for that fixture is:
+A contract for that fixture is:
 
 ```json
 {
@@ -100,7 +100,7 @@ mistake; go4t cannot establish that the requested meaning is the right one.
    finds the earliest second row, not a minimum edit distance. Never collect
    all input pairs. For `N` raw rows and `K` observations the grouping work
    is `O(N*K)` with at most `sum(min(N, stage rows))` entries over preserve
-   claims. Preflight checked products: proposed caps 64 claims, 16 million
+   claims. Preflight checked products: caps of 64 claims, 16 million
    claim evaluations and one million representative slots per run. Overflow
    or excess is `BOUNDED` before allocating. Existing limits still apply.
 4. `internal/verification` validates the private report, expected counts,
@@ -120,7 +120,7 @@ binding instead of blessing the reconstructed row.
 
 ## 2. Make external dependencies explicit, not axioms
 
-A second proposed contract, for `explore MODEL --invariant safe`:
+A second contract, for `explore MODEL --invariant safe`:
 
 ```json
 {
@@ -210,8 +210,8 @@ or serializes the observed value by default.
    Go helper consumes the original and replay reports and requires matching
    subject, contract, alphabet, event list and `COUNTEREXAMPLE`. The model
    replay's own nonzero exit is expected. Reject unknown events, duplicate
-   mappings and a missing
-   observation point. The full model alphabet must have a unique mapping.
+   mappings and a missing observation point. The full model alphabet must
+   have a unique mapping.
 2. Reset the test fixture and inspect its initial state. Apply each event
    once in order and inspect after each application, including repeated
    states. A delayed send enqueues work; arrival delivers it. An adapter
@@ -256,7 +256,7 @@ engine, so application adapters never enter the generated verifier module.
    empty trace, a repeated state, an earlier violation and a lost reply.
 4. Keep the v0.5.0 law and tuple regressions. Reuse the external 70-law trial
    as supplementary compatibility evidence only, not a required dependency
-   of public CI. No implementation or performance measurements yet.
+   of public CI.
 
 ## Alternatives and non-goals
 

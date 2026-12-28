@@ -1,0 +1,17 @@
+package delivery
+
+type Event = Send | Revoke | Fence | Arrive deriving Debug
+type State = { pending: Bool, revoked: Bool, fenced: Bool, visible: Bool }
+
+func initial() State { State(false, false, false, false) }
+
+func step(s State, e Event) State {
+  match e {
+    Send => if s.revoked { s } else { s{pending: true} }
+    Revoke => s{revoked: true}
+    Fence => if s.revoked { s{fenced: true, visible: false} } else { s }
+    Arrive => if s.pending { s{pending: false, visible: true} } else { s }
+  }
+}
+
+func safe(s State) Bool { !s.fenced || !s.visible }

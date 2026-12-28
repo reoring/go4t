@@ -11,12 +11,14 @@ import (
 	"time"
 
 	"github.com/reoring/go4t/extract"
+	"github.com/reoring/go4t/internal/contract"
 	"github.com/reoring/go4t/internal/driver"
 	"github.com/reoring/go4t/internal/nativesynth"
 	"github.com/reoring/go4t/verify"
 )
 
 type nativeOptions struct {
+	contracts                         contractOptions
 	against, function, domain, output string
 	autoPlan                          bool
 	limit                             uint64
@@ -24,6 +26,7 @@ type nativeOptions struct {
 }
 
 func (o *nativeOptions) register(f *flag.FlagSet) {
+	o.contracts.register(f)
 	f.StringVar(&o.against, "against", "", "Go package in the current module")
 	f.StringVar(&o.function, "func", "", "original package function")
 	f.StringVar(&o.domain, "domain", "", "JSON domains for open Go inputs")
@@ -80,7 +83,11 @@ func (o nativeOptions) run(input, out string) error {
 	if !info.IsDir() || mod != root {
 		return errors.New("synth: --against must be a package directory in the invoking module")
 	}
-	req := nativesynth.Request{Input: input, Against: against, Function: o.function, Limit: o.limit, AutoPlan: o.autoPlan}
+	req := nativesynth.Request{Input: input, Against: against, Function: o.function, Limit: o.limit, AutoPlan: o.autoPlan, Timeout: o.timeout}
+	req.Contract, req.Tool, err = o.contracts.load(o.function, "native")
+	if err != nil {
+		return err
+	}
 	req.Source, err = os.ReadFile(input)
 	if err != nil {
 		return err
@@ -102,18 +109,29 @@ func (o nativeOptions) run(input, out string) error {
 	defer cancel()
 	report, files, ref := nativesynth.Run(ctx, req)
 	if report.Verdict == verify.Exhaustive {
-		if err = extract.RecheckNative(ref); err != nil {
+		err = extract.RecheckNative(ref)
+		if err == nil && req.Contract != nil {
+			err = report.RecheckInputs(req, o.domain)
+			if err == nil {
+				err = o.contracts.recheck(req.Contract, "native")
+			}
+		}
+		if err != nil {
 			report.Phase, report.Reason, report.Verdict = "snapshot", err.Error(), verify.Unknown
 		} else if err = ctx.Err(); err != nil {
 			report.Phase, report.Reason, report.Verdict = "snapshot", err.Error(), verify.Bounded
 		}
+		if err != nil && report.Contract != nil {
+			contract.Evaluate(req.Contract, report.Contract, report.Verdict)
+		}
 	}
+	publish := report.Verdict == verify.Exhaustive && (req.Contract == nil || report.Contract != nil && report.Contract.Gate == contract.Ready)
 	data, err := json.Marshal(report)
 	if err != nil {
 		return err
 	}
 	data = append(data, '\n')
-	if report.Verdict == verify.Exhaustive {
+	if publish {
 		files["evidence.json"] = data
 		if err := publishNative(o.output, files); err != nil {
 			return err
@@ -122,7 +140,7 @@ func (o nativeOptions) run(input, out string) error {
 	if _, err := os.Stdout.Write(data); err != nil {
 		return err
 	}
-	if report.Verdict != verify.Exhaustive {
+	if !publish {
 		fmt.Fprintf(os.Stderr, "%s: %s: %s\n", input, report.Phase, report.Reason)
 		return exitStatus(1)
 	}

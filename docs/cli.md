@@ -260,6 +260,93 @@ checked stages and their digests. The candidate **replaces** the function;
 do not compile two definitions together. Test the replacement with the
 unchanged callers before adopting it. The command does not edit the target.
 
+## Verification contracts
+
+Use `--contract FILE` on `synth --against` or `explore` to check what the
+model assumes about its inputs and its environment. Without this option,
+there is no adoption gate and external assumptions are **untracked**. The
+flags do not change the proof rules or remove any inputs or transitions.
+Run the examples from a checkout with a matching compiler.
+
+### Does the projection preserve a distinction?
+
+```sh
+fixture=cmd/go4t/testdata/retirement
+out=$(mktemp -d)
+go4t synth "$fixture/retirement.gt" --against "$fixture" --func decide \
+  --domain "$fixture/domain.json" --contract "$fixture/contract.json" \
+  --emit-go "$out/review"
+```
+
+The [contract](../cmd/go4t/testdata/retirement/contract.json) checks the
+Boolean arguments actually sent to the two stages on 1,152 raw inputs.
+`fact` + `expect` checks a particular field against an independent expression
+on `x`. `preserve` asks whether the complete stage input still distinguishes
+the two answers to a question about `x`, even if the result ignores that
+distinction. It accepts an inverted encoding, but not two inputs with the
+same facts and opposite answers. Inspect `contract.projection` for the
+witness, the common row and the differing raw paths. `raw` still compares
+the entire Go result independently. Use synthetic inputs, not credentials.
+
+These expressions use the `//go4t:fact` fragment and domain requirements
+above. A constant observation can pass: check the `true` and `false` counts.
+Budgets: 64 claims, 16 million observation evaluations and one million
+representative slots. Exceeding a budget gives `BOUNDED`, not a proof.
+
+### Reproduce a model failure in an application test
+
+```sh
+fixture=cmd/go4t/testdata/contract
+out=$(mktemp -d)
+go4t explore "$fixture/write.gt" --contract "$fixture/receiver.json" > "$out/search.json"
+go4t explore "$fixture/write.gt" --contract "$fixture/receiver.json" \
+  --replay "$out/search.json" > "$out/replay.json"
+```
+
+Both commands deliberately exit **1**. Require `COUNTEREXAMPLE` in both,
+not just a nonzero exit. The trace is `Send, Revoke, Fence, Arrive`. A
+queued write can arrive after revocation. Confirm it on the **source** model
+with the same compiler, contract, invariant, files and limits. With a
+contract the model must be self-contained go4t, not a `go:` import.
+Unflagged replay remains available for older reports and changed models.
+
+Pass both JSON byte slices to `replay.Run` in a trusted Go test. Implement
+`Reset`, `Apply` and `Observe`, map the entire alphabet to test actions, and
+supply a predicate returning the violated invariant name or `""`. The
+[receiver test](../cmd/go4t/contract_test.go) compares two target builds
+against the same trace. `REPRODUCED` requires the same violation at the same
+prefix; `DIVERGED` means a different violation or prefix. `INCONCLUSIVE`
+covers missing observations or execution failures. `NOT_REPRODUCED` only
+means this trace passed (`TESTED`). Explore the corrected model separately.
+
+### Require evidence before adoption
+
+A version-1 contract names the Go function or model invariant as `target`.
+Each [assumption](../cmd/go4t/testdata/contract/receiver.json) describes an
+external statement. Its optional `stage` or `event` must exist. Pin `test`,
+`build` and `scope` under `evidence` to accept an observation. Run once to
+obtain `contract.subject_sha256` and `contract.contract_sha256`. Have the
+trusted test produce a JSON receipt with these fields:
+
+| Receipt fields | Contents |
+| --- | --- |
+| `version`, `assumption` | `1` and the assumption ID |
+| `subject_sha256`, `contract_sha256` | The two hashes from that exact run |
+| `test`, `build`, `scope` | The pinned test, immutable implementation build and environment |
+| `outcome` | `SUPPORTED` or `REFUTED` |
+| `artifact`, `artifact_sha256` | A regular sibling file name and the lowercase SHA-256 of its bytes |
+
+Rerun with `--receipt FILE` for each observation. No manifest executes a
+command. Hashes detect mismatched bytes, **not** who produced them. An
+unverified dependency is `OPEN`; an obsolete receipt is `STALE`. A matching
+refutation wins. A supported observation does not prove a universal claim.
+
+Read both `verdict` and `contract.gate`. An `EXHAUSTIVE` model with an open
+assumption is `BLOCKED` and exits nonzero. Only a successful verdict with
+`READY` exits zero or publishes a native review directory. Use stdout even
+when publication is blocked. See [ADR 0046](adr/0046-verification-contracts.md)
+for the identity and trust boundaries.
+
 ## Generate a controller
 
 The [controller example](../controller/example) supplies two namespaced Go
@@ -538,7 +625,8 @@ and `DecideFn` select the same wrapper. One return value only.
   (unlimited); zero checks only the initial state. Ties follow declaration order.
 - `--timeout` is a positive Go duration (default `30s`) for each execution
   or solver invocation, excluding compilation. A cut frontier or execution
-  limit is `BOUNDED`, not proof. Only `EXHAUSTIVE` and `PROVED` exit zero.
+  limit is `BOUNDED`, not proof. Only `EXHAUSTIVE` and `PROVED` can exit zero;
+  [verification contracts](#verification-contracts) additionally require `READY`.
   Reports include `checked`, a reason when applicable, and witness `inputs`,
   `want` / `got` or ordered `events`. `checked` counts completed pairs or
   distinct states, not the number of assignments covered by an SMT proof.

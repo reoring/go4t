@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "target": "safe",
+  "assumptions": [
+    {
+      "id": "receiver-fence",
+      "event": "Arrive",
+      "statement": "After a fence, the receiver rejects writes sent under the old grant.",
+      "evidence": {"test": "TestStaleWrite", "build": "receiver-2", "scope": "isolated-api-v1"}
+    }
+  ]
+}

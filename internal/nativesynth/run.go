@@ -5,10 +5,13 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/reoring/go4t/codegen"
 	"github.com/reoring/go4t/extract"
+	"github.com/reoring/go4t/internal/contract"
 	"github.com/reoring/go4t/internal/native"
 	"github.com/reoring/go4t/internal/nativebind"
 	"github.com/reoring/go4t/internal/synth"
@@ -21,6 +24,9 @@ type Request struct {
 	Source, Domain           []byte
 	Limit                    uint64
 	AutoPlan                 bool
+	Contract                 *contract.Input
+	Tool                     string
+	Timeout                  time.Duration
 }
 
 type StageReport struct {
@@ -50,6 +56,9 @@ type Report struct {
 	Obligations []synth.ObligationReport `json:"obligations,omitempty"`
 	Raw         *native.RawEvidence      `json:"raw,omitempty"`
 	Digests     map[string]string        `json:"sha256,omitempty"`
+	Contract    *contract.Report         `json:"contract,omitempty"`
+
+	upstreamPath, upstreamDigest string
 }
 
 func digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
@@ -119,10 +128,16 @@ func (r *Report) recordStage(s native.Stage, evidence synth.Evidence, err error,
 // checks the reference again immediately before publishing the review bundle.
 func Run(ctx context.Context, req Request) (Report, map[string][]byte, *native.Reference) {
 	r := Report{Function: req.Function, Phase: "synthesis", Verdict: verify.Unknown}
+	if req.Contract != nil {
+		r.Contract = contract.NewReport(req.Contract, req.Tool, "native")
+	}
 	fail := func(v verify.Verdict, err error) (Report, map[string][]byte, *native.Reference) {
 		r.Verdict, r.Reason = v, err.Error()
 		if ctx.Err() != nil {
 			r.Verdict, r.Reason = verify.Bounded, ctx.Err().Error()
+		}
+		if r.Contract != nil && r.Contract.SubjectSHA256 != "" {
+			contract.Evaluate(req.Contract, r.Contract, r.Verdict)
 		}
 		return r, nil, nil
 	}
@@ -146,6 +161,16 @@ func Run(ctx context.Context, req Request) (Report, map[string][]byte, *native.R
 	p.Ref = ref
 	r.Build, r.Reference = ref.Build, ref.Digest
 	r.Phase = "binding"
+	if req.Contract != nil {
+		names := make([]string, len(p.Stages))
+		for i := range p.Stages {
+			names[i] = p.Stages[i].Alias
+		}
+		if err := req.Contract.ValidateSelectors(names); err != nil {
+			return fail(verify.Unsupported, err)
+		}
+		p.Projection = slices.Clone(req.Contract.Projection)
+	}
 	if err := nativebind.Bind(p); err != nil {
 		return fail(verify.Unsupported, err)
 	}
@@ -159,6 +184,11 @@ func Run(ctx context.Context, req Request) (Report, map[string][]byte, *native.R
 		return fail(verify.Unsupported, err)
 	}
 	r.Domain = &domain
+	if len(p.Projection) != 0 {
+		if err := nativebind.CheckProjectionBudget(p, domain.Expected); err != nil {
+			return fail(verify.Bounded, err)
+		}
+	}
 	r.Phase = "emission"
 	candidate, err := codegen.GenerateNative(p)
 	if err != nil {
@@ -168,6 +198,9 @@ func Run(ctx context.Context, req Request) (Report, map[string][]byte, *native.R
 	r.Digests = make(map[string]string, len(files))
 	for name, data := range files {
 		r.Digests[name] = digest(data)
+	}
+	if r.Contract != nil {
+		r.Contract.SubjectSHA256 = req.subject(ref, &r)
 	}
 	r.Phase = "core"
 	for i, stage := range p.Stages {
@@ -195,6 +228,9 @@ func Run(ctx context.Context, req Request) (Report, map[string][]byte, *native.R
 	if err != nil {
 		return fail(verify.Unknown, err)
 	}
+	if r.Contract != nil {
+		r.Contract.Projection, raw.Projection = raw.Projection, nil
+	}
 	r.Raw = &raw
 	if err := complete(raw.Report, domain.Expected); err != nil {
 		return fail(failureVerdict(raw.Report), err)
@@ -212,6 +248,20 @@ func Run(ctx context.Context, req Request) (Report, map[string][]byte, *native.R
 		return fail(verify.Bounded, ctx.Err())
 	}
 	r.Verdict, r.Phase = verify.Exhaustive, "complete"
+	if r.Contract != nil {
+		r.Phase = "projection"
+		for _, pr := range r.Contract.Projection {
+			if err := complete(pr.Report, domain.Expected); err != nil {
+				return fail(failureVerdict(pr.Report), fmt.Errorf("projection %s: %w", pr.ID, err))
+			}
+		}
+		contract.Evaluate(req.Contract, r.Contract, r.Verdict)
+		if r.Contract.Gate != contract.Ready {
+			r.Phase, r.Reason = "contract", strings.Join(r.Contract.Reasons, "; ")
+			return r, nil, ref
+		}
+		r.Phase = "complete"
+	}
 	return r, files, ref
 }
 

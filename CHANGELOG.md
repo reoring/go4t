@@ -6,6 +6,14 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- [Verification contracts](docs/cli.md#verification-contracts) check that a
+  native decision keeps required input distinctions, and let `synth --against`
+  and `explore` report unresolved external assumptions separately from their
+  verification results. The new `replay` Go package checks a confirmed model
+  counterexample against an application test adapter.
+
 ## [0.5.0] - 2026-12-28
 
 ### Added

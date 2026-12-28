@@ -3,6 +3,7 @@
 package native
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"go/ast"
 	"go/token"
@@ -27,6 +28,8 @@ type Reference struct {
 	IntBits         int
 	Build           map[string]string
 	Digest          string
+	SourceNames     []string
+	SourceHashes    [][sha256.Size]byte
 }
 
 // Expr starts as one source expression and is canonicalized by binding.

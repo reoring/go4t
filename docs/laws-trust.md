@@ -75,6 +75,9 @@ cannot supply a proof or establish a feasible execution of the original Go.
   evaluation steps and total proof work; a sibling never skips a check.
 - **Refactoring tools.** `extract`, `verify` and `explore` cannot close a
   `law`. Their evidence and assumptions are [separate](cli.md#checking-a-refactoring).
+  [Verification contracts](cli.md#verification-contracts) can block adoption,
+  but a test receipt can neither establish a theorem nor prune a transition.
+  Trust the producer of the receipt and the application adapter independently.
 
 ## 3. What a proved law does not say
 

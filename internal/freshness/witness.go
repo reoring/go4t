@@ -10,11 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf16"
-	"unicode/utf8"
 
 	"github.com/reoring/go4t/codegen"
 	"github.com/reoring/go4t/internal/driver"
+	"github.com/reoring/go4t/internal/losslessjson"
 	"github.com/reoring/go4t/verify"
 )
 
@@ -168,7 +167,7 @@ func main() {
 // Decoding directly into a struct silently accepts missing, duplicate,
 // case-folded and null fields. Check a complete, exact object first.
 func validateWorld(fields map[string]string, raw json.RawMessage) error {
-	if !validWorldJSON(raw) {
+	if losslessjson.Check(raw) != nil {
 		return errors.New("invalid World JSON")
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -204,34 +203,4 @@ func validateWorld(fields map[string]string, raw json.RawMessage) error {
 		return errors.New("missing World fields")
 	}
 	return nil
-}
-
-// encoding/json otherwise replaces invalid UTF-8 and lone UTF-16 surrogates
-// with U+FFFD. json.Valid guarantees the length and hex syntax of each escape.
-func validWorldJSON(raw []byte) bool {
-	if !json.Valid(raw) || !utf8.Valid(raw) {
-		return false
-	}
-	for {
-		i := bytes.IndexByte(raw, '\\')
-		if i < 0 {
-			return true
-		}
-		if raw[i+1] != 'u' {
-			raw = raw[i+2:]
-			continue
-		}
-		u, _ := strconv.ParseUint(string(raw[i+2:i+6]), 16, 16)
-		raw = raw[i+6:]
-		if utf16.IsSurrogate(rune(u)) {
-			if !bytes.HasPrefix(raw, []byte(`\u`)) {
-				return false
-			}
-			v, _ := strconv.ParseUint(string(raw[2:6]), 16, 16)
-			if utf16.DecodeRune(rune(u), rune(v)) == utf8.RuneError {
-				return false
-			}
-			raw = raw[6:]
-		}
-	}
 }

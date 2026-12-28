@@ -8,9 +8,8 @@ import (
 	"go/types"
 	"math"
 	"strconv"
-	"unicode/utf16"
-	"unicode/utf8"
 
+	"github.com/reoring/go4t/internal/losslessjson"
 	"github.com/reoring/go4t/internal/native"
 )
 
@@ -233,32 +232,11 @@ func checkDomainComparison(fields map[string]domainField, c native.Comparison) e
 }
 
 func domainDecoder(data []byte) (*json.Decoder, error) {
-	if !utf8.Valid(data) || !json.Valid(data) {
+	if err := losslessjson.Check(data); err != nil {
+		if err == losslessjson.ErrSurrogate {
+			return nil, errors.New("unpaired surrogate in raw domain JSON")
+		}
 		return nil, errors.New("invalid raw domain JSON or UTF-8")
-	}
-	// encoding/json silently replaces lone UTF-16 surrogates with U+FFFD.
-	// json.Valid guarantees each escape has the necessary digits.
-	for rest := data; ; {
-		i := bytes.IndexByte(rest, '\\')
-		if i < 0 {
-			break
-		}
-		if rest[i+1] != 'u' {
-			rest = rest[i+2:]
-			continue
-		}
-		u, _ := strconv.ParseUint(string(rest[i+2:i+6]), 16, 16)
-		rest = rest[i+6:]
-		if utf16.IsSurrogate(rune(u)) {
-			if !bytes.HasPrefix(rest, []byte(`\u`)) {
-				return nil, errors.New("unpaired surrogate in raw domain JSON")
-			}
-			v, _ := strconv.ParseUint(string(rest[2:6]), 16, 16)
-			if utf16.DecodeRune(rune(u), rune(v)) == utf8.RuneError {
-				return nil, errors.New("unpaired surrogate in raw domain JSON")
-			}
-			rest = rest[6:]
-		}
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()

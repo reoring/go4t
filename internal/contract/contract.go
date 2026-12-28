@@ -104,13 +104,21 @@ type Report struct {
 	Trace          *Trace             `json:"trace,omitempty"`
 }
 
+// NewReport is blocked until the engine and all required checks finish.
+func NewReport(in *Input, tool, scope string) *Report {
+	return &Report{
+		Version: Version, Tool: tool, Target: in.Target, Scope: scope,
+		ContractSHA256: in.Digest, Gate: Blocked,
+	}
+}
+
 type ModelReport struct {
 	verify.Report
 	Contract *Report `json:"contract,omitempty"`
 }
 
-// Fingerprint frames every component, including list lengths supplied by
-// callers. In particular, different partitions of a trace cannot alias.
+// Fingerprint length-prefixes each component. TraceDigest separates the
+// alphabet from the path with an empty, otherwise invalid event name.
 func Fingerprint(parts ...string) string {
 	h := sha256.New()
 	var n [8]byte

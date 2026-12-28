@@ -17,6 +17,7 @@ import (
 
 	"github.com/reoring/go4t/ast"
 	"github.com/reoring/go4t/extract"
+	"github.com/reoring/go4t/internal/contract"
 	"github.com/reoring/go4t/internal/driver"
 	"github.com/reoring/go4t/internal/verification"
 	"github.com/reoring/go4t/modules"
@@ -154,6 +155,8 @@ func runCompare(flags *flag.FlagSet, args []string) error {
 
 func runExplore(flags *flag.FlagSet, args []string) error {
 	var req verification.ExploreRequest
+	var options contractOptions
+	options.register(flags)
 	flags.StringVar(&req.Invariant, "invariant", "safe", "go4t invariant")
 	flags.IntVar(&req.Limits.Depth, "depth", -1, "maximum event depth")
 	flags.IntVar(&req.Limits.States, "states", 100000, "maximum visited states")
@@ -169,18 +172,39 @@ func runExplore(flags *flag.FlagSet, args []string) error {
 	if req.Limits.Timeout <= 0 || req.Limits.States < 0 || req.Limits.Depth < -1 {
 		return errors.New("invalid verification bound")
 	}
-	program, err := verificationProgram(flags.Arg(0))
+	input := flags.Arg(0)
+	in, tool, err := options.load(req.Invariant, "explore")
 	if err != nil {
 		return err
 	}
-	req.Program, req.Regression = program, *test != ""
+	files, err := parseFiles([]string{input})
+	if err != nil {
+		return err
+	}
+	if in != nil {
+		req.Contract, req.Tool = in, tool
+		req.SourceDigest, err = modelDigest(files)
+		if err != nil {
+			return err
+		}
+	}
+	req.Program, err = checkFiles(files, false)
+	if err != nil {
+		return err
+	}
+	req.Regression = *test != ""
 	if *replay != "" {
 		data, err := os.ReadFile(*replay)
 		if err != nil {
 			return err
 		}
-		req.Replay = new(verify.Report)
-		if err := json.Unmarshal(data, req.Replay); err != nil {
+		req.Replay = new(contract.ModelReport)
+		if in == nil {
+			err = json.Unmarshal(data, &req.Replay.Report)
+		} else {
+			err = contract.DecodeStrict(data, req.Replay)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -188,12 +212,33 @@ func runExplore(flags *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
+	if in != nil {
+		if err := options.recheck(in, "explore"); err != nil {
+			return err
+		}
+		current, err := parseFiles([]string{input})
+		if err != nil {
+			return err
+		}
+		if digest, err := modelDigest(current); err != nil || digest != req.SourceDigest {
+			return errors.New("explore: model changed during verification")
+		}
+	}
 	if result.Test != nil {
 		if err := driver.WriteNew(*test, result.Test); err != nil {
 			return err
 		}
 	}
-	return printVerification(result.Report)
+	if in == nil {
+		return printVerification(result.Report)
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(contract.ModelReport{Report: result.Report, Contract: result.Contract}); err != nil {
+		return err
+	}
+	if !result.Verdict.Success() || result.Contract.Gate != contract.Ready {
+		return exitStatus(1)
+	}
+	return nil
 }
 
 func verificationProgram(input string) (*types.Program, error) {

@@ -164,7 +164,7 @@ func TestNativeRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	var rules string
-	for _, name := range []string{"decision.go", "domain.json", "retirement.gt", "eligibility.gt"} {
+	for _, name := range []string{"decision.go", "domain.json", "retirement.gt", "eligibility.gt", "contract.json"} {
 		b, err := os.ReadFile(filepath.Join("testdata", "retirement", name))
 		if err != nil {
 			t.Fatal(err)
@@ -180,6 +180,15 @@ func TestNativeRetirement(t *testing.T) {
 	r := runNativeTest(t, dir, "retirement.gt", "review", verify.Exhaustive)
 	if r.Raw.Checked != 1152 || len(r.Stages) != 2 || r.Stages[0].Core.Checked != 4 || r.Stages[1].Core.Checked != 512 || *r.Stages[1].Uncovered == 0 {
 		t.Fatalf("wrong scope: %+v", r)
+	}
+	verified := runNativeTest(t, dir, "retirement.gt", "checked", verify.Exhaustive, "--contract", "contract.json")
+	if verified.Contract == nil || verified.Contract.Gate != "READY" || len(verified.Contract.Projection) != 3 || verified.Raw.Checked != r.Raw.Checked || verified.Digests["candidate.go"] != r.Digests["candidate.go"] {
+		t.Fatalf("contract changed the candidate or comparison: %+v", verified)
+	}
+	for _, pr := range verified.Contract.Projection {
+		if pr.Checked != 1152 || pr.Verdict != verify.Exhaustive || pr.True == 0 || pr.False == 0 || pr.True+pr.False != pr.Checked {
+			t.Fatalf("incomplete projection: %+v", pr)
+		}
 	}
 	// Another consumer may intentionally rearm an identical revision. It
 	// needs a different policy; no first-match exception can hide the change.

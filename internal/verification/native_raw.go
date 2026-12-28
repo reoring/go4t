@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/types"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/reoring/go4t/internal/contract"
 	"github.com/reoring/go4t/internal/driver"
 	"github.com/reoring/go4t/internal/gobridge"
 	"github.com/reoring/go4t/internal/native"
@@ -70,7 +70,11 @@ func CompareRaw(ctx context.Context, p *native.Plan, domain native.Domain, candi
 		}
 		return native.RawEvidence{}, err
 	}
-	return rawEvidence(report, p.Stages, domain.Expected)
+	raw, err := rawEvidence(report, p.Stages, domain.Expected)
+	if err != nil {
+		return native.RawEvidence{}, err
+	}
+	return raw.validate(p, domain)
 }
 
 func rawCommand(ctx context.Context, cmd *exec.Cmd, phase string) error {
@@ -124,6 +128,13 @@ func stageRaw(dir, report string, p *native.Plan, domain native.Domain, candidat
 	if err := driver.WriteNew(input, axes); err != nil {
 		return "", err
 	}
+	var probe []byte
+	if len(p.Projection) != 0 {
+		probe, err = gobridge.NativeProbe(p, candidate)
+		if err != nil {
+			return "", err
+		}
+	}
 	test, name, err := gobridge.NativeTest(p, domain, candidate, input, report)
 	if err != nil {
 		return "", err
@@ -137,18 +148,23 @@ func stageRaw(dir, report string, p *native.Plan, domain native.Domain, candidat
 		return "", fmt.Errorf("native reference %s no longer matches %s", ref.Name, ref.Path)
 	}
 	original = slices.Replace(original, pos.Offset, pos.Offset+len(ref.Name), []byte(name)...)
-	// Never shadow an existing package file, even an inactive one. Keep both
+	// Never shadow an existing package file, even an inactive one. Keep the
 	// new files free of platform and build-tag suffixes.
 	stem := "go4t_raw_" + strings.TrimPrefix(filepath.Base(dir), "go4t-raw-")
-	replace := make(map[string]string, 3)
-	for i, file := range []struct {
+	type source struct {
 		path string
 		data []byte
-	}{
+	}
+	files := []source{
 		{ref.Path, original},
 		{filepath.Join(ref.Dir, stem+".go"), candidate.Source},
 		{filepath.Join(ref.Dir, stem+"_test.go"), test},
-	} {
+	}
+	if probe != nil {
+		files = append(files, source{filepath.Join(ref.Dir, stem+"_probe_test.go"), probe})
+	}
+	replace := make(map[string]string, len(files))
+	for i, file := range files {
 		if i != 0 {
 			if _, err := os.Lstat(file.path); !os.IsNotExist(err) {
 				return "", fmt.Errorf("native overlay file unavailable: %s", file.path)
@@ -170,32 +186,28 @@ func stageRaw(dir, report string, p *native.Plan, domain native.Domain, candidat
 
 // Only the selected test writes this private file. A zero exit (e.g. TestMain
 // didn't run m.Run), stdout from user code, or a partial walk is not evidence.
-func rawEvidence(path string, stages []native.Stage, expected uint64) (native.RawEvidence, error) {
-	f, err := os.Open(path)
+func rawEvidence(path string, stages []native.Stage, expected uint64) (rawReport, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return native.RawEvidence{}, fmt.Errorf("missing native raw comparison evidence: %w", err)
+		return rawReport{}, fmt.Errorf("missing native raw comparison evidence: %w", err)
 	}
-	defer f.Close()
-	dec := json.NewDecoder(f)
-	dec.UseNumber()
-	dec.DisallowUnknownFields()
-	var e native.RawEvidence
-	if err := dec.Decode(&e); err != nil {
-		return native.RawEvidence{}, fmt.Errorf("invalid native raw comparison evidence: %w", err)
+	var e rawReport
+	if err := contract.DecodeStrict(data, &e); err != nil {
+		return rawReport{}, fmt.Errorf("invalid native raw comparison evidence: %w", err)
 	}
-	if dec.Decode(new(any)) != io.EOF || !validRawEvidence(e, stages, expected) {
-		return native.RawEvidence{}, fmt.Errorf("invalid native raw comparison evidence: %s after %d of %d inputs", e.Verdict, e.Checked, expected)
+	if !validRawEvidence(e.RawEvidence, stages, expected) {
+		return rawReport{}, fmt.Errorf("invalid native raw comparison evidence: %s after %d of %d inputs", e.Verdict, e.Checked, expected)
 	}
 	return e, nil
 }
 
 func validRawEvidence(e native.RawEvidence, stages []native.Stage, expected uint64) bool {
-	if e.Checked == 0 || e.Checked > expected || len(e.Covered) != len(stages) {
+	if e.Checked == 0 || e.Checked > expected || len(e.Covered) != len(stages) || e.Reason != "" || e.Events != nil {
 		return false
 	}
 	switch e.Verdict {
 	case verify.Exhaustive:
-		if e.Checked != expected || len(e.Inputs) != 0 || e.Want != nil || e.Got != nil || len(e.Facts) != 0 {
+		if e.Checked != expected || e.Inputs != nil || e.Want != nil || e.Got != nil || e.Facts != nil {
 			return false
 		}
 	case verify.Counterexample:
@@ -210,16 +222,8 @@ func validRawEvidence(e native.RawEvidence, stages []native.Stage, expected uint
 		if n == 0 || n > e.Checked || n > uint64(1)<<len(s.Axes) {
 			return false
 		}
-		if e.Verdict == verify.Counterexample {
-			facts := e.Facts[s.Alias]
-			if len(facts) != len(s.Axes) {
-				return false
-			}
-			for _, axis := range s.Axes {
-				if _, ok := facts[axis]; !ok {
-					return false
-				}
-			}
+		if e.Verdict == verify.Counterexample && !validRow(e.Facts[s.Alias], s.Axes) {
+			return false
 		}
 	}
 	return true

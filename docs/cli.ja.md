@@ -28,6 +28,7 @@
 
 `verify` と `explore` は法則を検査しない。信頼できる純粋なコードだけに使う。
 終了コードが 0 なのは `EXHAUSTIVE`（宣言した領域を網羅）か `PROVED`（対応する意味論で差なし）のみ。
+[検証契約](#検証契約)を付けると、さらに `contract.gate` が `READY` の場合に限ります。
 実行上限・未対応・反例・単一経路の再生は区別する。[範囲と再現手順](cli.md#checking-a-refactoring)。
 
 `check` は法則を検証します。`freshness` も同じ証明器で安定性を検査します。
@@ -158,6 +159,60 @@ out=$(mktemp -d)
 元の Go に渡す1,152通りを別々に検査します。`EXHAUSTIVE` は指定した範囲での一致です。
 法則が証明できても元の戻り値と異なれば `COUNTEREXAMPLE` を報告し、出力しません。
 [不一致を試す](law-first.ja.md#法則の間違いを見つける) · [対応する式・入力範囲・制限](cli.md#keep-the-original-go-signature)
+
+## 検証契約
+
+`synth --against` と `explore` に `--contract FILE` を指定できます。
+指定しない場合は従来どおりで、外部前提を追跡しません。契約を付けても証明の前提や探索する遷移は減りません。
+
+```sh
+fixture=cmd/go4t/testdata/retirement
+out=$(mktemp -d)
+go4t synth "$fixture/retirement.gt" --against "$fixture" --func decide \
+  --domain "$fixture/domain.json" --contract "$fixture/contract.json" \
+  --emit-go "$out/review"
+```
+
+[この契約](../cmd/go4t/testdata/retirement/contract.json)は、1,152 通りの入力について
+実際に各段へ渡す値を検査します。`fact` と `expect` は個々の値が正しいか、
+`preserve` は元の入力で区別したい二つの状態が同じ入力に潰れていないかを検査します。
+後者では真偽の反転は許されます。違反すると `contract.projection` に入力の組と
+共通の判定材料が残ります。元の Go との戻り値比較 `raw` とは別の検査です。
+入力には認証情報を使わず、合成データを用意してください。
+
+### 反例を Go の試験で再生する
+
+```sh
+fixture=cmd/go4t/testdata/contract
+out=$(mktemp -d)
+go4t explore "$fixture/write.gt" --contract "$fixture/receiver.json" > "$out/search.json"
+go4t explore "$fixture/write.gt" --contract "$fixture/receiver.json" \
+  --replay "$out/search.json" > "$out/replay.json"
+```
+
+両方とも終了コード **1**、`COUNTEREXAMPLE` が期待値です。
+`Send → Revoke → Fence → Arrive` の順で、送信済みの更新が撤回後に届きます。
+まず元のモデル・検査条件・コンパイラを変えずに再現してください。契約付きの探索では
+`go:` import を使わないモデルを指定します。旧形式の反例や変更後のモデルでの再生は契約なしで行えます。
+
+[Go の受信側の試験例](../cmd/go4t/contract_test.go)では、二つの JSON のバイト列を `replay.Run`
+に渡します。試験側で `Reset`・`Apply`・`Observe`、全イベントの対応、違反した不変条件名を返す
+判定（安全なら空文字）を用意します。同じ位置で同じ違反なら `REPRODUCED`、別の違反や位置なら
+`DIVERGED`、観測不能などは `INCONCLUSIVE` です。`NOT_REPRODUCED` はこの列だけの成功
+（`TESTED`）です。修正版は改めて全探索してください。
+
+### 外部前提と採用判定
+
+[外部前提の例](../cmd/go4t/testdata/contract/receiver.json)では、対象の試験名、実装の版、
+環境の範囲を `evidence` に固定します。初回の標準出力から `contract.subject_sha256` と
+`contract.contract_sha256` を取り、試験側で[観測結果の JSON](cli.md#require-evidence-before-adoption)
+を作ります。再実行時に `--receipt FILE` を必要な回数だけ指定します。
+ハッシュは取り違えを防ぐもので、試験の実施者や結果の信頼性を保証するものではありません。
+
+未検証は `OPEN`、古い証拠は `STALE`、指定範囲での支持は `SUPPORTED`、反証は `REFUTED` です。
+同じ範囲に対する反証を優先します。モデルが `EXHAUSTIVE` でも未解決の前提があれば
+`contract.gate` は `BLOCKED` で、終了コードは非ゼロ、候補ディレクトリは作りません。
+標準出力の判定と `contract.reasons` を確認してください。
 
 ## Kubernetes Controller を生成する
 

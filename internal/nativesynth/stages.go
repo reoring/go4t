@@ -132,6 +132,9 @@ func (r *Report) upstream(path string, d directive) (native.Stage, error) {
 	if err != nil {
 		return empty, err
 	}
+	if r.Contract != nil {
+		r.upstreamPath, r.upstreamDigest = name, digest(data)
+	}
 	t, err := synth.Analyze(string(data))
 	if err != nil {
 		return empty, fmt.Errorf("%s: %w", name, err)
