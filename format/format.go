@@ -708,7 +708,14 @@ func (p *printer) expr(e ast.Expr, parent int) {
 			p.token(")", closePos(e.End))
 		}
 	case *ast.Field:
-		p.expr(e.X, 8)
+		if _, integer := e.X.(*ast.IntLit); integer && e.Index >= 0 {
+			// Without parentheses, (0).1 would lex as a float.
+			p.text("(")
+			p.expr(e.X, 0)
+			p.text(")")
+		} else {
+			p.expr(e.X, 8)
+		}
 		p.text("." + e.Name)
 	case *ast.RecordLit:
 		p.text(e.Ctor)

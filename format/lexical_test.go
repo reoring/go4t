@@ -28,7 +28,10 @@ func TestLexicalLiteralRoundTrip(t *testing.T) {
 			t.Errorf("%q: %s, %v", expression, out, err)
 		}
 	}
-	for _, expression := range []string{"(-9223372036854775808)(1)", "(-0x8000000000000000).0", "(-9223372036854775808){x: 1}"} {
+	for _, expression := range []string{
+		"0 .0", "(1).2.3", "(1_000).0", "(0xFF).1",
+		"(-9223372036854775808)(1)", "(-0x8000000000000000).0", "(-9223372036854775808){x: 1}",
+	} {
 		assertProperties(t, "package p; func f() T { "+expression+" }")
 	}
 }
