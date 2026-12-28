@@ -51,6 +51,8 @@ ADRs written in Japanese carry an English summary.
 | [0040](0040-finite-record-synthesis.md) | Synthesize a decision over a finite observation record without changing the Go ABI | Accepted |
 | [0041](0041-native-go-synthesis.md) | Generate a decision with the original Go signature and compare both executable bodies before publication | Accepted |
 | [0042](0042-grouped-laws-and-lifecycle.md) | Group finite laws without precedence and compose a reusable retirement decision | Accepted |
+| [0043](0043-observation-planning.md) | Derive field projections and an optional Boolean split from one complete decision | Proposed |
+| [0044](0044-independent-obligations.md) | Check independent safety and positive requirements without hand-maintained case splits | Proposed |
 
 The [standard-library law reach report](../laws-std-reach.md) is a generated
 snapshot maintained by `laws/taint_reach_test.go`, not a decision record.

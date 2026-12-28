@@ -18,6 +18,8 @@ type Table struct {
 	Domains map[string][]string
 	Results []string
 	rules   *ruleExpansion
+	// Invariants are ordinary laws in File, but never defining equations.
+	obligations map[string]bool
 }
 
 type Axis struct {
@@ -32,3 +34,57 @@ const (
 	maxInstances = 1 << 16
 	maxNodes     = 1 << 17
 )
+
+// decisionPlan represents one exact shape on the original record. A cut
+// appears as a single outer match on a Bool-valued match tree.
+type decisionPlan struct {
+	Root   ast.Expr
+	Report PlanReport
+}
+
+// PlanReport describes an internal optimization, never an extra native stage.
+type PlanReport struct {
+	Shape          string   `json:"shape"`
+	Axes           []string `json:"axes"`
+	Rows           int      `json:"rows"`
+	Unused         []string `json:"unused,omitempty"`
+	Cut            []string `json:"cut,omitempty"`
+	Rest           []string `json:"rest,omitempty"`
+	Polarity       string   `json:"polarity,omitempty"`
+	TableSizes     []int    `json:"table_sizes"`
+	Masks          int      `json:"masks"`
+	Truncated      bool     `json:"truncated"`
+	Reason         string   `json:"reason,omitempty"`
+	Attempts       []string `json:"attempts"`
+	Nodes          int      `json:"nodes"`
+	Validated      int      `json:"validated"`
+}
+
+// ObligationReport records evidence about an independent law, not a raw Go run.
+type ObligationReport struct {
+	Name         string          `json:"name"`
+	Premises     int             `json:"premises"`
+	Proof        string          `json:"proof"`
+	Status       string          `json:"status"`
+	Dependencies []string        `json:"dependencies,omitempty"`
+	Input        map[string]bool `json:"input,omitempty"`
+	Expected     string          `json:"expected,omitempty"`
+	Actual       string          `json:"actual,omitempty"`
+}
+
+// Evidence may describe a rejected attempt. Only a nil error permits use of
+// the returned source; native comparison has further gates before publication.
+type Evidence struct {
+	Plan        *PlanReport
+	Obligations []ObligationReport
+}
+
+// Failure distinguishes a confirmed false law from an inconclusive proof.
+type Failure struct {
+	Phase   string
+	Outcome string
+	Err     error
+}
+
+func (f *Failure) Error() string { return f.Phase + ": " + f.Err.Error() }
+func (f *Failure) Unwrap() error { return f.Err }
