@@ -1638,7 +1638,8 @@ go4t lsp
   private. Recursive `check` validates selected extractions and checks `.gt`
   packages. Recursive `explore` selects packages declaring `initial` and `step`.
 - `verify --base` compares changed Go functions against another revision or
-  the current working tree. It emits one JSON report per selected change.
+  the current working tree. Isolation checks purity without requiring a
+  go4t translation. It emits one JSON report per selected change.
   No selected changes, unsupported changes or unverified results fail the
   command. This is not verification of application behavior outside the
   selected functions. See [ADR 0034](docs/adr/0034-direct-go.md).
@@ -1646,8 +1647,10 @@ go4t lsp
   to a checked library. A Go package is a local directory or an active source
   file selecting its package. Output is stdout or a new file, never a proof.
 - `verify` compares the original Go function (default `decide`) with the
-  candidate's emitted Go export. `finite` exhausts the declared candidate
-  product, not all possible original Go values. `smt` checks total scalar
+  candidate's emitted Go export. `--candidate` accepts the source function
+  name or the exported Go spelling, including an `Fn` collision suffix.
+  `finite` exhausts the declared candidate product, not all possible
+  original Go values. `smt` checks total scalar
   Bool/int64 Go with Z3, independent of extraction. A solver witness must
   reproduce at runtime. Unsupported operations do not fall back to sampling.
 - `explore` checks `initial()` and reachable states of `step(State, Event)`

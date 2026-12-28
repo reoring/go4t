@@ -14,8 +14,13 @@ func TestStabilityDeadline(t *testing.T) {
 	if len(p.Stable) != 2 {
 		t.Fatalf("expected both polarities, got %+v", p.Stable)
 	}
+	batch := p.prove(p.Stable)
 	for i, o := range p.Stable {
 		law, err := Prove(p, o)
+		result := batch[o]
+		if result.law != law || (result.err == nil) != (err == nil) || err != nil && result.err.Error() != err.Error() {
+			t.Fatalf("%s: batch changed standalone proof: %v\n%s", o.Fact, result.err, result.law)
+		}
 		if (err == nil) != (i == 0) {
 			t.Fatalf("%s under %s: %v\n%s", o.Fact, o.Under, err, law)
 		}
@@ -24,7 +29,7 @@ func TestStabilityDeadline(t *testing.T) {
 		}
 		// The returned text must be a standalone law with the same verdict,
 		// including when the last line of the policy is a directive comment.
-		if _, again := Parse(p.Source + "\n" + law); law == "" || (again == nil) != (err == nil) {
+		if _, again := Parse(p.Source + "\n" + law); law == "" || (again == nil) != (err == nil) || err != nil && again.Error() != err.Error() {
 			t.Fatalf("returned law did not reproduce the result: %v\n%s", again, law)
 		}
 	}

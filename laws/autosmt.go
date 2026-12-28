@@ -26,12 +26,12 @@ func proveScalarSMT(p *types.Program, law lawGoal) bool {
 	if law.Requires != nil {
 		// UNSAT of a guarded difference alone could be vacuous. Require a
 		// model of the guard and replay it without any proof assumptions.
-		model := smt.Solve(ctx, verify.Formula{Sorts: f.Sorts, Difference: requires})
-		if model.Verdict != verify.Counterexample {
+		guard := smt.Solve(ctx, verify.Formula{Sorts: f.Sorts, Difference: requires})
+		if guard.Status != smt.SAT {
 			return false
 		}
 		env := child(nil)
-		for i, input := range model.Inputs {
+		for i, input := range guard.Model {
 			name := law.Params[i].Name
 			switch v := input.(type) {
 			case int64:
@@ -46,7 +46,7 @@ func proveScalarSMT(p *types.Program, law lawGoal) bool {
 			return false
 		}
 	}
-	return smt.Solve(ctx, f).Verdict == verify.Proved
+	return smt.Solve(ctx, f).Status == smt.UNSAT
 }
 
 type scalarSMT struct {

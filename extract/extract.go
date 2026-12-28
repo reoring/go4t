@@ -46,30 +46,23 @@ func Functions(dir string, names []string) ([]byte, error) {
 }
 
 func (s *Package) extract(requested []string, privateHelpers bool) (out []byte, err error) {
+	d, err := s.analyze(requested)
+	if err != nil {
+		return nil, err
+	}
 	var name string
-	defer func() {
-		if r := recover(); r != nil {
-			if failure, ok := r.(unsupported); ok {
-				out, err = nil, fmt.Errorf("extract %s: %w", name, failure.error)
-			} else {
-				panic(r)
-			}
-		}
-	}()
+	defer extractError(&name, &err)
 	e := &extractor{
-		Package: s,
-		file:    gt.File{Package: valueName(s.pkg.Name())},
-		used:    make(names),
-		funcs:   make(map[*types.Func]*gt.FuncDecl),
-		records: make(map[*types.Named]*record),
+		Package:  s,
+		decision: d,
+		file:     gt.File{Package: valueName(s.pkg.Name())},
+		used:     make(names),
+		funcs:    make(map[*types.Func]*gt.FuncDecl),
+		records:  make(map[*types.Named]*record),
 	}
 	// Reserve function spellings before introducing any locals. Go's F and f
 	// can coexist, and a parameter f can be in scope at a call to F.
-	for _, name = range requested {
-		fn, ok := s.pkg.Scope().Lookup(name).(*types.Func)
-		if !ok {
-			return nil, fmt.Errorf("extract %s: no package-level function in %s", name, s.path)
-		}
+	for _, fn := range d.roots {
 		e.reserve(fn, false)
 	}
 	for _, key := range s.pkg.Scope().Names() {
@@ -85,19 +78,20 @@ func (s *Package) extract(requested []string, privateHelpers bool) (out []byte, 
 	for _, n := range strings.Fields("Int Float Bool String GoError IO Map Set Array Fiber Ref MutMap Chan RecvChan SendChan") {
 		e.used[n] = 1
 	}
-	for _, name = range requested {
-		root := s.pkg.Scope().Lookup(name).(*types.Func)
-		e.function(root, root.Pos())
+	for _, root := range d.roots {
+		name = root.Name()
+		e.function(root)
 	}
 	return format.File(&e.file), nil
 }
 
 type extractor struct {
 	*Package
-	file    gt.File
-	used    names
-	funcs   map[*types.Func]*gt.FuncDecl
-	records map[*types.Named]*record
+	decision *decision
+	file     gt.File
+	used     names
+	funcs    map[*types.Func]*gt.FuncDecl
+	records  map[*types.Named]*record
 }
 
 type record struct {
@@ -105,14 +99,6 @@ type record struct {
 	fields     []string // indexed by Go field; empty for an omitted input
 	projected  bool     // includes projections inside nested records
 	comparable bool
-}
-
-// Only a deliberate subset rejection unwinds translation. Internal errors
-// must not be turned into a misleading unsupported-input diagnostic.
-type unsupported struct{ error }
-
-func (e *extractor) fail(pos token.Pos, format string, args ...any) {
-	panic(unsupported{fmt.Errorf("%s: %s", e.fset.Position(pos), fmt.Sprintf(format, args...))})
 }
 
 type names map[string]int
@@ -188,22 +174,13 @@ func (e *extractor) std(module string) string {
 	return name
 }
 
-func (e *extractor) function(fn *types.Func, pos token.Pos) string {
+func (e *extractor) function(fn *types.Func) string {
 	d := e.funcs[fn]
-	if d == nil {
-		e.fail(pos, "unsupported external or method call to %s", fn.FullName())
-	}
 	if d.Body != nil {
 		return d.Name
 	}
-	if d.Ret != nil {
-		e.fail(pos, "unsupported recursive call to %s", fn.Name())
-	}
 	sig := fn.Type().(*types.Signature)
-	decl := e.decls[fn]
-	if decl == nil || decl.Body == nil || sig.TypeParams().Len() != 0 || sig.Variadic() || sig.Results().Len() != 1 {
-		e.fail(fn.Pos(), "unsupported function %s: require a non-generic, non-variadic Go body with one result", fn.Name())
-	}
+	decl := e.decision.bodies[fn]
 	result := sig.Results().At(0)
 	d.Ret = e.typ(result.Type(), fn.Pos())
 	if r := e.recordOf(result.Type()); r != nil && r.projected {
@@ -220,9 +197,7 @@ func (e *extractor) function(fn *types.Func, pos token.Pos) string {
 	if result.Name() != "" {
 		f.bind(entry, result, f.zero(result.Type(), fn.Pos()))
 	}
-	if f.block(entry, decl.Body.List) != nil {
-		e.fail(decl.End(), "unsupported fallthrough in %s", fn.Name())
-	}
+	f.block(entry, decl.Body.List)
 	d.Body = entry.block
 	e.file.Decls = append(e.file.Decls, d)
 	return d.Name
@@ -234,11 +209,6 @@ func (e *extractor) typ(t types.Type, pos token.Pos) *gt.TypeName {
 		e.fail(pos, "unsupported Go type %s", t)
 	}
 	return typ
-}
-
-func (e *extractor) isTime(t types.Type) bool {
-	n, ok := types.Unalias(t).(*types.Named)
-	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg() != e.pkg && n.Obj().Pkg().Path() == "time" && n.Obj().Name() == "Time"
 }
 
 func (e *extractor) recordOf(t types.Type) *record {

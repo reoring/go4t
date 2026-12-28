@@ -16,6 +16,10 @@ const (
 	Unsupported    Verdict = "UNSUPPORTED"
 )
 
+// Success excludes bounded checks and individual replays, even when they
+// observed no difference.
+func (v Verdict) Success() bool { return v == Proved || v == Exhaustive }
+
 // Report carries concrete inputs or an ordered event path, never sampled proof.
 type Report struct {
 	Verdict Verdict  `json:"verdict"`

@@ -48,6 +48,14 @@ func (e *evaluator) nextBranch(atSplit int) {
 // channel. Source nodes and annotations are never modified. Callers must finish
 // law checking before publishing warnings and must not share p concurrently.
 func CheckProgram(p *types.Program) []*types.Error {
+	return CheckIndependent(p, nil)
+}
+
+// CheckIndependent performs the same checks as CheckProgram, but omits the
+// named laws from auto's implicit lemmas. This lets independently generated
+// goals share a compilation without changing one another's search or fuel.
+// Explicit rewrite dependencies are still checked normally.
+func CheckIndependent(p *types.Program, independent map[string]bool) []*types.Error {
 	if p == nil {
 		return []*types.Error{{Msg: "nil checked program"}}
 	}
@@ -174,7 +182,7 @@ func CheckProgram(p *types.Program) []*types.Error {
 			continue
 		}
 		valid[name] = true
-		if len(automatic) != 0 {
+		if len(automatic) != 0 && !independent[name] {
 			checked = append(checked, name)
 		}
 		if law.Requires != nil {

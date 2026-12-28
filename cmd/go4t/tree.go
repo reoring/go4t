@@ -20,6 +20,7 @@ type treeRun struct {
 	target    int
 	fullTypes bool
 	recursive bool
+	session   extract.Session
 	checked   int
 	failed    bool
 }
@@ -116,8 +117,11 @@ func (t *treeRun) walk(dir string, root bool) {
 			if command == "explore" {
 				// Leave stdout as a stream of unmodified verification reports.
 				fmt.Fprintf(os.Stderr, "explore %s\n", dir)
+				err = run(t.call)
+			} else {
+				err = checkDirectWithSession([]string{t.call[t.target]}, t.fullTypes, &t.session)
 			}
-			if err := run(t.call); err != nil {
+			if err != nil {
 				t.fail(err)
 			} else {
 				t.checked++
@@ -143,6 +147,12 @@ func (t *treeRun) walk(dir string, root bool) {
 
 func (t *treeRun) goPackage(dir string, entries []os.DirEntry) error {
 	analyze := t.call[0] == "analyze"
+	session := &t.session
+	if analyze {
+		// Unlike check, analyze has no sidecars that can revisit a package.
+		// Release its type graph before descending into the next directory.
+		session = new(extract.Session)
+	}
 	var names []string
 	var err error
 	for _, entry := range entries {
@@ -150,9 +160,7 @@ func (t *treeRun) goPackage(dir string, entries []os.DirEntry) error {
 		if !entry.Type().IsRegular() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name[0] == '.' || name[0] == '_' {
 			continue
 		}
-		if analyze {
-			names, err = gosource.Functions(dir)
-		} else {
+		if !analyze {
 			// Don't invoke go list on every unmarked package. Only the active
 			// AST, never this cheap prefilter, can select a declaration.
 			data, readErr := os.ReadFile(filepath.Join(dir, name))
@@ -162,25 +170,27 @@ func (t *treeRun) goPackage(dir string, entries []os.DirEntry) error {
 			if !bytes.Contains(data, []byte(gosource.VerifyDirective)) {
 				continue
 			}
-			names, err = gosource.Annotated(dir)
 		}
+		names, err = session.Roots(dir, !analyze)
 		break
 	}
 	if err != nil || len(names) == 0 {
 		return err
 	}
-	one := func(name string) ([]byte, error) { return extract.Function(dir, name) }
-	if len(names) > 1 {
-		// Share type information, but extract roots independently: one
-		// unsupported function must not hide its pure siblings.
-		pkg, err := extract.Load(dir)
-		if err != nil {
-			return err
-		}
-		one = pkg.Function
+	// Share types, not extraction results: one unsupported function must
+	// not hide its pure siblings. Keep single-root load errors attributed.
+	pkg, loadErr := session.Load(dir)
+	if loadErr != nil && len(names) > 1 {
+		return loadErr
 	}
 	for _, name := range names {
-		src, err := one(name)
+		var src []byte
+		var err error
+		if loadErr != nil {
+			err = fmt.Errorf("extract %s: %w", name, loadErr)
+		} else {
+			src, err = pkg.Function(name)
+		}
 		if err == nil {
 			err = checkExtraction(src, t.fullTypes)
 		}

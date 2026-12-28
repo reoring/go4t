@@ -143,6 +143,68 @@ func (Controller) recheck() {
 	verificationCommand(t, dir, verify.Exhaustive, "freshness", "grant.gt", "--go", ".", "--func", "Controller.recheck")
 }
 
+func TestFreshnessMixedObligations(t *testing.T) {
+	dir := toolsModule(t)
+	// world collides with the exported record. The two counterexamples
+	// require opposite input pairs; the impossible premise has no witness.
+	toolsWrite(t, filepath.Join(dir, "mixed.gt"), `package mixed
+type World = World{enabled: Bool}
+func world(w World) Bool { w.enabled }
+func keep(a World, b World) Bool { a.enabled == b.enabled }
+func change(a World, b World) Bool { true }
+func blocked(a World, b World) Bool { !a.enabled }
+law _go4tStable() { true }
+//go4t:stable world under keep
+//go4t:stable world under change
+//go4t:stable world under blocked
+//go4t:stable !world under change
+//go4t:stable !world under keep
+`)
+	run := func(flags ...string) freshnessReport {
+		t.Helper()
+		out, stderr, code := toolsCommand(t, dir, "", append([]string{"freshness", "mixed.gt"}, flags...)...)
+		var r freshnessReport
+		if err := json.Unmarshal([]byte(out), &r); err != nil || code != 1 || r.Verdict != verify.Counterexample {
+			t.Fatalf("%v: exit %d: %s\n%s", flags, code, out, stderr)
+		}
+		return r
+	}
+	r := run()
+	want := []verify.Verdict{verify.Proved, verify.Counterexample, verify.Unknown, verify.Counterexample, verify.Proved}
+	if r.Checked != uint64(len(want)) || len(r.Obligations) != len(want) {
+		t.Fatalf("missing obligations: %+v", r)
+	}
+	for i, o := range r.Obligations {
+		if o.Verdict != want[i] || !strings.HasPrefix(o.Law, "law _go4tStable_(") {
+			t.Fatalf("obligation %d: %+v", i, o)
+		}
+	}
+	miss := r.Obligations[2]
+	if miss.Checked != 4 || !strings.Contains(miss.Reason, "requires can never hold") || !strings.Contains(miss.Reason, "no counterexample in the finite World domain") {
+		t.Fatalf("missing independent diagnostic: %+v", miss)
+	}
+	for _, i := range []int{1, 3} {
+		o := r.Obligations[i]
+		if len(o.Inputs) != 2 || o.Inputs[0].(map[string]any)["Enabled"] != (i == 1) || o.Inputs[1].(map[string]any)["Enabled"] != (i == 3) {
+			t.Fatalf("wrong signed witness: %+v", o)
+		}
+	}
+	// Turn only the first witness into a safe pair. Replaying must not use
+	// the saved verdict or rerun the proof, nor affect the second witness.
+	r.Obligations[1].Inputs[1] = r.Obligations[1].Inputs[0]
+	data, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace := toolsWrite(t, filepath.Join(dir, "trace.json"), string(data))
+	replayed := run("--replay", trace)
+	if replayed.Checked != 2 || len(replayed.Obligations) != 2 ||
+		replayed.Obligations[0].Verdict != verify.Tested || replayed.Obligations[1].Verdict != verify.Counterexample ||
+		replayed.Obligations[0].Checked != 1 || replayed.Obligations[1].Checked != 1 {
+		t.Fatalf("independent replay results: %+v", replayed)
+	}
+}
+
 func TestFreshnessFailsClosed(t *testing.T) {
 	dir := toolsModule(t)
 	toolsWrite(t, filepath.Join(dir, "policy.gt"), `package gate

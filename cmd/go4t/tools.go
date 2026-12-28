@@ -10,6 +10,7 @@ import (
 
 	"github.com/reoring/go4t/ast"
 	"github.com/reoring/go4t/codegen"
+	"github.com/reoring/go4t/internal/driver"
 	"github.com/reoring/go4t/laws"
 	"github.com/reoring/go4t/modules"
 	"github.com/reoring/go4t/parser"
@@ -342,7 +343,7 @@ func isIOBool(typ ast.Type) bool {
 // Both exist before imports are loaded to establish the final shim import
 // paths; neither replaces a program's build output.
 type temporaryBuild struct {
-	module buildModule
+	module *driver.Module
 	dir    string
 	binder *goImportBinder
 }
@@ -354,21 +355,21 @@ func prepareTemporary(inputs []string, file string) (*temporaryBuild, error) {
 	if err != nil {
 		return nil, diagnostic(file, err)
 	}
-	module, err := prepareBuildModule(buildModuleRoot(base))
+	module, err := driver.PrepareBuildModule(buildModuleRoot(base))
 	if err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(module.dir, "prog")
-	if module.temporary {
+	dir := filepath.Join(module.Dir, "prog")
+	if module.Temporary() {
 		err = os.Mkdir(dir, 0o755)
 	} else {
-		dir, err = os.MkdirTemp(module.dir, ".go4t-source-")
+		dir, err = os.MkdirTemp(module.Dir, ".go4t-source-")
 	}
 	if err != nil {
-		module.close()
+		module.Close()
 		return nil, diagnostic(file, err)
 	}
-	binder := newGoImportBinder(module.dir)
+	binder := newGoImportBinder(module.Dir)
 	binder.outputDir = dir
 	return &temporaryBuild{module: module, dir: dir, binder: binder}, nil
 }
@@ -376,20 +377,22 @@ func prepareTemporary(inputs []string, file string) (*temporaryBuild, error) {
 func (t *temporaryBuild) options() modules.Options { return modules.Options{GoBinder: t.binder} }
 
 func (t *temporaryBuild) close() {
-	os.RemoveAll(t.dir)
-	t.module.close()
+	if !t.module.Temporary() {
+		os.RemoveAll(t.dir)
+	}
+	t.module.Close()
 }
 
 func (t *temporaryBuild) run(program *types.Program, file string) error {
-	if err := t.module.checkForeign(program); err != nil {
+	if err := t.module.CheckForeign(program); err != nil {
 		return err
 	}
-	sources, err := codegen.GenerateInDir(program, "main", t.module.dir, codegen.Options{PrepareExterns: t.binder.emitShims})
+	sources, err := codegen.GenerateInDir(program, "main", t.module.Dir, codegen.Options{PrepareExterns: t.binder.emitShims})
 	if err != nil {
 		return diagnostic(file, err)
 	}
 	if err := emitModules(t.dir, sources); err != nil {
 		return diagnostic(file, err)
 	}
-	return execute(t.module.dir, "./"+filepath.Base(t.dir), file, nil)
+	return execute(t.module.Dir, "./"+filepath.Base(t.dir), file, nil)
 }

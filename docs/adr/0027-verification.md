@@ -34,7 +34,8 @@ unsupported input or inconclusive tool never silently switches to sampling.
 * 0031: `verify/gosem.Difference(original, generated map[string][]byte, left,
   right string) (verify.Formula,error)` independently lowers the two concrete Go
   sources to a disequality. `verify/smt.Solve(ctx context.Context, f verify.Formula)
-  verify.Report` checks that query with Z3. Scope: pure Bool and wrapping int64,
+  smt.Result` checks that query with Z3 ([0036](0036-verification-boundaries.md)).
+  Scope: pure Bool and wrapping int64,
   never mathematical integers. UNSAT proves only the translated fragment; SAT
   needs executable replay. No shared lowering with extraction or laws.
 * 0032: `examples/verified-projection` owns object interpretation,

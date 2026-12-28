@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/reoring/go4t/internal/gosource"
 )
 
 func repository(t *testing.T) {
@@ -69,7 +71,7 @@ func write(t *testing.T, path, content string) {
 
 func open(t *testing.T, base, head, target string) *Snapshot {
 	t.Helper()
-	s, err := Open(base, head, target)
+	s, err := Open(base, head, target, gosource.Select)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,20 +204,20 @@ func TestUnsafeSourcesAreNotFollowed(t *testing.T) {
 	if err := os.Symlink(outside, "gate"); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	if s, err := Open("HEAD", "", "gate/..."); err == nil || !strings.Contains(err.Error(), "symlink") {
+	if s, err := Open("HEAD", "", "gate/...", gosource.Select); err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Fatalf("symlinked ancestor: %v, %v", s, err)
 	}
 	if err := os.Symlink(filepath.Join(outside, "gate.go"), "linked.go"); err != nil {
 		t.Fatal(err)
 	}
 	saveCommit(t)
-	if s, err := Open("HEAD~1", "HEAD", "."); err == nil || !strings.Contains(err.Error(), "symlink") {
+	if s, err := Open("HEAD~1", "HEAD", ".", gosource.Select); err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Fatalf("committed symlink: %v, %v", s, err)
 	}
-	if s, err := Open("HEAD", "", "../outside"); err == nil {
+	if s, err := Open("HEAD", "", "../outside", gosource.Select); err == nil {
 		t.Fatalf("accepted escaping target: %+v", s)
 	}
-	if s, err := Open("--help", "HEAD", "."); err == nil {
+	if s, err := Open("--help", "HEAD", ".", gosource.Select); err == nil {
 		t.Fatalf("accepted option as revision: %+v", s)
 	}
 }

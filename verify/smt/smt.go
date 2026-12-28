@@ -1,4 +1,4 @@
-// Package smt checks a translated Go disequality with an optional Z3 executable.
+// Package smt checks scalar formulas with an optional Z3 executable.
 package smt
 
 import (
@@ -16,9 +16,9 @@ import (
 
 const bitVec = "(_ BitVec 64)"
 
-// Solve proves an unsatisfiable disequality. A satisfiable one supplies inputs
-// for replay, not a confirmed mismatch between the executable functions.
-func Solve(ctx context.Context, f verify.Formula) verify.Report {
+// Solve checks the satisfiability of f.Difference. A SAT model supplies
+// inputs for guard evaluation or replay, not a confirmed mismatch.
+func Solve(ctx context.Context, f verify.Formula) Result {
 	if !singleTerm(f.Difference) {
 		return unknown("expected one SMT-LIB term")
 	}
@@ -64,34 +64,34 @@ func Solve(ctx context.Context, f verify.Formula) verify.Report {
 	}
 
 	switch status {
-	case "unsat":
+	case UNSAT:
 		if strings.TrimSpace(rest.String()) == "" {
-			return verify.Report{Verdict: verify.Proved}
+			return Result{Status: UNSAT}
 		}
-	case "sat":
+	case SAT:
 		if inputs, ok := model(rest.String(), f.Sorts); ok {
-			return verify.Report{Verdict: verify.Counterexample, Inputs: inputs}
+			return Result{Status: SAT, Model: inputs}
 		}
 		return unknown("invalid or incomplete model")
-	case "unknown":
-		return unknown("unknown")
+	case Unknown:
+		return unknown(string(status))
 	}
 	return unknown("unexpected solver output")
 }
 
-func unknown(reason string) verify.Report {
-	return verify.Report{Verdict: verify.Unknown, Reason: "z3: " + reason}
+func unknown(reason string) Result {
+	return Result{Status: Unknown, Reason: "z3: " + reason}
 }
 
 // Asking for values after unsat is itself a solver error. Wait for the result
 // first, then request every argument, including ones absent from the formula.
-func check(in io.Writer, out *bufio.Reader, query string, n int) (string, error) {
+func check(in io.Writer, out *bufio.Reader, query string, n int) (Status, error) {
 	if _, err := io.WriteString(in, query); err != nil {
 		return "", err
 	}
 	line, err := out.ReadString('\n')
-	status := strings.TrimSpace(line)
-	if err == nil && status == "sat" && n != 0 {
+	status := Status(strings.TrimSpace(line))
+	if err == nil && status == SAT && n != 0 {
 		var request strings.Builder
 		request.WriteString("(get-value (")
 		for i := range n {

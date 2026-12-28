@@ -51,7 +51,7 @@ const (
 	mirrorNameData
 )
 
-func addGoExports(prog *types.Program, pkg string, prefixes, renamed map[string]string, out map[string][]byte) error {
+func addGoExports(prog *types.Program, pkg string, prefixes, renamed map[string]string, out map[string][]byte, exports *ExportTable) error {
 	if pkg == "main" {
 		return nil
 	}
@@ -134,6 +134,11 @@ func addGoExports(prog *types.Program, pkg string, prefixes, renamed map[string]
 	if g.err != nil {
 		return g.err
 	}
+	if exports != nil {
+		exports.Functions = make(map[string]string, len(functions))
+		exports.Records = make(map[string][]ExportField)
+		exports.Variants = make(map[string][]ExportVariant)
+	}
 	// Sort by natural Go spelling, not traversal order. Allocate converter names
 	// only after the closure is known, avoiding ambiguous composite spellings.
 	entries := make([]*mirrorType, 0, len(g.entries))
@@ -143,7 +148,7 @@ func addGoExports(prog *types.Program, pkg string, prefixes, renamed map[string]
 	sort.Slice(entries, func(i, j int) bool { return entries[i].goType < entries[j].goType })
 	for _, m := range entries {
 		if d := g.data(m.typ); d != nil {
-			if err := g.emitData(&body, m, d); err != nil {
+			if err := g.emitData(&body, m, d, exports); err != nil {
 				return err
 			}
 		}
@@ -156,6 +161,9 @@ func addGoExports(prog *types.Program, pkg string, prefixes, renamed map[string]
 		}
 		if err := g.reserve(f.goName, mirrorNameOther); err != nil {
 			return g.functionError(f.FuncInfo, err)
+		}
+		if exports != nil {
+			exports.Functions[g.sourceName(f.Name)] = f.goName
 		}
 	}
 	for _, m := range entries {
@@ -723,7 +731,7 @@ func (g *mirrorGenerator) emitStructDoc(out *strings.Builder, name string, c *ty
 	out.WriteString(".\n")
 }
 
-func (g *mirrorGenerator) emitData(out *strings.Builder, m *mirrorType, d *types.DataType) error {
+func (g *mirrorGenerator) emitData(out *strings.Builder, m *mirrorType, d *types.DataType, exports *ExportTable) error {
 	if g.recursiveValue(m.typ, make(map[string]bool)) {
 		return g.dataError(d, fmt.Errorf("recursive Go value type %s", m.goType))
 	}
@@ -731,15 +739,24 @@ func (g *mirrorGenerator) emitData(out *strings.Builder, m *mirrorType, d *types
 		return g.dataError(d, err)
 	}
 	fmt.Fprintf(out, "// %s mirrors go4t `%s`.\n", m.goType, g.sourceDeclaration(d))
-	if mirrorEnum(d) {
+	enum := mirrorEnum(d)
+	var variants []ExportVariant
+	if exports != nil && (enum || len(d.Ctors) > 1) {
+		variants = make([]ExportVariant, len(d.Ctors))
+		exports.Variants[m.goType] = variants
+	}
+	if enum {
 		names := make([]string, len(d.Ctors))
 		for i, c := range d.Ctors {
-			names[i] = m.goType + g.sourceName(c.Name)
+			source := g.sourceName(c.Name)
+			names[i] = m.goType + source
+			if variants != nil {
+				variants[i] = ExportVariant{Name: names[i], Source: source, Enum: true}
+			}
 		}
 		fmt.Fprintf(out, "// All constructors are nullary, so values are the constants %s (compare with == or switch on the value).\n", strings.Join(names, ", "))
 		fmt.Fprintf(out, "type %s int\nconst (\n", m.goType)
-		for i, c := range d.Ctors {
-			name := m.goType + g.sourceName(c.Name)
+		for i, name := range names {
 			if err := g.reserve(name, mirrorNameData); err != nil {
 				return g.dataError(d, err)
 			}
@@ -750,8 +767,8 @@ func (g *mirrorGenerator) emitData(out *strings.Builder, m *mirrorType, d *types
 			}
 		}
 		fmt.Fprintf(out, ")\nfunc (v %s) String() string { switch v {\n", m.goType)
-		for _, c := range d.Ctors {
-			fmt.Fprintf(out, "case %s%s: return %q\n", m.goType, g.sourceName(c.Name), g.sourceName(c.Name))
+		for i, c := range d.Ctors {
+			fmt.Fprintf(out, "case %s: return %q\n", names[i], g.sourceName(c.Name))
 		}
 		out.WriteString("default: panic(\"invalid constructor\")\n} }\n")
 		return nil
@@ -769,17 +786,26 @@ func (g *mirrorGenerator) emitData(out *strings.Builder, m *mirrorType, d *types
 		fmt.Fprintf(out, "// Construct with %s; switch on the concrete struct types.\n", strings.Join(literals, ", "))
 		fmt.Fprintf(out, "type %s interface { is%s() }\n", m.goType, m.goType)
 	}
-	for _, c := range d.Ctors {
+	for j, c := range d.Ctors {
 		name := m.goType
 		if len(d.Ctors) > 1 {
-			name += g.sourceName(c.Name)
+			source := g.sourceName(c.Name)
+			name += source
 			if err := g.reserve(name, mirrorNameData); err != nil {
 				return g.dataError(d, err)
+			}
+			if variants != nil {
+				variants[j] = ExportVariant{Name: name, Source: source}
 			}
 			fmt.Fprintf(out, "// %s mirrors go4t constructor `%s` of %s.\n", name, g.sourceConstructor(c), g.sourceName(d.Name))
 		}
 		g.emitStructDoc(out, name, c)
 		fmt.Fprintf(out, "type %s struct {\n", name)
+		var record []ExportField
+		if exports != nil {
+			record = make([]ExportField, len(c.Fields))
+			exports.Records[name] = record
+		}
 		fields := make(map[string]bool)
 		for i, f := range c.Fields {
 			field := mirrorField(c, i)
@@ -790,7 +816,11 @@ func (g *mirrorGenerator) emitData(out *strings.Builder, m *mirrorType, d *types
 				return g.dataError(d, fmt.Errorf("exported field String conflicts with String method in %s", g.sourceName(d.Name)))
 			}
 			fields[field] = true
-			fmt.Fprintf(out, "%s %s\n", field, g.goType(f))
+			typ := g.goType(f)
+			if record != nil {
+				record[i] = ExportField{Name: field, Type: typ}
+			}
+			fmt.Fprintf(out, "%s %s\n", field, typ)
 		}
 		out.WriteString("}\n")
 		if len(d.Ctors) > 1 {

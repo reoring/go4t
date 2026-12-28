@@ -18,17 +18,36 @@ import (
 // Parse checks the original file, including its own laws, independently of any
 // generated obligation. Bindings-only policies need the same checks as stable.
 func Parse(source string) (*Policy, error) {
-	file, sigs, err := checkSource(source)
+	file, err := parser.Parse(source)
 	if err != nil {
 		return nil, err
 	}
-	p := &Policy{Source: source, Bindings: Bindings{
+	file.Name = "policy.gt"
+	if len(file.Imports) != 0 {
+		return nil, fmt.Errorf("%s: freshness policy must be a single file without imports", file.Imports[0].Pos)
+	}
+	mods, err := modules.LoadFiles([]*ast.File{file}, ".")
+	if err != nil {
+		return nil, err
+	}
+	program, err := types.Check(mods)
+	if err != nil {
+		return nil, err
+	}
+	sigs, err := policySignatures(program)
+	if err != nil {
+		return nil, err
+	}
+	if failures := laws.CheckProgram(program); len(failures) != 0 {
+		return nil, failures[0]
+	}
+	p := &Policy{Source: source, modules: mods, program: program, sigs: sigs, Bindings: Bindings{
 		Observe:   make(map[string]Observation),
 		Interfere: make(map[string]string),
 		Require:   make(map[string][]Fact),
 		Pure:      make(map[string]bool),
 	}}
-	d := directives{Policy: p, sigs: sigs, clocks: make(map[string]bool)}
+	d := directives{Policy: p, clocks: make(map[string]bool)}
 	for _, comment := range file.Comments {
 		text := strings.TrimSpace(strings.TrimPrefix(comment.Text, "//"))
 		if line, ok := strings.CutPrefix(text, "go4t:"); ok {
@@ -43,33 +62,6 @@ func Parse(source string) (*Policy, error) {
 // signatures maps public source names to the arity of World-only Bool
 // functions. Use checked types (including alias expansion), not type spellings.
 type signatures map[string]int
-
-func checkSource(source string) (*ast.File, signatures, error) {
-	file, err := parser.Parse(source)
-	if err != nil {
-		return nil, nil, err
-	}
-	file.Name = "policy.gt"
-	if len(file.Imports) != 0 {
-		return nil, nil, fmt.Errorf("%s: freshness policy must be a single file without imports", file.Imports[0].Pos)
-	}
-	mods, err := modules.LoadFiles([]*ast.File{file}, ".")
-	if err != nil {
-		return nil, nil, err
-	}
-	program, err := types.Check(mods)
-	if err != nil {
-		return nil, nil, err
-	}
-	sigs, err := policySignatures(program)
-	if err != nil {
-		return nil, nil, err
-	}
-	if failures := laws.CheckProgram(program); len(failures) != 0 {
-		return nil, nil, failures[0]
-	}
-	return file, sigs, nil
-}
 
 func policySignatures(program *types.Program) (signatures, error) {
 	entry := program.Modules[len(program.Modules)-1]
@@ -161,7 +153,6 @@ func signed(name string) Fact {
 
 type directives struct {
 	*Policy
-	sigs   signatures
 	clocks map[string]bool
 }
 

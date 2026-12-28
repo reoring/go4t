@@ -13,25 +13,30 @@ import (
 // VerifyDirective must be a line in the function's attached documentation.
 const VerifyDirective = "//go4t:verify"
 
-// Annotated returns the marked package-level functions in the active build,
-// including private functions. Generated declarations are never entry points.
-func Annotated(dir string) ([]string, error) { return functions(dir, true) }
+// Syntax keeps discovery and type checking on the same nodes and positions.
+type Syntax struct {
+	Package
+	Fset  *token.FileSet
+	Files []*ast.File
+}
 
-// Functions lists all potential extraction roots, not just marked functions.
-func Functions(dir string) ([]string, error) { return functions(dir, false) }
-
-func functions(dir string, annotatedOnly bool) ([]string, error) {
-	pkg, err := Select(dir)
-	if err != nil {
-		return nil, err
-	}
-	var names []string
-	fset := token.NewFileSet()
-	for _, name := range pkg.GoFiles {
-		file, err := parser.ParseFile(fset, filepath.Join(pkg.Dir, name), nil, parser.ParseComments|parser.SkipObjectResolution)
+// Parse includes comments for generated-file and directive discovery.
+func (p Package) Parse() (*Syntax, error) {
+	s := &Syntax{Package: p, Fset: token.NewFileSet(), Files: make([]*ast.File, len(p.GoFiles))}
+	for i, name := range p.GoFiles {
+		file, err := parser.ParseFile(s.Fset, filepath.Join(p.Dir, name), nil, parser.ParseComments|parser.SkipObjectResolution)
 		if err != nil {
 			return nil, err
 		}
+		s.Files[i] = file
+	}
+	return s, nil
+}
+
+// Roots returns potential extraction roots, optionally restricted to marked functions.
+func (s *Syntax) Roots(annotatedOnly bool) ([]string, error) {
+	var names []string
+	for _, file := range s.Files {
 		if ast.IsGenerated(file) {
 			continue
 		}
@@ -39,7 +44,7 @@ func functions(dir string, annotatedOnly bool) ([]string, error) {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Recv != nil || fn.Name.Name == "init" || fn.Name.Name == "_" {
 				if annotatedOnly && marked(decl) {
-					return nil, fmt.Errorf("%s: %s requires a named package-level function", fset.Position(decl.Pos()), VerifyDirective)
+					return nil, fmt.Errorf("%s: %s requires a named package-level function", s.Fset.Position(decl.Pos()), VerifyDirective)
 				}
 				continue
 			}

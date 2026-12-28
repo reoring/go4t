@@ -33,6 +33,15 @@ type Package struct {
 // A source file selects its containing package, including sibling files, and
 // must itself be part of that build.
 func Select(path string) (Package, error) {
+	return Selector(nil).Select(path)
+}
+
+// A Selector reuses directory listings for one fixed build. A nil Selector
+// performs a standalone selection without retaining the result.
+type Selector map[string]Package
+
+// Select validates the requested file even on a directory cache hit.
+func (s Selector) Select(path string) (Package, error) {
 	stat, err := os.Stat(path)
 	if err != nil {
 		return Package{}, err
@@ -41,6 +50,27 @@ func Select(path string) (Package, error) {
 	if !stat.IsDir() {
 		dir, file = filepath.Dir(path), filepath.Base(path)
 	}
+	key, err := filepath.Abs(dir)
+	if err != nil {
+		return Package{}, err
+	}
+	p, ok := s[key]
+	if !ok {
+		p, err = listPackage(dir)
+		if err != nil {
+			return Package{}, err
+		}
+		if s != nil {
+			s[key] = p
+		}
+	}
+	if file != "" && !slices.Contains(p.GoFiles, file) {
+		return Package{}, fmt.Errorf("%s: not selected by the current Go build", path)
+	}
+	return p, nil
+}
+
+func listPackage(dir string) (Package, error) {
 	list := func() *exec.Cmd {
 		cmd := exec.Command("go", "list", "-json=Dir,Name,ImportPath,GoFiles,CgoFiles,SFiles,Imports,Module", ".")
 		cmd.Dir = dir
@@ -74,9 +104,6 @@ func Select(path string) (Package, error) {
 	}
 	if len(p.GoFiles) == 0 {
 		return Package{}, fmt.Errorf("%s: %w", dir, ErrNoFiles)
-	}
-	if file != "" && !slices.Contains(p.GoFiles, file) {
-		return Package{}, fmt.Errorf("%s: not selected by the current Go build", path)
 	}
 	return p, nil
 }

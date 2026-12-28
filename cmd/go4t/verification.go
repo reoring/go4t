@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -12,174 +13,231 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/reoring/go4t/ast"
 	"github.com/reoring/go4t/extract"
+	"github.com/reoring/go4t/internal/driver"
+	"github.com/reoring/go4t/internal/verification"
 	"github.com/reoring/go4t/modules"
 	"github.com/reoring/go4t/parser"
+	"github.com/reoring/go4t/types"
 	"github.com/reoring/go4t/verify"
 )
 
-type verificationOptions struct {
-	formula                                                                               *verify.Formula // already translated when auto chose the SMT engine
-	command, input, against, function, candidate, invariant, output, engine, replay, test string
-	domain                                                                                verify.Domain
-	limits                                                                                verify.Limits
-}
-
 func runVerification(command string, args []string) error {
-	o := verificationOptions{command: command}
-	var base, head string
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	switch command {
-	case "extract":
-		flags.StringVar(&o.function, "func", "", "Go function")
-		flags.StringVar(&o.output, "o", "", "new .gt file")
-	case "verify":
-		flags.StringVar(&o.function, "func", "", "Go function")
-		flags.StringVar(&base, "base", "", "base revision")
-		flags.StringVar(&head, "head", "", "candidate revision (default: working tree)")
-		flags.StringVar(&o.candidate, "candidate", "", "go4t function")
-		flags.StringVar(&o.against, "against", "", "Go package directory or file")
-		flags.StringVar(&o.engine, "engine", "finite", "finite or smt")
-		flags.Uint64Var(&o.domain.Limit, "limit", 1000000, "maximum executions")
-		flags.Func("ints", "inclusive low:high", func(s string) error {
-			lo, hi, ok := strings.Cut(s, ":")
-			a, errA := strconv.ParseInt(lo, 10, 64)
-			b, errB := strconv.ParseInt(hi, 10, 64)
-			if !ok || errA != nil || errB != nil || a > b || uint64(b)-uint64(a) >= 1000000 || o.domain.Ints != nil {
-				return errors.New("expected one inclusive low:high range of at most 1000000 int64 values")
-			}
-			o.domain.Ints = make([]int64, int(uint64(b)-uint64(a))+1)
-			for i := range o.domain.Ints {
-				o.domain.Ints[i] = a + int64(i)
-			}
-			return nil
-		})
-		flags.Func("string", "included string (repeatable)", func(s string) error {
-			if !utf8.ValidString(s) || slices.Contains(o.domain.Strings, s) {
-				return errors.New("expected distinct UTF-8 strings")
-			}
-			o.domain.Strings = append(o.domain.Strings, s)
-			return nil
-		})
-	case "explore":
-		flags.StringVar(&o.invariant, "invariant", "safe", "go4t invariant")
-		flags.IntVar(&o.limits.Depth, "depth", -1, "maximum event depth")
-		flags.IntVar(&o.limits.States, "states", 100000, "maximum visited states")
-		flags.StringVar(&o.replay, "replay", "", "counterexample report file")
-		flags.StringVar(&o.test, "save-test", "", "new regression _test.go file for the candidate package")
-	}
-	if command != "extract" {
-		flags.DurationVar(&o.limits.Timeout, "timeout", 30*time.Second, "engine timeout")
-	}
 	// Allow the single target on either side of the flags.
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		args = append(slices.Clip(args[1:]), args[0])
 	}
-	if err := flags.Parse(args); err != nil {
-		return fmt.Errorf("%s: %w", command, err)
+	switch command {
+	case "extract":
+		return runExtract(flags, args)
+	case "verify":
+		return runCompare(flags, args)
+	case "explore":
+		return runExplore(flags, args)
+	default:
+		return errors.New(usage)
 	}
-	if base != "" {
-		if flags.NArg() > 1 || o.against != "" || o.candidate != "" || o.limits.Timeout <= 0 ||
-			(o.function != "" && !validName(o.function)) {
+}
+
+func runCompare(flags *flag.FlagSet, args []string) error {
+	var c verification.Comparison
+	flags.StringVar(&c.Function, "func", "", "Go function")
+	base := flags.String("base", "", "base revision")
+	head := flags.String("head", "", "candidate revision (default: working tree)")
+	candidate := flags.String("candidate", "", "go4t function")
+	against := flags.String("against", "", "Go package directory or file")
+	flags.StringVar(&c.Engine, "engine", "finite", "finite or smt")
+	flags.DurationVar(&c.Timeout, "timeout", 30*time.Second, "engine timeout")
+	flags.Uint64Var(&c.Domain.Limit, "limit", 1000000, "maximum executions")
+	flags.Func("ints", "inclusive low:high", func(s string) error {
+		lo, hi, ok := strings.Cut(s, ":")
+		a, errA := strconv.ParseInt(lo, 10, 64)
+		b, errB := strconv.ParseInt(hi, 10, 64)
+		if !ok || errA != nil || errB != nil || a > b || uint64(b)-uint64(a) >= 1000000 || c.Domain.Ints != nil {
+			return errors.New("expected one inclusive low:high range of at most 1000000 int64 values")
+		}
+		c.Domain.Ints = make([]int64, int(uint64(b)-uint64(a))+1)
+		for i := range c.Domain.Ints {
+			c.Domain.Ints[i] = a + int64(i)
+		}
+		return nil
+	})
+	flags.Func("string", "included string (repeatable)", func(s string) error {
+		if !utf8.ValidString(s) || slices.Contains(c.Domain.Strings, s) {
+			return errors.New("expected distinct UTF-8 strings")
+		}
+		c.Domain.Strings = append(c.Domain.Strings, s)
+		return nil
+	})
+	if err := flags.Parse(args); err != nil {
+		return fmt.Errorf("verify: %w", err)
+	}
+	var explicitEngine, explicitLimit bool
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "engine":
+			explicitEngine = true
+		case "limit":
+			explicitLimit = true
+		}
+	})
+	hasDomain := c.Domain.Ints != nil || c.Domain.Strings != nil
+	if *base != "" {
+		if flags.NArg() > 1 || *against != "" || *candidate != "" || c.Timeout <= 0 || (c.Function != "" && !validName(c.Function)) {
 			return errors.New(usage)
 		}
-		o.input = "./..."
+		scope := "./..."
 		if flags.NArg() == 1 {
-			o.input = flags.Arg(0)
+			scope = flags.Arg(0)
 		}
-		explicit := false
-		flags.Visit(func(f *flag.Flag) {
-			if f.Name == "engine" {
-				explicit = true
-			}
-		})
-		if !explicit && o.domain.Ints == nil && o.domain.Strings == nil {
-			o.engine = "auto"
+		if !explicitEngine && !hasDomain {
+			c.Engine = "auto"
 		}
-		if o.engine != "auto" && o.engine != "finite" && o.engine != "smt" {
+		if c.Engine != "auto" && c.Engine != "finite" && c.Engine != "smt" {
 			return errors.New("expected --engine auto, finite or smt")
 		}
-		if o.engine != "finite" && (o.domain.Ints != nil || o.domain.Strings != nil) {
+		if c.Engine != "finite" && hasDomain {
 			return errors.New("finite domains require --engine finite")
 		}
-		return o.compareRevisions(base, head)
+		enc := json.NewEncoder(os.Stdout)
+		passed, err := verification.CompareRevisions(context.Background(), verification.RevisionRequest{
+			Comparison: c, Base: *base, Head: *head, Scope: scope,
+		}, func(r verification.RevisionReport) error { return enc.Encode(r) })
+		if err != nil {
+			return err
+		}
+		if !passed {
+			return exitStatus(1)
+		}
+		return nil
 	}
-	if flags.NArg() != 1 || head != "" {
+	if flags.NArg() != 1 || *head != "" {
 		return errors.New(usage)
 	}
-	o.input = flags.Arg(0)
-	if command == "verify" && o.function == "" {
-		o.function = "decide"
+	if c.Function == "" {
+		c.Function = "decide"
 	}
-	if command != "explore" && !validName(o.function) {
+	if !validName(c.Function) {
 		return errors.New("expected --func GoIdentifier")
 	}
-	if command == "extract" {
-		return o.extract()
-	}
-	if o.limits.Timeout <= 0 || o.limits.States < 0 || o.limits.Depth < -1 {
+	if c.Timeout <= 0 {
 		return errors.New("invalid verification bound")
 	}
-	if command == "verify" {
-		if o.candidate == "" {
-			o.candidate = o.function
-		}
-		if !validName(o.candidate) || o.against == "" || (o.engine != "finite" && o.engine != "smt") {
-			return errors.New(usage)
-		}
-		if o.engine == "smt" {
-			hasDomain := false
-			flags.Visit(func(f *flag.Flag) {
-				switch f.Name {
-				case "ints", "string", "limit":
-					hasDomain = true
-				}
-			})
-			if hasDomain {
-				return errors.New("--ints, --string and --limit require --engine finite")
-			}
-		}
-	} else if !validName(o.invariant) || (o.test != "" && !strings.HasSuffix(o.test, "_test.go")) {
+	if *candidate == "" {
+		*candidate = c.Function
+	}
+	if !validName(*candidate) || *against == "" || (c.Engine != "finite" && c.Engine != "smt") {
 		return errors.New(usage)
 	}
-	report, err := o.evaluate()
+	if c.Engine == "smt" && (hasDomain || explicitLimit) {
+		return errors.New("--ints, --string and --limit require --engine finite")
+	}
+	program, err := verificationProgram(flags.Arg(0))
 	if err != nil {
 		return err
 	}
+	r, err := verification.Compare(context.Background(), verification.CompareRequest{
+		Comparison: c, Against: *against, Program: program, Candidate: *candidate,
+	})
+	if err != nil {
+		return err
+	}
+	return printVerification(r)
+}
+
+func runExplore(flags *flag.FlagSet, args []string) error {
+	var req verification.ExploreRequest
+	flags.StringVar(&req.Invariant, "invariant", "safe", "go4t invariant")
+	flags.IntVar(&req.Limits.Depth, "depth", -1, "maximum event depth")
+	flags.IntVar(&req.Limits.States, "states", 100000, "maximum visited states")
+	flags.DurationVar(&req.Limits.Timeout, "timeout", 30*time.Second, "engine timeout")
+	replay := flags.String("replay", "", "counterexample report file")
+	test := flags.String("save-test", "", "new regression _test.go file for the candidate package")
+	if err := flags.Parse(args); err != nil {
+		return fmt.Errorf("explore: %w", err)
+	}
+	if flags.NArg() != 1 || !validName(req.Invariant) || (*test != "" && !strings.HasSuffix(*test, "_test.go")) {
+		return errors.New(usage)
+	}
+	if req.Limits.Timeout <= 0 || req.Limits.States < 0 || req.Limits.Depth < -1 {
+		return errors.New("invalid verification bound")
+	}
+	program, err := verificationProgram(flags.Arg(0))
+	if err != nil {
+		return err
+	}
+	req.Program, req.Regression = program, *test != ""
+	if *replay != "" {
+		data, err := os.ReadFile(*replay)
+		if err != nil {
+			return err
+		}
+		req.Replay = new(verify.Report)
+		if err := json.Unmarshal(data, req.Replay); err != nil {
+			return err
+		}
+	}
+	result, err := verification.Explore(context.Background(), req)
+	if err != nil {
+		return err
+	}
+	if result.Test != nil {
+		if err := driver.WriteNew(*test, result.Test); err != nil {
+			return err
+		}
+	}
+	return printVerification(result.Report)
+}
+
+func verificationProgram(input string) (*types.Program, error) {
+	files, err := parseFiles([]string{input})
+	if err != nil {
+		return nil, err
+	}
+	return checkFiles(files, false)
+}
+
+func printVerification(report verify.Report) error {
 	if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
 		return err
 	}
-	if report.Verdict == verify.Proved || report.Verdict == verify.Exhaustive {
-		return nil
+	if !report.Verdict.Success() {
+		return exitStatus(1)
 	}
-	return exitStatus(1)
+	return nil
 }
 
 func validName(s string) bool { return token.IsIdentifier(s) && s != "_" }
 
-func exportName(s string) string {
-	r, n := utf8.DecodeRuneInString(s)
-	return string(unicode.ToUpper(r)) + s[n:]
-}
-
-func (o verificationOptions) extract() error {
-	src, err := extract.Function(o.input, o.function)
+func runExtract(flags *flag.FlagSet, args []string) error {
+	name := flags.String("func", "", "Go function")
+	output := flags.String("o", "", "new .gt file")
+	if err := flags.Parse(args); err != nil {
+		return fmt.Errorf("extract: %w", err)
+	}
+	if flags.NArg() != 1 {
+		return errors.New(usage)
+	}
+	if !validName(*name) {
+		return errors.New("expected --func GoIdentifier")
+	}
+	src, err := extract.Function(flags.Arg(0), *name)
 	if err != nil {
 		return fmt.Errorf("UNSUPPORTED: %w", err)
 	}
 	if err := checkExtraction(src, false); err != nil {
 		return err
 	}
-	if o.output == "" {
+	if *output == "" {
 		_, err = os.Stdout.Write(src)
 		return err
 	}
-	return writeNew(o.output, src)
+	return driver.WriteNew(*output, src)
 }
 
 func checkExtraction(src []byte, fullTypes bool) error {
@@ -196,13 +254,4 @@ func checkExtraction(src []byte, fullTypes bool) error {
 		return fmt.Errorf("extracted program: %w", err)
 	}
 	return nil
-}
-
-func writeNew(name string, data []byte) error {
-	f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(data)
-	return errors.Join(err, f.Close())
 }

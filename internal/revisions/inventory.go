@@ -9,11 +9,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"github.com/reoring/go4t/internal/gosource"
 )
 
-func inventory(before, after string, old, next files) ([]Change, error) {
+func inventory(before, after string, old, next files, selectGo selectPackage) ([]Change, error) {
 	var changes []Change
 	changed := make(map[string][]string)
 	present := make(map[string]bool)
@@ -48,11 +46,11 @@ func inventory(before, after string, old, next files) ([]Change, error) {
 	}
 	slices.Sort(dirs)
 	for _, dir := range dirs {
-		a, err := load(before, dir, present[dir])
+		a, err := load(before, dir, present[dir], selectGo)
 		if err != nil {
 			return nil, fmt.Errorf("before %s: %w", dir, err)
 		}
-		b, err := load(after, dir, remaining[dir])
+		b, err := load(after, dir, remaining[dir], selectGo)
 		if err != nil {
 			return nil, fmt.Errorf("after %s: %w", dir, err)
 		}
@@ -89,12 +87,12 @@ type index struct {
 	users  map[string][]string
 }
 
-func load(root, dir string, exists bool) (*index, error) {
+func load(root, dir string, exists bool, selectGo selectPackage) (*index, error) {
 	p := &index{}
 	if !exists {
 		return p, nil // whole package added or removed
 	}
-	pkg, err := gosource.Select(filepath.Join(root, dir))
+	pkg, err := selectGo(filepath.Join(root, dir))
 	if err != nil {
 		return nil, err
 	}

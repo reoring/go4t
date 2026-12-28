@@ -94,6 +94,24 @@ func decide(e Entry, c Choice) Bool {
 	}
 }
 
+func TestVerificationExportCollision(t *testing.T) {
+	dir := toolsModule(t)
+	toolsWrite(t, filepath.Join(dir, "old.go"), "package old\nfunc decide(b bool) bool { return b }\n")
+	toolsWrite(t, filepath.Join(dir, "new.gt"), `package gate
+type Decide = Decide{allowed: Bool}
+func observe(d Decide) Bool { d.allowed }
+func decide(b Bool) Bool { b }
+`)
+	// Both the original spelling and the explicit Go ABI spelling must
+	// select the wrapper, never the identically named Go type.
+	for _, name := range []string{"decide", "DecideFn"} {
+		r := verificationCommand(t, dir, verify.Exhaustive, "verify", "--against", ".", "--candidate", name, "new.gt")
+		if r.Checked != 2 {
+			t.Fatalf("incomplete domain for %s: %+v", name, r)
+		}
+	}
+}
+
 func TestVerificationSMT(t *testing.T) {
 	if _, err := exec.LookPath("z3"); err != nil {
 		t.Skip("z3 not installed")

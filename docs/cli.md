@@ -90,7 +90,9 @@ law. `explore` selects machines by `initial` and `step`. Recursive package
 discovery skips nested modules, hidden directories, vendor, testdata and
 generated directories. Run separately in each module.
 
-`verify --base` needs no annotations. Omit `--head` for current files,
+`verify --base` needs no annotations or go4t translation. For example, a pure
+Go shift can be compared on a finite domain even though `extract` and SMT do
+not support shifts. Omit `--head` for current files,
 including nonignored untracked Go sources. Select a subtree or `.` for one
 package. Results are JSON lines with directory and function; added, removed
 and unsupported declarations do not pass. The scope is the selected active
@@ -203,8 +205,9 @@ still build with only the standard library and embedded go4t runtime. No cgo
 or assembly. An eligible extraction does not imply an enumerable domain:
 in particular, native times need an application-side comparison fixture.
 `--func` is the exact Go name, including private names; `--candidate` defaults
-to that spelling with the first letter capitalized for the Go export. Supply
-the actual mirror name if the export has an `Fn` suffix. One return value only.
+to that spelling. Use the original go4t function name or the exported Go
+spelling. For example, if `decide` collides with type `Decide`, both `decide`
+and `DecideFn` select the same wrapper. One return value only.
 
 - `--engine finite` (default): Bool, records and tuples by exact exported
   field names, enums by zero-based `int` ordinal, nonrecursive sums by named

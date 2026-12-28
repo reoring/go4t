@@ -16,15 +16,10 @@ func (f *function) expr(env bindings, x ast.Expr) gt.Expr {
 	tv := f.info.Types[x]
 	switch x := x.(type) {
 	case *ast.Ident:
-		switch obj := f.info.Uses[x].(type) {
-		case *types.Var:
-			if name := env[obj]; name != "" {
-				return ident(name)
-			}
-			f.fail(x.Pos(), "unsupported read of nonlocal variable %s", x.Name)
-		case *types.Const:
-			return f.literal(x.Pos(), tv)
+		if v, ok := f.info.Uses[x].(*types.Var); ok {
+			return ident(env[v])
 		}
+		return f.literal(x.Pos(), tv)
 	case *ast.BasicLit:
 		return f.literal(x.Pos(), tv)
 	case *ast.UnaryExpr:
@@ -73,11 +68,7 @@ func (f *function) expr(env bindings, x ast.Expr) gt.Expr {
 		if _, ok := f.info.Uses[x.Sel].(*types.Const); ok {
 			return f.literal(x.Pos(), tv)
 		}
-		sel := f.info.Selections[x]
-		if sel == nil || sel.Kind() != types.FieldVal || sel.Indirect() {
-			f.fail(x.Pos(), "unsupported selector %s", types.ExprString(x))
-		}
-		return f.field(env, x.X, sel.Index())
+		return f.field(env, x.X, f.info.Selections[x].Index())
 	}
 	f.fail(x.Pos(), "unsupported Go expression %T: %s", x, types.ExprString(x))
 	return nil
@@ -97,56 +88,28 @@ func (f *function) field(env bindings, x ast.Expr, indices []int) gt.Expr {
 	return value
 }
 
-// Dispatch on resolved package and method identities, never selector text.
-// A method value supplies its receiver implicitly; a method expression takes
-// it as argument zero. In both cases the receiver is evaluated first.
+var libraryNames = [...]struct{ module, name string }{
+	equalFold:  {"string", "equalFold"},
+	trimSpace:  {"string", "trim"},
+	timeBefore: {"timepoint", "before"},
+	timeIsZero: {"timepoint", "isZero"},
+	timeAdd:    {"timepoint", "add"},
+}
+
 func (f *function) call(env bindings, x *ast.CallExpr) gt.Expr {
-	var fn *types.Func
-	var sel *types.Selection
-	var receiver ast.Expr
-	switch fun := ast.Unparen(x.Fun).(type) {
-	case *ast.Ident:
-		fn, _ = f.info.Uses[fun].(*types.Func)
-		if fn == nil {
-			f.fail(x.Pos(), "unsupported builtin or indirect call to %s", fun.Name)
-		}
-	case *ast.SelectorExpr:
-		fn, _ = f.info.Uses[fun.Sel].(*types.Func)
-		sel, receiver = f.info.Selections[fun], fun.X
+	c := f.decision.calls[x]
+	var name string
+	if c.local != nil {
+		name = f.function(c.local)
+	} else {
+		op := libraryNames[c.op]
+		name = f.std(op.module) + "." + op.name
 	}
-	args := x.Args
-	call := &gt.Call{}
-	if fn != nil {
-		switch {
-		case sel == nil && fn.Pkg() == f.pkg:
-			call.Fn = ident(f.function(fn, x.Pos()))
-		case sel == nil && fn.Pkg().Path() == "strings":
-			switch fn.Name() {
-			case "EqualFold":
-				call.Fn = ident(f.std("string") + ".equalFold")
-			case "TrimSpace":
-				call.Fn = ident(f.std("string") + ".trim")
-			}
-		case sel != nil && !sel.Indirect() && f.isTime(fn.Type().(*types.Signature).Recv().Type()):
-			switch fn.Name() {
-			case "Before":
-				call.Fn = ident(f.std("timepoint") + ".before")
-			case "IsZero":
-				call.Fn = ident(f.std("timepoint") + ".isZero")
-			case "Add":
-				call.Fn = ident(f.std("timepoint") + ".add")
-			}
-			if call.Fn != nil {
-				if sel.Kind() == types.MethodExpr {
-					receiver, args = args[0], args[1:]
-				}
-				path := sel.Index()
-				call.Args = append(call.Args, f.field(env, receiver, path[:len(path)-1]))
-			}
-		}
-	}
-	if call.Fn == nil {
-		f.fail(x.Pos(), "unsupported external, method or indirect call to %s", types.ExprString(x.Fun))
+	call := &gt.Call{Fn: ident(name)}
+	receiver, args := c.operands(x)
+	if receiver != nil {
+		path := c.method.Index()
+		call.Args = append(call.Args, f.field(env, receiver, path[:len(path)-1]))
 	}
 	for _, arg := range args {
 		call.Args = append(call.Args, f.expr(env, arg))

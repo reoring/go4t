@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/reoring/go4t/ast"
+	"github.com/reoring/go4t/internal/driver"
 	"github.com/reoring/go4t/types"
 )
 
@@ -24,7 +26,7 @@ func TestGoBuildCommandVCS(t *testing.T) {
 		{"eval", true},
 	} {
 		t.Run(tt.command, func(t *testing.T) {
-			command := goBuildCommand("module", "./_gen", "prog", tt.temporary)
+			command := driver.GoBuildCommand(context.Background(), "module", "./_gen", "prog", tt.temporary)
 			want := []string{"go", "build"}
 			if tt.temporary {
 				want = append(want, "-buildvcs=false")

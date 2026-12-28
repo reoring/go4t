@@ -2,6 +2,11 @@
 // Bindings are trusted summaries, not inferred specifications of foreign calls.
 package freshness
 
+import (
+	"github.com/reoring/go4t/ast"
+	"github.com/reoring/go4t/types"
+)
+
 // Fact is signed: a proof about P says nothing about !P.
 type Fact struct {
 	Name    string `json:"name"`
@@ -39,6 +44,12 @@ type Policy struct {
 	Source string // ordinary single-file go4t source, directives are comments
 	Stable []Obligation
 	Bindings
+
+	// types.Check copies named modules. Keep the input syntax for adding
+	// claims, and the unmodified checked policy for executable witnesses.
+	modules []*ast.Module
+	program *types.Program
+	sigs    signatures
 }
 
 type Site struct {

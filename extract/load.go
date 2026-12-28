@@ -4,13 +4,11 @@ import (
 	"fmt"
 	"go/ast"
 	"go/importer"
-	"go/parser"
 	"go/token"
 	"go/types"
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	"github.com/reoring/go4t/extern"
@@ -30,19 +28,12 @@ type Package struct {
 
 // Load selects and type-checks the active Go package containing path.
 func Load(path string) (*Package, error) {
-	listed, err := gosource.Select(path)
-	if err != nil {
-		return nil, err
-	}
-	s := &Package{path: path, fset: token.NewFileSet(), decls: make(map[*types.Func]*ast.FuncDecl)}
-	files := make([]*ast.File, len(listed.GoFiles))
-	for i, name := range listed.GoFiles {
-		files[i], err = parser.ParseFile(s.fset, filepath.Join(listed.Dir, name), nil, parser.SkipObjectResolution)
-		if err != nil {
-			return nil, err
-		}
-	}
-	s.files = files
+	var session Session
+	return session.Load(path)
+}
+
+func typeCheck(path string, listed *gosource.Syntax) (*Package, error) {
+	s := &Package{path: path, fset: listed.Fset, files: listed.Files, decls: make(map[*types.Func]*ast.FuncDecl)}
 	// Ask the toolchain that selected the files. build.Default snapshots the
 	// process environment at startup and may disagree with go env -w or GOARCH.
 	cmd := exec.Command("go", "env", "GOARCH")
@@ -78,11 +69,11 @@ func Load(path string) (*Package, error) {
 		Uses:       make(map[*ast.Ident]types.Object),
 		Selections: make(map[*ast.SelectorExpr]*types.Selection),
 	}
-	s.pkg, err = cfg.Check(listed.ImportPath, s.fset, files, &s.info)
+	s.pkg, err = cfg.Check(listed.ImportPath, s.fset, s.files, &s.info)
 	if err != nil {
 		return nil, err
 	}
-	for _, file := range files {
+	for _, file := range s.files {
 		for _, decl := range file.Decls {
 			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
 				if obj, ok := s.info.Defs[fn.Name].(*types.Func); ok {

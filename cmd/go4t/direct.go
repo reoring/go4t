@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/reoring/go4t/ast"
 	"github.com/reoring/go4t/extract"
@@ -14,11 +15,16 @@ import (
 // Only check opts into source imports. Ordinary go: paths still use the same
 // Go bindings as before, including when mixed with a source import.
 func checkDirect(inputs []string, fullTypes bool) error {
+	var session extract.Session
+	return checkDirectWithSession(inputs, fullTypes, &session)
+}
+
+func checkDirectWithSession(inputs []string, fullTypes bool, session *extract.Session) error {
 	base, err := inputDirectory(inputs)
 	if err != nil {
 		return err
 	}
-	binder := directGoBinder{newGoImportBinder(base)}
+	binder := directGoBinder{newGoImportBinder(base), session}
 	files, err := parseFiles(inputs, modules.Options{GoBinder: binder})
 	if err != nil {
 		return err
@@ -30,10 +36,13 @@ func checkDirect(inputs []string, fullTypes bool) error {
 	return checkProgram(program)
 }
 
-type directGoBinder struct{ *goImportBinder }
+type directGoBinder struct {
+	*goImportBinder
+	session *extract.Session
+}
 
-func (directGoBinder) BindRelative(dir string) (*ast.Module, error) {
-	names, err := gosource.Annotated(dir)
+func (b directGoBinder) BindRelative(dir string) (*ast.Module, error) {
+	names, err := b.session.Roots(dir, true)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +51,11 @@ func (directGoBinder) BindRelative(dir string) (*ast.Module, error) {
 	}
 	// Extract all roots together: shared records keep one identity, and
 	// transitive helpers are private to this module.
-	src, err := extract.Functions(dir, names)
+	pkg, err := b.session.Load(dir)
+	if err != nil {
+		return nil, fmt.Errorf("UNSUPPORTED: extract %s: %w", strings.Join(names, ", "), err)
+	}
+	src, err := pkg.Functions(names)
 	if err != nil {
 		return nil, fmt.Errorf("UNSUPPORTED: %w", err)
 	}

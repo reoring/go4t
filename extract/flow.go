@@ -39,27 +39,18 @@ func (f *function) bind(p *path, v *types.Var, value gt.Expr) {
 }
 
 func (f *function) assign(p *path, lhs, rhs []ast.Expr, op token.Token) {
-	if len(lhs) != len(rhs) {
-		f.fail(lhs[0].Pos(), "unsupported multiple-result assignment")
-	}
 	// Resolve every RHS before publishing even the first new name (x,y=y,x).
 	values := make([]gt.Expr, len(rhs))
 	for i, x := range rhs {
 		values[i] = f.expr(p.env, x)
 	}
 	for i, x := range lhs {
-		id, ok := ast.Unparen(x).(*ast.Ident)
-		if !ok {
-			f.fail(x.Pos(), "unsupported assignment target %s", types.ExprString(x))
-		}
+		id := ast.Unparen(x).(*ast.Ident)
 		if id.Name == "_" {
 			p.emit(&gt.ExprStmt{X: values[i]})
 			continue
 		}
 		v := f.info.ObjectOf(id).(*types.Var)
-		if f.info.Defs[id] == nil && p.env[v] == "" {
-			f.fail(x.Pos(), "unsupported assignment to nonlocal variable %s", id.Name)
-		}
 		switch op {
 		case token.ASSIGN, token.DEFINE:
 		case token.ADD_ASSIGN, token.SUB_ASSIGN, token.MUL_ASSIGN, token.QUO_ASSIGN, token.REM_ASSIGN:
@@ -96,10 +87,7 @@ func (f *function) stmt(p *path, stmt ast.Stmt) *path {
 	case *ast.AssignStmt:
 		f.assign(p, s.Lhs, s.Rhs, s.Tok)
 	case *ast.IncDecStmt:
-		id, ok := ast.Unparen(s.X).(*ast.Ident)
-		if !ok {
-			f.fail(s.Pos(), "unsupported assignment target %s", types.ExprString(s.X))
-		}
+		id := ast.Unparen(s.X).(*ast.Ident)
 		old := f.expr(p.env, id)
 		f.bind(p, f.info.ObjectOf(id).(*types.Var), &gt.Binary{Op: s.Tok.String()[:1], L: old, R: &gt.IntLit{Value: 1}})
 	case *ast.ExprStmt:
@@ -108,9 +96,6 @@ func (f *function) stmt(p *path, stmt ast.Stmt) *path {
 		d := s.Decl.(*ast.GenDecl)
 		if d.Tok == token.CONST {
 			return p // constants are lowered at each use
-		}
-		if d.Tok != token.VAR {
-			f.fail(s.Pos(), "unsupported local declaration %s", d.Tok)
 		}
 		for _, spec := range d.Specs {
 			v := spec.(*ast.ValueSpec)
@@ -151,22 +136,10 @@ func (f *function) switchStmt(p *path, s *ast.SwitchStmt) *path {
 		f.requireEquality(f.info.TypeOf(s.Tag), s.Tag.Pos())
 	}
 	var exits []*path
-	var fallback []ast.Stmt
 	current := p
-	for _, stmt := range s.Body.List {
-		clause := stmt.(*ast.CaseClause)
-		body := clause.Body
-		if n := len(body); n > 0 {
-			if b, ok := body[n-1].(*ast.BranchStmt); ok && b.Tok == token.BREAK && b.Label == nil {
-				body = body[:n-1]
-			}
-		}
-		if clause.List == nil {
-			fallback = body
-			continue
-		}
+	fallback := switchCases(s, func(tests []ast.Expr, body []ast.Stmt) {
 		var cond gt.Expr
-		for _, x := range clause.List {
+		for _, x := range tests {
 			test := f.expr(p.env, x)
 			if tag != "" {
 				test = &gt.Binary{Op: "==", L: ident(tag), R: test}
@@ -181,7 +154,7 @@ func (f *function) switchStmt(p *path, s *ast.SwitchStmt) *path {
 		current.block.Result = &gt.If{Cond: cond, Then: blockExpr(yes), Else: blockExpr(no)}
 		exits = append(exits, f.block(yes, body))
 		current = no
-	}
+	})
 	return f.join(p, append(exits, f.block(current, fallback))...)
 }
 

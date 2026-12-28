@@ -34,6 +34,21 @@ func Generate(prog *types.Program, goPackage string) (map[string][]byte, error) 
 // GenerateInDir resolves Go extern packages in dir's module context.
 // An empty dir uses the current working directory, as Generate does.
 func GenerateInDir(prog *types.Program, goPackage, dir string, options Options) (map[string][]byte, error) {
+	return generateModules(prog, goPackage, dir, options, nil)
+}
+
+// GeneratePackage emits the same sources as GenerateInDir and describes their
+// public Go mirrors. Executable packages have no mirror exports.
+func GeneratePackage(prog *types.Program, goPackage, dir string, options Options) (GeneratedPackage, error) {
+	var exports ExportTable
+	sources, err := generateModules(prog, goPackage, dir, options, &exports)
+	if err != nil {
+		return GeneratedPackage{}, err
+	}
+	return GeneratedPackage{Sources: sources, Exports: exports}, nil
+}
+
+func generateModules(prog *types.Program, goPackage, dir string, options Options, exports *ExportTable) (map[string][]byte, error) {
 	checked := prog // export eligibility and name checks use the full namespace
 	prog = emissionProgram(prog, goPackage != "" && goPackage != "main")
 	if prog != nil && options.PrepareExterns != nil {
@@ -52,7 +67,7 @@ func GenerateInDir(prog *types.Program, goPackage, dir string, options Options) 
 	}
 	if len(prog.Modules) == 0 {
 		out := map[string][]byte{"main.go": source}
-		if err := addGoExports(prog, goPackage, nil, nil, out); err != nil {
+		if err := addGoExports(prog, goPackage, nil, nil, out, exports); err != nil {
 			return nil, err
 		}
 		return out, nil
@@ -298,7 +313,7 @@ func GenerateInDir(prog *types.Program, goPackage, dir string, options Options) 
 		}
 		out[name] = formatted
 	}
-	if err := addGoExports(checked, goPackage, prefixes, renamed, out); err != nil {
+	if err := addGoExports(checked, goPackage, prefixes, renamed, out, exports); err != nil {
 		return nil, err
 	}
 	return out, nil

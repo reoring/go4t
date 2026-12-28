@@ -23,27 +23,27 @@ func TestSolveZ3(t *testing.T) {
 		name  string
 		sorts []string
 		term  string
-		want  verify.Verdict
-		args  []any
+		want  Status
+		model []any
 	}{
 		{"signed wrap", []string{"Bool", bitVec, bitVec},
 			`(and x0 (not (bvsgt (bvadd x1 (_ bv1 64)) x1)) (= x2 (bvadd x1 (_ bv1 64))))`,
-			verify.Counterexample, []any{true, int64(math.MaxInt64), int64(math.MinInt64)}},
-		{"false input", []string{"Bool"}, "(not x0)", verify.Counterexample, []any{false}},
-		{"equivalent", []string{bitVec}, "(distinct (bvadd x0 (_ bv1 64)) (bvsub x0 #xffffffffffffffff))", verify.Proved, nil},
-		{"constant difference", nil, "true", verify.Counterexample, []any{}},
-		{"equal constants", nil, "false", verify.Proved, nil},
-		{"non Boolean", []string{bitVec}, "x0", verify.Unknown, nil},
-		{"undeclared", nil, "(not x0)", verify.Unknown, nil},
-		{"extra assertion", nil, "true) (assert false", verify.Unknown, nil},
-		{"wrong width", []string{"(_ BitVec 32)"}, "false", verify.Unknown, nil},
+			SAT, []any{true, int64(math.MaxInt64), int64(math.MinInt64)}},
+		{"false input", []string{"Bool"}, "(not x0)", SAT, []any{false}},
+		{"equivalent", []string{bitVec}, "(distinct (bvadd x0 (_ bv1 64)) (bvsub x0 #xffffffffffffffff))", UNSAT, nil},
+		{"constant difference", nil, "true", SAT, []any{}},
+		{"equal constants", nil, "false", UNSAT, nil},
+		{"non Boolean", []string{bitVec}, "x0", Unknown, nil},
+		{"undeclared", nil, "(not x0)", Unknown, nil},
+		{"extra assertion", nil, "true) (assert false", Unknown, nil},
+		{"wrong width", []string{"(_ BitVec 32)"}, "false", Unknown, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			got := Solve(ctx, verify.Formula{Sorts: tc.sorts, Difference: tc.term})
-			if got.Verdict != tc.want || !reflect.DeepEqual(got.Inputs, tc.args) {
-				t.Fatalf("got %+v, want %s with inputs %#v", got, tc.want, tc.args)
+			if got.Status != tc.want || !reflect.DeepEqual(got.Model, tc.model) {
+				t.Fatalf("got %+v, want %s with model %#v", got, tc.want, tc.model)
 			}
 		})
 	}
@@ -52,7 +52,7 @@ func TestSolveZ3(t *testing.T) {
 func TestSolveUnavailable(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	got := Solve(context.Background(), verify.Formula{Difference: "false"})
-	if got.Verdict != verify.Unknown || got.Reason == "" {
+	if got.Status != Unknown || got.Reason == "" {
 		t.Fatalf("missing solver: %+v", got)
 	}
 }
@@ -80,7 +80,7 @@ exit "$CODE"
 	t.Setenv("REPLY", sat)
 	t.Setenv("DIAGNOSTIC", "")
 	t.Setenv("CODE", "0")
-	if got := Solve(ctx, f); got.Verdict != verify.Counterexample || !reflect.DeepEqual(got.Inputs, []any{int64(-1), true}) {
+	if got := Solve(ctx, f); got.Status != SAT || !reflect.DeepEqual(got.Model, []any{int64(-1), true}) {
 		t.Fatalf("complete model: %+v", got)
 	}
 	for _, tc := range []struct{ reply, diagnostic, code string }{
@@ -101,13 +101,13 @@ exit "$CODE"
 		t.Setenv("REPLY", tc.reply)
 		t.Setenv("DIAGNOSTIC", tc.diagnostic)
 		t.Setenv("CODE", tc.code)
-		if got := Solve(ctx, f); got.Verdict != verify.Unknown || got.Reason == "" || got.Inputs != nil {
+		if got := Solve(ctx, f); got.Status != Unknown || got.Reason == "" || got.Model != nil {
 			t.Errorf("%+v: got %+v", tc, got)
 		}
 	}
 	expired, stop := context.WithDeadline(ctx, time.Unix(0, 0))
 	defer stop()
-	if got := Solve(expired, f); got.Verdict != verify.Unknown || !strings.Contains(got.Reason, context.DeadlineExceeded.Error()) {
+	if got := Solve(expired, f); got.Status != Unknown || !strings.Contains(got.Reason, context.DeadlineExceeded.Error()) {
 		t.Fatalf("expired deadline: %+v", got)
 	}
 }

@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/reoring/go4t/internal/gosource"
 )
 
 // Change identifies a package-level function, or an unsupported declaration
@@ -37,10 +39,14 @@ func (s *Snapshot) Close() {
 	}
 }
 
+// Package selection is shared with comparison. Inventory still needs its
+// own syntax with parser-level object resolution to identify affected users.
+type selectPackage func(string) (gosource.Package, error)
+
 // Open compares two commits, or base and the current files (including
 // untracked, non-ignored files) when head is empty. A dot selects the current
 // package; ./... and relative subtrees select packages recursively.
-func Open(base, head, target string) (*Snapshot, error) {
+func Open(base, head, target string, selectGo selectPackage) (*Snapshot, error) {
 	if base == "" {
 		return nil, errors.New("expected a base revision")
 	}
@@ -92,7 +98,7 @@ func Open(base, head, target string) (*Snapshot, error) {
 		s.Close()
 		return nil, err
 	}
-	s.Changes, err = inventory(s.Before, s.After, before, after)
+	s.Changes, err = inventory(s.Before, s.After, before, after, selectGo)
 	if err != nil {
 		s.Close()
 		return nil, err

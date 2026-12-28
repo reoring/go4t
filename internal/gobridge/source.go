@@ -25,7 +25,36 @@ var ErrUnsupported = errors.New("unsupported Go reference signature")
 // Only the selected function's signature and reachable local types are needed;
 // no dependencies are loaded and the original function is called unchanged.
 func Source(files map[string][]byte, name string) ([]byte, error) {
-	g := generator{
+	g, err := inspect(files, name)
+	if err != nil {
+		return nil, err
+	}
+	fn := g.fn
+	if fn.Type.TypeParams != nil || fn.Type.Results.NumFields() != 1 {
+		return nil, fmt.Errorf("%w: expected a non-generic function with one result", ErrUnsupported)
+	}
+	fmt.Fprintf(&g.code, "package %s\n\n", g.pkg)
+	return g.reference(fn)
+}
+
+// Direct exposes a function with an existing mirror ABI. A sealed sum can
+// use the original package's constructors only if all its structs exist.
+func Direct(files map[string][]byte, name string) ([]byte, map[string]bool, error) {
+	g, err := inspect(files, name)
+	if err != nil {
+		return nil, nil, err
+	}
+	structs := make(map[string]bool)
+	for name, spec := range g.decls {
+		if _, ok := spec.Type.(*ast.StructType); ok {
+			structs[name] = true
+		}
+	}
+	return []byte(fmt.Sprintf("package %s\nvar Go4tReference = %s\n", g.pkg, name)), structs, nil
+}
+
+func inspect(files map[string][]byte, name string) (*generator, error) {
+	g := &generator{
 		used:     make(map[string]bool),
 		decls:    make(map[string]*ast.TypeSpec),
 		resolved: make(map[string]*shape),
@@ -71,14 +100,13 @@ func Source(files map[string][]byte, name string) ([]byte, error) {
 	if g.used["Go4tReference"] {
 		return nil, fmt.Errorf("Go4tReference already declared in package %s", pkg)
 	}
-	if fn.Type.TypeParams != nil || fn.Type.Results.NumFields() != 1 {
-		return nil, fmt.Errorf("%w: expected a non-generic function with one result", ErrUnsupported)
-	}
-	fmt.Fprintf(&g.code, "package %s\n\n", pkg)
-	return g.reference(fn)
+	g.pkg, g.fn = pkg, fn
+	return g, nil
 }
 
 type generator struct {
+	pkg      string
+	fn       *ast.FuncDecl
 	used     map[string]bool
 	decls    map[string]*ast.TypeSpec
 	resolved map[string]*shape

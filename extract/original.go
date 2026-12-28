@@ -16,12 +16,17 @@ import (
 // compile the original without importing an application's unrelated clients.
 // Resolve dependencies in the original type-checked package before pruning.
 func (s *Package) Original(name string) (map[string][]byte, error) {
-	if _, err := s.Function(name); err != nil {
+	decision, err := s.analyze([]string{name})
+	if err != nil {
 		return nil, err
 	}
+	// Source preservation also needs syntactic dependencies (types, constants,
+	// and names in unreachable statements) that are not executable call edges.
 	decls := make(map[types.Object]ast.Decl)
+	owners := map[ast.Decl]*ast.File{}
 	for _, file := range s.files {
 		for _, decl := range file.Decls {
+			owners[decl] = file
 			switch d := decl.(type) {
 			case *ast.FuncDecl:
 				if d.Recv == nil {
@@ -43,12 +48,6 @@ func (s *Package) Original(name string) (map[string][]byte, error) {
 	}
 	keep := map[ast.Decl]bool{}
 	imports := map[*ast.File]map[string]bool{}
-	owners := map[ast.Decl]*ast.File{}
-	for _, file := range s.files {
-		for _, d := range file.Decls {
-			owners[d] = file
-		}
-	}
 	var visit func(ast.Decl)
 	visit = func(d ast.Decl) {
 		if d == nil || keep[d] {
@@ -76,7 +75,7 @@ func (s *Package) Original(name string) (map[string][]byte, error) {
 			return true
 		})
 	}
-	visit(decls[s.pkg.Scope().Lookup(name)])
+	visit(decision.bodies[decision.roots[0]])
 	result := map[string][]byte{}
 	for _, file := range s.files {
 		var body []ast.Decl
@@ -88,7 +87,8 @@ func (s *Package) Original(name string) (map[string][]byte, error) {
 		if len(body) == 0 {
 			continue
 		}
-		projected := &ast.File{Name: file.Name}
+		// Do not carry source directives or attached docs into the driver.
+		projected := &ast.File{Name: file.Name, Comments: []*ast.CommentGroup{}}
 		for _, spec := range file.Imports {
 			if spec.Name != nil && spec.Name.Name == "." {
 				return nil, fmt.Errorf("cannot isolate dot import %s", spec.Path.Value)

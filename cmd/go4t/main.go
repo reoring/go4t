@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/reoring/go4t/ast"
 	"github.com/reoring/go4t/codegen"
+	"github.com/reoring/go4t/internal/driver"
 	"github.com/reoring/go4t/laws"
 	"github.com/reoring/go4t/lsp"
 	"github.com/reoring/go4t/modules"
@@ -144,19 +146,19 @@ func run(args []string) error {
 		}
 		root = buildModuleRoot(base)
 	}
-	module, err := prepareBuildModule(root)
+	module, err := driver.PrepareBuildModule(root)
 	if err != nil {
 		return err
 	}
-	defer module.close()
+	defer module.Close()
 	sourceDir := dir
-	if module.temporary && (command == "run" || build.emitGo == "") {
-		sourceDir = filepath.Join(module.dir, "prog")
+	if module.Temporary() && (command == "run" || build.emitGo == "") {
+		sourceDir = filepath.Join(module.Dir, "prog")
 		if command == "run" {
 			dir = sourceDir
 		}
 	}
-	binder := newGoImportBinder(module.dir)
+	binder := newGoImportBinder(module.Dir)
 	binder.outputDir = sourceDir
 	files, err := parseFiles(inputs, modules.Options{GoBinder: binder})
 	if err != nil {
@@ -171,10 +173,10 @@ func run(args []string) error {
 		return diagnostic(entry, fmt.Errorf("%s: an executable needs func main() IO[Unit]; use build --emit-go DIR --package NAME for a library without main", command))
 	}
 
-	if err := module.checkForeign(program); err != nil {
+	if err := module.CheckForeign(program); err != nil {
 		return err
 	}
-	sources, err := codegen.GenerateInDir(program, build.goPackage, module.dir, codegen.Options{PrepareExterns: binder.emitShims})
+	sources, err := codegen.GenerateInDir(program, build.goPackage, module.Dir, codegen.Options{PrepareExterns: binder.emitShims})
 	if err != nil {
 		var generated *types.Error
 		if errors.As(err, &generated) {
@@ -196,15 +198,15 @@ func run(args []string) error {
 	if command == "build" && build.emitGo != "" {
 		return nil
 	}
-	relative, err := filepath.Rel(module.dir, sourceDir)
+	relative, err := filepath.Rel(module.Dir, sourceDir)
 	if err != nil {
 		return diagnostic(file, err)
 	}
 	source := "./" + filepath.ToSlash(relative)
 	if command == "build" {
-		return buildBinary(module.dir, source, file, build.outputFile, false)
+		return buildBinary(module.Dir, source, file, build.outputFile, false)
 	}
-	return execute(module.dir, source, file, progArgs)
+	return execute(module.Dir, source, file, progArgs)
 }
 
 func checkProgram(program *types.Program) error {
@@ -226,24 +228,11 @@ func checkProgram(program *types.Program) error {
 }
 
 func buildBinary(root, source, file, output string, temporary bool) error {
-	build := goBuildCommand(root, source, output, temporary)
+	build := driver.GoBuildCommand(context.Background(), root, source, output, temporary)
 	if err := build.Run(); err != nil {
 		return diagnostic(file, fmt.Errorf("go build: %w", err))
 	}
 	return nil
-}
-
-func goBuildCommand(root, source, output string, temporary bool) *exec.Cmd {
-	args := make([]string, 0, 5)
-	args = append(args, "build")
-	if temporary {
-		args = append(args, "-buildvcs=false")
-	}
-	args = append(args, "-o", output, source)
-	build := exec.Command("go", args...)
-	build.Dir = root
-	build.Stdout, build.Stderr = os.Stdout, os.Stderr
-	return build
 }
 
 func execute(root, source, file string, progArgs []string) error {
@@ -329,12 +318,7 @@ func emitModules(dir string, sources map[string][]byte) error {
 			}
 		}
 	}
-	for name, source := range sources {
-		if err := os.WriteFile(filepath.Join(dir, name), source, 0o644); err != nil {
-			return err
-		}
-	}
-	return nil
+	return driver.WriteSources(dir, sources)
 }
 
 func moduleRoot(dir string) (string, error) {

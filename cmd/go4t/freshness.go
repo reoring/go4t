@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -16,19 +17,13 @@ import (
 	"github.com/reoring/go4t/verify"
 )
 
-type stabilityResult struct {
-	freshness.Obligation
-	Law string `json:"law,omitempty"`
-	verify.Report
-}
-
 type freshnessReport struct {
 	verify.Report
-	Package     string            `json:"package,omitempty"`
-	Function    string            `json:"function,omitempty"`
-	Uses        []freshness.Use   `json:"uses,omitempty"`
-	Obligations []stabilityResult `json:"obligations,omitempty"`
-	Before      *freshnessReport  `json:"before,omitempty"`
+	Package     string             `json:"package,omitempty"`
+	Function    string             `json:"function,omitempty"`
+	Uses        []freshness.Use    `json:"uses,omitempty"`
+	Obligations []freshness.Result `json:"obligations,omitempty"`
+	Before      *freshnessReport   `json:"before,omitempty"`
 }
 
 func runFreshness(args []string) error {
@@ -57,16 +52,28 @@ func runFreshness(args []string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", f.Arg(0), err)
 	}
-	check := stabilityCheck{policy: p, timeout: *timeout, cache: make(map[freshness.Obligation]stabilityResult)}
+	var saved freshness.Replay
 	if *replay != "" {
-		if err := check.loadReplay(*replay); err != nil {
+		data, err := os.ReadFile(*replay)
+		if err != nil {
+			return err
+		}
+		saved, err = freshness.DecodeReplay(data)
+		if err != nil {
 			return err
 		}
 	}
-	r := check.analyze(*pkg, *fn)
+	r, current := planFreshness(p, *pkg, *fn, saved)
+	var previous []freshness.Obligation
 	if *against != "" {
-		prior := check.analyze(*against, *fn)
+		var prior freshnessReport
+		prior, previous = planFreshness(p, *against, *fn, nil)
 		r.Before = &prior
+	}
+	results := p.Check(context.Background(), append(slices.Clip(current), previous...), saved, *timeout)
+	r.resolve(current, results)
+	if prior := r.Before; prior != nil {
+		prior.resolve(previous, results)
 		if r.Verdict == verify.Exhaustive && prior.Verdict != verify.Exhaustive && prior.Verdict != verify.Counterexample {
 			r.Verdict, r.Reason = verify.Unknown, "could not establish a comparison baseline"
 		}
@@ -74,64 +81,25 @@ func runFreshness(args []string) error {
 	if err := json.NewEncoder(os.Stdout).Encode(r); err != nil {
 		return err
 	}
-	if r.Verdict != verify.Proved && r.Verdict != verify.Exhaustive {
+	if !r.Verdict.Success() {
 		return exitStatus(1)
 	}
 	return nil
 }
 
-// A proof depends on the signed predicate and relation, not the call site.
-// Share it across branches and both versions, never across policies.
-type stabilityCheck struct {
-	policy  *freshness.Policy
-	timeout time.Duration
-	cache   map[freshness.Obligation]stabilityResult
-	replay  map[freshness.Obligation][]json.RawMessage
-}
-
-func (c *stabilityCheck) loadReplay(path string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	// Do not decode int64 observations through float64. Trust neither a
-	// verdict nor generated source from a saved report.
-	var saved struct {
-		Obligations []struct {
-			freshness.Obligation
-			Inputs []json.RawMessage `json:"inputs"`
-		} `json:"obligations"`
-	}
-	if err := json.Unmarshal(data, &saved); err != nil {
-		return err
-	}
-	c.replay = make(map[freshness.Obligation][]json.RawMessage)
-	for _, item := range saved.Obligations {
-		if item.Inputs == nil {
-			continue
-		}
-		if len(item.Inputs) != 2 || c.replay[item.Obligation] != nil {
-			return errors.New("expected one pair of Worlds per replayed obligation")
-		}
-		c.replay[item.Obligation] = item.Inputs
-	}
-	if len(c.replay) == 0 {
-		return errors.New("report contains no stability witness")
-	}
-	return nil
-}
-
-func (c *stabilityCheck) analyze(pkg, fn string) freshnessReport {
+// Gather both scopes before checking the policy, retaining the original
+// declaration or first-use order and separate coverage for each version.
+func planFreshness(p *freshness.Policy, pkg, fn string, replay freshness.Replay) (freshnessReport, []freshness.Obligation) {
 	r := freshnessReport{Package: pkg, Function: fn}
-	obligations := c.policy.Stable
+	obligations := p.Stable
 	if pkg == "" {
 		r.Verdict = verify.Proved
 		r.Checked = uint64(len(obligations))
 	} else {
-		uses, err := extract.Freshness(pkg, fn, c.policy.Bindings)
+		uses, err := extract.Freshness(pkg, fn, p.Bindings)
 		if err != nil {
 			r.Verdict, r.Reason = verify.Unsupported, err.Error()
-			return r
+			return r, nil
 		}
 		r.Uses, r.Checked, r.Verdict = uses, uint64(len(uses)), verify.Exhaustive
 		obligations = nil
@@ -153,22 +121,26 @@ func (c *stabilityCheck) analyze(pkg, fn string) freshnessReport {
 	}
 	if r.Checked == 0 {
 		r.Verdict, r.Reason = verify.Unsupported, "no stability declarations or guarded operations in scope"
-		return r
+		return r, nil
 	}
-	if c.replay != nil {
-		for o := range c.replay {
+	if replay != nil {
+		for o := range replay {
 			if !slices.Contains(obligations, o) {
 				r.Verdict, r.Reason = verify.Unsupported, "saved obligation not present in current check"
-				return r
+				return r, nil
 			}
 		}
-		r.Verdict, r.Checked = verify.Tested, uint64(len(c.replay))
+		r.Verdict, r.Checked = verify.Tested, uint64(len(replay))
 	}
+	return r, obligations
+}
+
+func (r *freshnessReport) resolve(obligations []freshness.Obligation, results map[freshness.Obligation]freshness.Result) {
 	for _, o := range obligations {
-		if c.replay != nil && c.replay[o] == nil {
+		result, ok := results[o]
+		if !ok { // not selected for replay
 			continue
 		}
-		result := c.evaluate(o)
 		r.Obligations = append(r.Obligations, result)
 		switch result.Verdict {
 		case verify.Proved, verify.Tested:
@@ -181,31 +153,4 @@ func (c *stabilityCheck) analyze(pkg, fn string) freshnessReport {
 			}
 		}
 	}
-	return r
-}
-
-func (c *stabilityCheck) evaluate(o freshness.Obligation) stabilityResult {
-	if r, ok := c.cache[o]; ok {
-		return r
-	}
-	r := stabilityResult{Obligation: o}
-	var proofErr error
-	if c.replay == nil {
-		r.Law, proofErr = freshness.Prove(c.policy, o)
-		if proofErr == nil {
-			r.Verdict = verify.Proved
-			c.cache[o] = r
-			return r
-		}
-	}
-	witness, err := stabilityWitness(c.policy, o, c.replay[o], c.timeout)
-	if err != nil {
-		witness = verify.Report{Verdict: verify.Unknown, Reason: err.Error()}
-	}
-	if proofErr != nil && witness.Verdict != verify.Counterexample {
-		witness.Reason = fmt.Sprintf("%v; %s", proofErr, witness.Reason)
-	}
-	r.Report = witness
-	c.cache[o] = r
-	return r
 }
