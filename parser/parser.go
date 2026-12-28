@@ -17,12 +17,13 @@
 //	Func     := 'func' Ident [ TParams ] '(' Params ')' Type Block
 //	Synth    := 'synth' 'func' Ident [ TParams ] '(' Params ')' Type  // ParseSynth only
 //	Rules    := 'rules' Ident '(' Param ')' RuleBlock                // ParseSynth only
+//	Invariant := 'invariant' LawTail                                 // ParseSynth only
 //	RuleBlock := '{' Rule { ';' Rule } [ ';' ] '}'
 //	Rule     := 'when' Expr RuleBlock | Ident ':' Expr '=>' Expr
 //	Extern   := 'extern' 'func' Ident [ TParams ] '(' Params ')' Type '=' String '.' Ident
-//	Law      := 'law' Ident '(' Params ')' '{' Expr '==' Expr '}'
-//	          // parse a single expression with a top-level ==, then retain its operands;
-//	          // normal precedence applies, so lower-precedence sides need parentheses
+//	Law      := 'law' LawTail
+//	LawTail  := Ident [ TParams ] '(' Params ')' { 'requires' Expr } '{' Expr '}' [ 'proof' TacticBlock ]
+//	          // a top-level == gives an equation; otherwise the body is a predicate
 //	Proof    := 'proof' Ident '(' [ Ident { ',' Ident } [ ',' ] ] ')' TacticBlock
 //	TacticBlock := '{' Tactic [ ';' ] '}'
 //	Tactic   := 'refl' | 'match' Ident '{' [ TacticArms ] '}'
@@ -94,9 +95,13 @@ func Parse(src string) (*ast.File, error) {
 	return parseFile(src, false)
 }
 
-// ParseSynth additionally accepts top-level synth func signatures and a
-// RulesDecl. The unresolved file is input to synthesis, not to ordinary type
-// checking or code generation. Source and Comments include the entire input.
+// InvariantDecl marks an independent synthesis obligation. The embedded
+// statement is the ordinary law to check, with its original source span.
+type InvariantDecl struct{ *ast.LawDecl }
+
+// ParseSynth additionally accepts top-level synth func signatures, RulesDecl
+// and InvariantDecl. The unresolved file is input to synthesis, not to ordinary
+// type checking or code generation. Source and Comments include the entire input.
 func ParseSynth(src string) (*ast.File, error) {
 	return parseFile(src, true)
 }
@@ -270,7 +275,11 @@ func (p *Parser) file(allowSynth bool) *ast.File {
 		decl := p.decl(allowSynth)
 		f.Decls = append(f.Decls, decl)
 		p.skipSemis()
-		if law, ok := decl.(*ast.LawDecl); ok && p.isK("proof") {
+		law, _ := decl.(*ast.LawDecl)
+		if inv, ok := decl.(*InvariantDecl); ok {
+			law = inv.LawDecl
+		}
+		if law != nil && p.isK("proof") {
 			next := p.i + 1
 			for p.toks[next].Kind == lexer.Punct && p.toks[next].Text == ";" {
 				next++
@@ -294,6 +303,9 @@ func (p *Parser) file(allowSynth bool) *ast.File {
 func (p *Parser) decl(allowSynth bool) (decl ast.Decl) {
 	defer func() { p.finish(decl) }()
 	t := p.tok()
+	if allowSynth && p.is(lexer.Ident, "invariant") {
+		return &InvariantDecl{p.lawDecl()}
+	}
 	if p.is(lexer.Ident, "synth") && p.toks[p.i+1].Kind == lexer.Keyword && p.toks[p.i+1].Text == "func" {
 		if !allowSynth {
 			p.fail(t.Pos, "unresolved synth func; run go4t synth first")
@@ -627,7 +639,7 @@ func (p *Parser) funcDecl(extern bool) (decl ast.Decl) {
 	return d
 }
 
-func (p *Parser) lawDecl() ast.Decl {
+func (p *Parser) lawDecl() *ast.LawDecl {
 	pos := p.next().Pos
 	d := &ast.LawDecl{Pos: pos, Name: p.ident()}
 	d.TParams = p.tparams()

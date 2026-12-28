@@ -18,6 +18,7 @@ import (
 
 type nativeOptions struct {
 	against, function, domain, output string
+	autoPlan                          bool
 	limit                             uint64
 	timeout                           time.Duration
 }
@@ -34,7 +35,7 @@ func (o *nativeOptions) register(f *flag.FlagSet) {
 func (o nativeOptions) selected(f *flag.FlagSet) bool {
 	selected := false
 	f.Visit(func(v *flag.Flag) {
-		if v.Name != "o" {
+		if v.Name != "o" && v.Name != "plan" {
 			selected = true
 		}
 	})
@@ -79,7 +80,7 @@ func (o nativeOptions) run(input, out string) error {
 	if !info.IsDir() || mod != root {
 		return errors.New("synth: --against must be a package directory in the invoking module")
 	}
-	req := nativesynth.Request{Input: input, Against: against, Function: o.function, Limit: o.limit}
+	req := nativesynth.Request{Input: input, Against: against, Function: o.function, Limit: o.limit, AutoPlan: o.autoPlan}
 	req.Source, err = os.ReadFile(input)
 	if err != nil {
 		return err

@@ -1,6 +1,6 @@
 # ADR 0043: Derive the inputs and split of a finite decision
 
-Status: Proposed for v0.4.0. This is a design, not a command in v0.3.0.
+Status: Accepted (opt-in). Not available in v0.3.0.
 [0044](0044-independent-obligations.md) covers proofs, independent requirements
 and the joint acceptance tests. Neither proposal authorizes a product change.
 
@@ -35,7 +35,7 @@ the caller to invent two record types, their projection and their wiring.
 
 ## Decision: keep one public function
 
-Propose `go4t synth policy.gt --plan auto -o generated/policy.gt`. The same
+Use `go4t synth policy.gt --plan auto -o generated/policy.gt`. The same
 option composes with `--against DIR --func NAME --domain FILE --emit-go NEW_DIR`.
 It does not select native mode by itself. Leave the default v0.3.0 path intact;
 `controller` does not acquire this flag. The initial opt-in profile is a
@@ -227,5 +227,20 @@ proof, binding and executable comparison. Existing commands keep their format.
 The opt-in first targets ordinary `synth`, then the same plan in native mode.
 Keep manual stages for shared inputs and large products. Acceptance requires
 [the joint gates](0044-independent-obligations.md#acceptance-and-measurements),
-not just finding a smaller table. No compiler, public syntax or SPEC changes
-are made by this record.
+not just finding a smaller table.
+
+## Measured consequences
+
+The [public fixture](../../cmd/go4t/testdata/access/policy.gt) puts `ready`
+and `connected` before the hazards to expose repeated tests. Nine masks
+were evaluated. The selected cut used `revoked`, `fault`, `replaced` and
+two tables of eight entries. Neither `logged` nor `retry` was needed by the
+decision. [CLI tests](../../cmd/go4t/planning_test.go) checked the entire
+128-row product at the planner, native core and original Go boundaries.
+
+The original eleven-bit Continuity input puts the hazards **first**. Of
+36 masks considered, an exact cut was available, but the flat body and its
+defining scripts cost no more. The planner kept the flat body. The benefit
+there came from splitting only unresolved projections in the proof, not
+from forcing a second stage. [0044](0044-independent-obligations.md#measured-consequences)
+records the remaining work at the application boundary.

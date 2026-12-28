@@ -66,7 +66,17 @@ func resolveExpanded(file *ast.File, rules *ruleExpansion) (*analysis, error) {
 	}
 	laws := make(map[string]*ast.LawDecl)
 	proofs := make(map[string]bool)
-	for _, decl := range file.Decls {
+	for i, decl := range file.Decls {
+		// Strip only the role marker. The embedded law retains its identity,
+		// position and place among expanded rows and separate proofs.
+		if inv, ok := decl.(*parser.InvariantDecl); ok {
+			if a.obligations == nil {
+				a.obligations = make(map[string]bool)
+			}
+			a.obligations[inv.Name] = true
+			decl = inv.LawDecl
+			file.Decls[i] = decl
+		}
 		switch d := decl.(type) {
 		case *ast.TypeDecl:
 			if err := a.declareType(d, laws); err != nil {
@@ -86,26 +96,26 @@ func resolveExpanded(file *ast.File, rules *ruleExpansion) (*analysis, error) {
 				return nil, analysisError(d, "main must have type func() IO[Unit]")
 			}
 			if laws[d.Name] != nil || a.constructors[d.Name].typ != "" {
-				return nil, analysisError(d, "duplicate declaration %s", d.Name)
+				return nil, a.statementError(d.Name, analysisError(d, "duplicate declaration %s", d.Name))
 			}
 			a.Target = d
 		case *ast.LawDecl:
 			if len(d.TParams) != 0 {
-				return nil, analysisError(d, "UNSUPPORTED: synthesis laws must be monomorphic")
+				return nil, a.statementError(d.Name, analysisError(d, "UNSUPPORTED: synthesis laws must be monomorphic"))
 			}
 			if reserved(d.Name) {
-				return nil, rules.explain(file, analysisError(d, "identifier %q uses reserved prefix", d.Name), d)
+				return nil, a.statementError(d.Name, rules.explain(file, analysisError(d, "identifier %q uses reserved prefix", d.Name), d))
 			}
 			if prior := laws[d.Name]; prior != nil {
-				return nil, rules.explain(file, analysisError(d, "duplicate law %s", d.Name), prior, d)
+				return nil, a.statementError(d.Name, rules.explain(file, analysisError(d, "duplicate law %s", d.Name), prior, d))
 			}
 			if a.Target != nil && d.Name == a.Target.Name || a.constructors[d.Name].typ != "" {
-				return nil, rules.explain(file, analysisError(d, "duplicate declaration %s", d.Name), d)
+				return nil, a.statementError(d.Name, rules.explain(file, analysisError(d, "duplicate declaration %s", d.Name), d))
 			}
 			laws[d.Name] = d
 		case *ast.ProofDecl:
 			if proofs[d.Name] {
-				return nil, analysisError(d, "duplicate proof %s", d.Name)
+				return nil, a.statementError(d.Name, analysisError(d, "duplicate proof %s", d.Name))
 			}
 			proofs[d.Name] = true
 		default:
@@ -117,6 +127,9 @@ func resolveExpanded(file *ast.File, rules *ruleExpansion) (*analysis, error) {
 	}
 	if len(laws) == 0 {
 		return nil, analysisError(a.Target, "synthesis requires at least one law")
+	}
+	if len(laws) == len(a.obligations) {
+		return nil, analysisError(a.Target, "synthesis requires at least one defining law; invariants cannot define %s", a.Target.Name)
 	}
 	params := a.Target.Params
 	var record *ast.TypeDecl
@@ -139,15 +152,26 @@ func resolveExpanded(file *ast.File, rules *ruleExpansion) (*analysis, error) {
 		return nil, err
 	}
 	a.result = a.Domains[resultType]
+	claimInstances := 0
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
 		case *ast.LawDecl:
-			if err := a.equation(d, resultType); err != nil {
+			if a.obligations[d.Name] {
+				// Charge a separate full input product before filtering guards.
+				if a.rows > maxInstances-claimInstances {
+					return nil, &Failure{Phase: "obligations", Outcome: "UNKNOWN",
+						Err: analysisError(d, "UNKNOWN: obligation assignment limit exceeded (%d) at invariant %s", maxInstances, d.Name)}
+				}
+				claimInstances += a.rows
+				if err := a.invariant(d, resultType); err != nil {
+					return nil, a.statementError(d.Name, err)
+				}
+			} else if err := a.equation(d, resultType); err != nil {
 				return nil, rules.explain(file, err, d)
 			}
 		case *ast.ProofDecl:
 			if err := resolveProof(d, laws[d.Name]); err != nil {
-				return nil, rules.explain(file, err, laws[d.Name])
+				return nil, a.statementError(d.Name, rules.explain(file, err, laws[d.Name]))
 			}
 		}
 	}
@@ -256,7 +280,7 @@ func (a *analysis) declareType(d *ast.TypeDecl, laws map[string]*ast.LawDecl) er
 			return analysisError(c, "constructor name must be capitalised")
 		}
 		if a.constructors[c.Name].typ != "" || laws[c.Name] != nil || a.Target != nil && c.Name == a.Target.Name {
-			return analysisError(c, "duplicate declaration %s", c.Name)
+			return a.statementError(c.Name, analysisError(c, "duplicate declaration %s", c.Name))
 		}
 		if values != nil {
 			values[i] = c.Name

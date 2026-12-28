@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,6 +19,13 @@ func runSynthesis(flags *flag.FlagSet, args []string) error {
 	var options nativeOptions
 	if flags.Name() == "synth" {
 		options.register(flags)
+		flags.Func("plan", "automatically project and split a Boolean decision", func(value string) error {
+			if value != "auto" {
+				return errors.New("expected --plan auto")
+			}
+			options.autoPlan = true
+			return nil
+		})
 	}
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("%s: %w", flags.Name(), err)
@@ -50,7 +58,12 @@ func runSynthesis(flags *flag.FlagSet, args []string) error {
 			return diagnostic(input, fmt.Errorf("%s: native directives require --against, --func and --emit-go", c.Pos))
 		}
 	}
-	output, err := synth.Emit(table)
+	output, evidence, err := synth.EmitWithPlan(table, options.autoPlan)
+	if evidence.Plan != nil || len(evidence.Obligations) != 0 {
+		if writeErr := json.NewEncoder(os.Stderr).Encode(evidence); writeErr != nil {
+			return writeErr
+		}
+	}
 	if err != nil {
 		return diagnostic(input, err)
 	}

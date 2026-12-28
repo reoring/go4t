@@ -36,11 +36,22 @@ func GenerateNative(p *native.Plan) (native.Candidate, error) {
 	}
 	cores := make([]string, len(p.Stages))
 	for i := range p.Stages {
+		s := &p.Stages[i]
+		cut := nativeCut(s.Root)
+		if cut != nil && len(p.Stages) != 1 {
+			return native.Candidate{}, fmt.Errorf("native: a Bool cut requires a single stage")
+		}
 		// The standalone core and the actual package must resolve these to
 		// the same predeclared objects, not e.g. a package variable named true.
-		builtins := [...]string{"bool", "true", "false"}
-		if p.Stages[i].Result != "Bool" {
-			builtins = [...]string{"bool", "string", "panic"}
+		// A cut uses Bool literals even when the result is a constructor.
+		var builtins []string
+		switch {
+		case s.Result == "Bool":
+			builtins = []string{"bool", "true", "false"}
+		case cut != nil:
+			builtins = []string{"bool", "string", "panic", "true", "false"}
+		default:
+			builtins = []string{"bool", "string", "panic"}
 		}
 		for _, name := range builtins {
 			if p.Ref.Package.Scope().Lookup(name) != nil || p.Imports[name] != "" {
@@ -48,8 +59,8 @@ func GenerateNative(p *native.Plan) (native.Candidate, error) {
 			}
 		}
 		cores[i] = nativeName(p, fmt.Sprintf("_go4tCore%d_%s", i, target))
-		if err := emitNativeCore(&out, cores[i], &p.Stages[i]); err != nil {
-			return native.Candidate{}, fmt.Errorf("native stage %q: %w", p.Stages[i].Alias, err)
+		if err := emitNativeCore(&out, cores[i], s, cut); err != nil {
+			return native.Candidate{}, fmt.Errorf("native stage %q: %w", s.Alias, err)
 		}
 	}
 	if err := emitNativeWrapper(&out, p, cores); err != nil {
@@ -88,7 +99,18 @@ type nativeCore struct {
 	receiver     string
 }
 
-func emitNativeCore(out *bytes.Buffer, name string, s *native.Stage) error {
+// Only the root may test a computed Bool. Both the selector and its
+// continuations are ordinary direct-field trees on the same stage argument.
+func nativeCut(root ast.Expr) *ast.Match {
+	if m, ok := root.(*ast.Match); ok && m != nil {
+		if _, ok := m.Scrut.(*ast.Match); ok {
+			return m
+		}
+	}
+	return nil
+}
+
+func emitNativeCore(out *bytes.Buffer, name string, s *native.Stage, cut *ast.Match) error {
 	if s.Record == "" || len(s.Axes) == 0 || len(s.Facts) != len(s.Axes) {
 		return fmt.Errorf("expected a nonempty record with one fact per axis")
 	}
@@ -124,27 +146,42 @@ func emitNativeCore(out *bytes.Buffer, name string, s *native.Stage) error {
 		}
 		out.WriteString(") string {\n")
 	}
-	if err := c.decision(s.Root); err != nil {
+	if cut != nil {
+		out.WriteString("var cut bool\n")
+		if err := c.decision(cut.Scrut, true); err != nil {
+			return fmt.Errorf("cut selector: %w", err)
+		}
+		if err := c.branch(cut, "cut", false); err != nil {
+			return err
+		}
+	} else if err := c.decision(s.Root, false); err != nil {
 		return err
 	}
 	out.WriteString("}\n")
 	return nil
 }
 
-func (c *nativeCore) decision(expr ast.Expr) error {
+func (c *nativeCore) decision(expr ast.Expr, selector bool) error {
 	switch e := expr.(type) {
 	case *ast.BoolLit:
-		if e == nil || c.constructors != nil {
+		if e == nil || !selector && c.constructors != nil {
 			return fmt.Errorf("unexpected Bool leaf")
 		}
-		fmt.Fprintf(c.out, "return %t\n", e.Value)
+		if selector {
+			fmt.Fprintf(c.out, "cut = %t\n", e.Value)
+		} else {
+			fmt.Fprintf(c.out, "return %t\n", e.Value)
+		}
 	case *ast.Ident:
+		if selector {
+			return fmt.Errorf("expected a Bool selector leaf")
+		}
 		if e == nil || !c.constructors[e.Name] {
 			return fmt.Errorf("expected a declared result constructor")
 		}
 		fmt.Fprintf(c.out, "return %q\n", e.Name)
 	case *ast.Match:
-		if e == nil || len(e.Arms) != 2 {
+		if e == nil {
 			return fmt.Errorf("expected two Bool match arms")
 		}
 		field, ok := e.Scrut.(*ast.Field)
@@ -156,35 +193,51 @@ func (c *nativeCore) decision(expr ast.Expr) error {
 			return fmt.Errorf("expected a direct projection of the stage argument")
 		}
 		c.receiver = receiver.Name
-		// Branch on the literal, never the printed position of the arm.
-		var yes, no ast.Expr
-		for _, arm := range e.Arms {
-			pat, ok := arm.Pat.(*ast.PLit)
-			if !ok || pat == nil || arm.Guard != nil {
-				return fmt.Errorf("expected unguarded Bool patterns")
-			}
-			lit, ok := pat.X.(*ast.BoolLit)
-			if !ok || lit == nil {
-				return fmt.Errorf("expected Bool patterns")
-			}
-			if lit.Value {
-				yes = arm.Body
-			} else {
-				no = arm.Body
-			}
-		}
-		if yes == nil || no == nil {
-			return fmt.Errorf("missing or duplicate Bool branch")
-		}
-		fmt.Fprintf(c.out, "if %s {\n", c.params[field.Name])
-		if err := c.decision(yes); err != nil {
-			return err
-		}
-		c.out.WriteString("}\n")
-		return c.decision(no)
+		return c.branch(e, c.params[field.Name], selector)
 	default:
 		return fmt.Errorf("unsupported decision expression %T", expr)
 	}
+	return nil
+}
+
+func (c *nativeCore) branch(m *ast.Match, test string, selector bool) error {
+	if len(m.Arms) != 2 {
+		return fmt.Errorf("expected two Bool match arms")
+	}
+	// Branch on the literal, never the printed position of the arm.
+	var yes, no ast.Expr
+	for _, arm := range m.Arms {
+		pat, ok := arm.Pat.(*ast.PLit)
+		if !ok || pat == nil || arm.Guard != nil {
+			return fmt.Errorf("expected unguarded Bool patterns")
+		}
+		lit, ok := pat.X.(*ast.BoolLit)
+		if !ok || lit == nil {
+			return fmt.Errorf("expected Bool patterns")
+		}
+		if lit.Value {
+			yes = arm.Body
+		} else {
+			no = arm.Body
+		}
+	}
+	if yes == nil || no == nil {
+		return fmt.Errorf("missing or duplicate Bool branch")
+	}
+	fmt.Fprintf(c.out, "if %s {\n", test)
+	if err := c.decision(yes, selector); err != nil {
+		return err
+	}
+	// Result leaves return; selector leaves assign and must not fall through.
+	if !selector {
+		c.out.WriteString("}\n")
+		return c.decision(no, false)
+	}
+	c.out.WriteString("} else {\n")
+	if err := c.decision(no, true); err != nil {
+		return err
+	}
+	c.out.WriteString("}\n")
 	return nil
 }
 

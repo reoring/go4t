@@ -5,8 +5,8 @@
 | Command | Purpose |
 | --- | --- |
 | `go4t check [--full-types] FILE.gt\|DIR...` | Load, type-check and verify laws/proofs; warnings do not fail; foreign ABI is not checked here. |
-| `go4t synth FILE.gt [-o FILE.gt]` | [Derive a finite function from its laws](#synthesize-a-decision) and check its proof. |
-| `go4t synth FILE.gt --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR` | [Compare a replacement with the original Go function](#keep-the-original-go-signature) before publishing a review bundle. |
+| `go4t synth FILE.gt [--plan auto] [-o FILE.gt]` | [Derive a finite function from its laws](#synthesize-a-decision) and check its proof. |
+| `go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR` | [Compare a replacement with the original Go function](#keep-the-original-go-signature) before publishing a review bundle. |
 | `go4t controller FILE.gt -o DIR` | [Generate an OwnedConfigMap or WebApplication reconciler](#generate-a-controller) for a typed Kubernetes API. |
 | `go4t extract DIR --func NAME [-o NEW_FILE.gt]` | Extract a pure Go function and its local helpers. |
 | `go4t verify --against DIR FILE.gt\|DIR` | Compare executable return values on a finite domain or validate scalar Go via Z3. |
@@ -139,6 +139,39 @@ These are equations, **not ordered branches**. Two matching rows must agree.
 No catch-all is inserted. The checked output contains ordinary named laws,
 so an explicit proof can refer to a row by name. Use `synth` on the input
 and `check` on its output. See [ADR 0042](adr/0042-grouped-laws-and-lifecycle.md).
+
+### Plan a decision and check independent requirements
+
+With a CLI built from this checkout, try the [access policy](../cmd/go4t/testdata/access/policy.gt):
+
+```sh
+work=$(mktemp -d)
+go4t synth cmd/go4t/testdata/access/policy.gt --plan auto -o "$work/access.gt" &&
+go4t check "$work/access.gt"
+```
+
+`rules` determines the result. `invariant` checks a separate requirement
+**after** the definition has been chosen. Remove the `publish` row: the
+`canPublish` invariant cannot fill the gap. Change just that row's answer to
+`Wait`: the definition is complete, but `canPublish` rejects it. Neither
+failure replaces a previous output. The emitted program contains ordinary
+laws and checked proof scripts. Explicit proofs are never repaired for you.
+
+Both features use a flat, nonempty record of Boolean fields. Either can be
+used alone. `--plan auto` first solves all 128 observations. `logged` never
+appears; `retry` changes which rule applies, but not the result. Both fields
+remain in the signature. A shared Boolean test can be selected when it
+reduces the decision and proof size. No split is guaranteed. Planning does
+not lift the row, assignment or proof limits and cannot be combined with
+explicit `stage`/`from` wiring.
+
+Plain synthesis keeps stdout for source. On stderr, inspect `plan` for the
+shape, cut fields, local table sizes and full row validation count, and
+`obligations` for each claim's proof origin, satisfying input count and
+status. With `--against`, see `stages[].plan` and `obligations` in the JSON
+report. A counterexample in `obligations` is a false policy claim; a `raw`
+counterexample is a difference between two Go implementations. Neither a
+timeout nor an inconclusive proof is a refutation.
 
 ## Keep the original Go signature
 

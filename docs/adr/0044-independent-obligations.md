@@ -1,6 +1,6 @@
 # ADR 0044: Check independent requirements without prescribing the decision tree
 
-Status: Proposed for v0.4.0. Companion to [0043](0043-observation-planning.md).
+Status: Accepted for the finite profile. Companion to [0043](0043-observation-planning.md).
 No new proof rule, trusted solver, controller profile or production rollout.
 
 ## Context and decision
@@ -29,7 +29,7 @@ implementation.** No newly inferred requirement can make a gap disappear.
 
 ## Authoring contract
 
-Proposed additions to the [0043 example](0043-observation-planning.md#decision-keep-one-public-function):
+Additions to the [0043 example](0043-observation-planning.md#decision-keep-one-public-function):
 
 ```text
 invariant revokeWins(o Seen)
@@ -53,7 +53,7 @@ invariant preservesConnection(o Seen)
 }
 ```
 
-This is proposed **synthesis input**, not executable v0.3.0 syntax. In that
+This is **synthesis input**, not executable v0.3.0 syntax. In that
 example the respective guard counts are 64, 8 and 4 out of 128. If `publish`
 is deleted, `canPublish` cannot supply its missing result. If `publish`
 requires `Wait` instead, the table remains unique but `canPublish` fails.
@@ -216,12 +216,11 @@ in separate negative tests without disabling any production gate.
 
 ## Acceptance and measurements
 
-The following are **future tests**, not results for v0.4.0. Pin the compiler,
-inputs, old model, Go toolchain and source of each expectation. The supplied
-Neon report is the baseline; the actual seventeen propositions, scripts,
-conversion code, input map and failed proof trace were not available in this
-checkout. Obtain them before claiming that the fragment covers them. Do not
-invent missing clauses or attribute every conversion line to projection.
+The following are **acceptance criteria**, not claims that every target
+was met. Pin the compiler, inputs, old model, Go toolchain and source of
+each expectation. The Neon report is the baseline. The original private
+fixtures are not shipped here. Do not invent missing clauses or attribute
+every conversion line to projection.
 
 ### Compiler fixtures, independent of application code
 
@@ -290,6 +289,57 @@ Compare timings against a same-run control. Report any projection savings
 separately from semantic `fact`/`yield` declarations. Neither these checks nor
 Neon proves API freshness, fencing, temporal progress or arbitrary Go inputs.
 Publication/Visibility integration and asynchronous exploration stay separate.
+
+## Measured consequences
+
+The [access policy](../../cmd/go4t/testdata/access/policy.gt) produced three
+checked obligations with 64, 8 and 4 satisfying inputs. Deleting the positive
+case, adding a contrary case and changing the only answer yielded respectively
+a gap, a conflict and a confirmed obligation counterexample. Swapping Go
+results instead failed the independent raw comparison. The example was
+checked on Go 1.22.12 and 1.27.5.
+
+### Continuity: model only
+
+The retained unsplit input reproduced v0.3.0's 10,000-step failure on
+`outageExact`. With `--plan auto` on Go 1.27.5 linux/amd64 it synthesized
+as one decision without a fuel increase. Its 15 defining proofs contained
+47 `refl` leaves. The reported combined cost was 950 nodes; generated source
+was 293 lines / 6,700 bytes versus 353 lines for the two prior stages.
+One warm run took 26 ms to synthesize including checks and 22 ms to check
+the resulting file separately. These are not runtime decision latencies.
+
+* All 1,024 old-model inputs matched. Two capacity values map to the same
+  flag, leaving 768 distinct represented rows. The original oracle checked
+  the other 1,280 separately (wait unless a hazard requires withdrawal).
+  All 2,048 passed. Both completeness mutations and both incorrect policies
+  were detected. The latter two passed synthesis, then failed the independent
+  laws and compiled differential test.
+* The **previous split's** suite of 17 propositions and proof scripts passed
+  unchanged. The original pre-migration suite has identical propositions but
+  six scripts still get stuck. These are ordinary downstream laws on nested
+  records, updates, sums and tuples, not 17 automatically generated `invariant`
+  scripts. The checker's bounded premise search also warned about six narrow
+  guards. Exact counting found 16 satisfying inputs for each of three guards
+  and one each for the other three.
+* Using the original physical-line convention, policy/types went from 47 to
+  36 lines and the bridge from 32 to 22: **79 to 58**. Counting nonblank lines
+  instead gives 68 to 51 (one comment in each). There is no hand-authored
+  stage or inter-stage copy. The remaining conversion from the model's
+  nested observations to flags still includes direct copies and semantic
+  choices. The 40-line and zero-conversion goals were **not met**. Revisit
+  typed nested projection only with an explicit contract for those choices.
+  No original product-Go equivalence was established.
+
+### ChangePreview: unchanged explicit stages
+
+At the same application revision (`74fda2b3e2`), the existing explicit
+bindings still matched the three Go decisions on 27,677 inputs. Both
+overlays passed 24 unit tests and three envtests. Five client traces matched,
+all 16 measured paths allocated zero times and all four incorrect candidates
+failed raw comparison. Median of three 200,000-call samples of the preview
+decision: 5.503 ns/op original, 7.645 ns/op generated. This is a compatibility
+control, not a speedup or an automatic split of the 13-bit policy.
 
 ## Implementation sequence and alternatives
 

@@ -82,9 +82,11 @@ func newEvaluator(p *types.Program) *evaluator {
 	return e
 }
 
+var errStepLimit = fmt.Errorf("normalization incomplete: step limit %d exhausted", StepLimit)
+
 func (e *evaluator) step() error {
 	if e.fuel == 0 {
-		return fmt.Errorf("normalization incomplete: step limit %d exhausted", StepLimit)
+		return errStepLimit
 	}
 	e.fuel--
 	return nil

@@ -51,13 +51,24 @@ func directives(file *ast.File) ([]directive, error) {
 	return bindings, nil
 }
 
+func unsupportedPlan(pos ast.Pos, message string) error {
+	return &synth.Failure{Phase: "planning", Outcome: "UNSUPPORTED", Err: fmt.Errorf("%s: %s", pos, message)}
+}
+
 // checkedStage reuses the ordinary emitter and its statement-preservation
 // gate. Native lowering sees only the function parsed from the checked bytes.
-func checkedStage(table *synth.Table) (native.Stage, error) {
+func checkedStage(table *synth.Table, auto bool) (native.Stage, synth.Evidence, error) {
 	t := table.Target
 	var stage native.Stage
+	var evidence synth.Evidence
+	unsupported := func(message string) error {
+		if auto {
+			return unsupportedPlan(t.Pos, message)
+		}
+		return fmt.Errorf("%s: UNSUPPORTED: %s", t.Pos, message)
+	}
 	if len(table.Axes) == 0 || table.Axes[0].Field == "" {
-		return stage, fmt.Errorf("%s: UNSUPPORTED: native synthesis requires one flat Bool record", t.Pos)
+		return stage, evidence, unsupported("native synthesis requires one flat Bool record")
 	}
 	stage.Target, stage.Alias = t.Name, t.Name
 	stage.Record = t.Params[0].Type.(*ast.TypeName).Name
@@ -65,29 +76,29 @@ func checkedStage(table *synth.Table) (native.Stage, error) {
 	stage.Outcomes = table.Domains[stage.Result]
 	for _, a := range table.Axes {
 		if a.Type != "Bool" {
-			return stage, fmt.Errorf("%s: UNSUPPORTED: native field %s is not Bool", t.Pos, a.Field)
+			return stage, evidence, unsupported("native field " + a.Field + " is not Bool")
 		}
 		stage.Axes = append(stage.Axes, a.Field)
 	}
-	stage.Facts = make([]native.Expr, len(stage.Axes))
-	src, err := synth.Emit(table)
+	src, evidence, err := synth.EmitWithPlan(table, auto)
 	if err != nil {
-		return stage, err
+		return stage, evidence, err
 	}
 	file, err := parser.Parse(string(src))
 	if err != nil {
-		return stage, err
+		return stage, evidence, err
 	}
 	for _, decl := range file.Decls {
 		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name == t.Name {
 			stage.Source, stage.Root = src, fn.Body.Result
-			return stage, nil
+			stage.Facts = make([]native.Expr, len(stage.Axes))
+			return stage, evidence, nil
 		}
 	}
-	return stage, fmt.Errorf("missing checked target %s", t.Name)
+	return stage, evidence, fmt.Errorf("missing checked target %s", t.Name)
 }
 
-func upstream(path string, d directive) (native.Stage, error) {
+func (r *Report) upstream(path string, d directive) (native.Stage, error) {
 	var empty native.Stage
 	if !token.IsIdentifier(d.key) || d.key == "_" || !filepath.IsLocal(d.value) || filepath.Clean(d.value) != d.value || strings.Contains(d.value, "\\") || filepath.Ext(d.value) != ".gt" {
 		return empty, fmt.Errorf("%s: invalid stage alias or path", d.pos)
@@ -130,19 +141,20 @@ func upstream(path string, d directive) (native.Stage, error) {
 	} else if len(ds) > 0 {
 		return empty, fmt.Errorf("%s:%s: upstream stages cannot declare native bindings", name, ds[0].pos)
 	}
-	s, err := checkedStage(t)
+	s, evidence, err := checkedStage(t, false)
+	s.Alias = d.key
+	r.recordStage(s, evidence, err, true)
 	if err != nil {
 		return empty, fmt.Errorf("%s: %w", name, err)
 	}
 	if s.Result != "Bool" {
 		return empty, fmt.Errorf("%s: upstream stage must return Bool", d.pos)
 	}
-	s.Alias = d.key
 	return s, nil
 }
 
-func assemble(path string, data []byte) (*native.Plan, error) {
-	t, err := synth.Analyze(string(data))
+func (r *Report) assemble(req Request) (*native.Plan, error) {
+	t, err := synth.Analyze(string(req.Source))
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +162,17 @@ func assemble(path string, data []byte) (*native.Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	entry, err := checkedStage(t)
+	qualified := false
+	for _, d := range ds {
+		if req.AutoPlan && (d.kind == "stage" || d.kind == "from") {
+			return nil, unsupportedPlan(d.pos, "--plan auto cannot be combined with //go4t:"+d.kind)
+		}
+		qualified = qualified || d.kind == "stage"
+	}
+	entry, evidence, err := checkedStage(t, req.AutoPlan)
+	// Check the entry first, but keep evidence in native execution order
+	// even when a later upstream check or connection fails.
+	defer r.recordStage(entry, evidence, err, qualified)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +184,7 @@ func assemble(path string, data []byte) (*native.Plan, error) {
 		if len(p.Stages) != 0 || d.key == entry.Alias {
 			return nil, fmt.Errorf("%s: expected at most one distinct upstream stage", d.pos)
 		}
-		s, err := upstream(path, d)
+		s, err := r.upstream(req.Input, d)
 		if err != nil {
 			return nil, err
 		}

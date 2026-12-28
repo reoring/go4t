@@ -74,15 +74,40 @@ func (a *analysis) equation(law *ast.LawDecl, resultType string) error {
 	}
 	a.instances += count
 	eq := equation{law: law, count: count}
-	if err := guards(law.Requires, func(e ast.Expr, want bool) error {
-		return a.require(&eq, scope, e, want)
-	}); err != nil {
+	eq.guards, err = a.resolveGuards(law, scope)
+	if err != nil {
 		return err
 	}
 	call, ok := law.LHS.(*ast.Call)
 	if !ok || law.Predicate || call.Pipe != nil {
 		return analysisError(law.LHS, "UNSUPPORTED: law %s must be an equation %s(...) == value", law.Name, a.Target.Name)
 	}
+	if err := a.resolveTargetCall(law, scope, call); err != nil {
+		return err
+	}
+	if scope.record == nil {
+		for i, arg := range call.Args {
+			term, err := a.operand(arg, scope, a.Axes[i].Type)
+			if err != nil {
+				return err
+			}
+			// A singleton axis contributes no digit, even in a long signature.
+			if term.width != 1 {
+				eq.args = append(eq.args, term)
+			}
+		}
+	}
+	eq.result, err = a.operand(law.RHS, scope, resultType)
+	if err != nil {
+		return err
+	}
+	a.equations = append(a.equations, eq)
+	return nil
+}
+
+// Both roles call the same unshadowed target. A record call must pass the
+// actual bound parameter; only scalar defining laws may remap arguments.
+func (a *analysis) resolveTargetCall(law *ast.LawDecl, scope layout, call *ast.Call) error {
 	fn, ok := call.Fn.(*ast.Ident)
 	if !ok || fn.Name != a.Target.Name {
 		return analysisError(call.Fn, "UNSUPPORTED: law %s must call %s directly", law.Name, a.Target.Name)
@@ -104,23 +129,7 @@ func (a *analysis) equation(law *ast.LawDecl, resultType string) error {
 			}
 			return analysisError(arg, "UNSUPPORTED: expected the whole record parameter %s", scope.binder)
 		}
-	} else {
-		for i, arg := range call.Args {
-			term, err := a.operand(arg, scope, a.Axes[i].Type)
-			if err != nil {
-				return err
-			}
-			// A singleton axis contributes no digit, even in a long signature.
-			if term.width != 1 {
-				eq.args = append(eq.args, term)
-			}
-		}
 	}
-	eq.result, err = a.operand(law.RHS, scope, resultType)
-	if err != nil {
-		return err
-	}
-	a.equations = append(a.equations, eq)
 	return nil
 }
 
@@ -196,44 +205,56 @@ func guards(e ast.Expr, visit func(ast.Expr, bool) error) error {
 	return visit(e, true)
 }
 
-func (a *analysis) require(eq *equation, scope layout, e ast.Expr, want bool) error {
-	var param operand
-	var name string
+func (a *analysis) guardOperand(e ast.Expr, scope layout) (operand, error) {
 	switch x := e.(type) {
 	case *ast.Ident:
 		i, ok := scope.index[x.Name]
 		if scope.binder == x.Name {
-			return analysisError(x, "type mismatch: expected Bool, got %s", scope.record.Name)
+			return operand{}, analysisError(x, "type mismatch: expected Bool, got %s", scope.record.Name)
 		}
 		if !ok || scope.record != nil {
-			return analysisError(x, "unknown law parameter %s in requires", x.Name)
+			return operand{}, analysisError(x, "unknown law parameter %s in requires", x.Name)
 		}
-		param, name = a.digit(scope.axes[i]), x.Name
+		return a.digit(scope.axes[i]), nil
 	case *ast.Field:
-		var err error
-		param, err = a.projection(x, scope)
+		return a.projection(x, scope)
+	default:
+		if scope.record != nil {
+			return operand{}, analysisError(e, "UNSUPPORTED: requires must be a conjunction of direct Bool fields or their negations")
+		}
+		return operand{}, analysisError(e, "UNSUPPORTED: requires must be a conjunction of Bool parameters or their negations")
+	}
+}
+
+func (a *analysis) resolveGuards(law *ast.LawDecl, scope layout) ([]requirement, error) {
+	var out []requirement
+	err := guards(law.Requires, func(e ast.Expr, want bool) error {
+		param, err := a.guardOperand(e, scope)
 		if err != nil {
 			return err
 		}
-		name = scope.binder + "." + x.Name
-	default:
-		if scope.record != nil {
-			return analysisError(e, "UNSUPPORTED: requires must be a conjunction of direct Bool fields or their negations")
+		if param.typ != "Bool" {
+			return analysisError(e, "type mismatch: expected Bool, got %s", param.typ)
 		}
-		return analysisError(e, "UNSUPPORTED: requires must be a conjunction of Bool parameters or their negations")
-	}
-	if param.typ != "Bool" {
-		return analysisError(e, "type mismatch: expected Bool, got %s", param.typ)
-	}
-	// Distinct Bool axes have distinct strides, even with singleton fields.
-	for _, guard := range eq.guards {
-		if guard.param.stride == param.stride {
+		// Distinct Bool axes have distinct strides, even with singleton fields.
+		for _, guard := range out {
+			if guard.param.stride != param.stride {
+				continue
+			}
 			if guard.want != want {
-				return analysisError(e, "law %s: requires can never hold (contradictory guard on %s)", eq.law.Name, name)
+				var name string
+				switch x := e.(type) {
+				case *ast.Ident:
+					name = x.Name
+				case *ast.Field:
+					name = scope.binder + "." + x.Name
+				}
+				return analysisError(e, "law %s: requires can never hold (contradictory guard on %s)", law.Name, name)
 			}
 			return nil
 		}
-	}
-	eq.guards = append(eq.guards, requirement{param: param, want: want})
-	return nil
+		out = append(out, requirement{param: param, want: want})
+		return nil
+	})
+	return out, err
 }

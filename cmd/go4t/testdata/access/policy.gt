@@ -1,0 +1,27 @@
+package access
+
+type Seen = { ready: Bool, connected: Bool, revoked: Bool, fault: Bool, replaced: Bool, retry: Bool, logged: Bool }
+type Action = Withdraw | Publish | Preserve | Wait
+synth func decide(o Seen) Action
+
+rules decide(o Seen) {
+  revoked: o.revoked => Withdraw
+  broken: o.fault => Withdraw
+  replaced: o.replaced => Withdraw
+  when !o.revoked && !o.fault && !o.replaced {
+    publish: o.ready => Publish
+    preserve: !o.ready && o.connected => Preserve
+    wait: !o.ready && !o.connected && o.retry => Wait
+    alsoWait: !o.ready && !o.connected && !o.retry => Wait
+  }
+}
+
+invariant revokeWins(o Seen) requires o.revoked { decide(o) == Withdraw }
+invariant canPublish(o Seen)
+  requires !o.revoked && !o.fault && !o.replaced
+  requires o.ready
+{ decide(o) == Publish }
+invariant preservesConnection(o Seen)
+  requires !o.revoked && !o.fault && !o.replaced
+  requires !o.ready && o.connected
+{ decide(o) == Preserve }

@@ -11,44 +11,28 @@ import (
 // Emit returns an ordinary library only after checking the exact bytes the
 // caller will publish. Keep the source tree intact as the independent contract.
 func Emit(t *Table) ([]byte, error) {
-	e := emitter{Table: t, remaining: maxNodes - 1} // the new function block
-	if t.rules != nil {
-		e.remaining -= t.rules.nodes
-		if e.remaining < 1 {
-			return nil, nodeLimit(t.Target)
-		}
-	}
-	body, err := e.decision(t.Axes, t.Results)
-	if err != nil {
-		return nil, err
-	}
+	source, _, err := EmitWithPlan(t, false)
+	return source, err
+}
+
+// render preserves declaration order, including separate proofs written
+// before their law. Only generated scripts are inserted after a statement.
+func render(t *Table, body ast.Expr, generated map[string]*ast.ProofDecl) []byte {
 	fn := *t.Target
 	fn.Body = &ast.Block{Result: body}
-
-	// Retain File.Source and the original spans for the formatter's comment
-	// anchors. In particular the signature span includes the contextual synth.
 	file := *t.File
 	t.rules.anchorComments(&file)
-	missing := missingProofs(t.File)
-	file.Decls = make([]ast.Decl, 0, len(t.File.Decls)+len(missing))
+	file.Decls = make([]ast.Decl, 0, len(t.File.Decls)+len(generated))
 	for _, decl := range t.File.Decls {
 		if decl == t.Target {
 			decl = &fn
 		}
 		file.Decls = append(file.Decls, decl)
-		if law, ok := decl.(*ast.LawDecl); ok && missing[law.Name] {
-			proof, err := e.proof(law, body)
-			if err != nil {
-				return nil, t.rules.explain(t.File, err, law)
-			}
-			file.Decls = append(file.Decls, proof)
+		if law, ok := decl.(*ast.LawDecl); ok && generated[law.Name] != nil {
+			file.Decls = append(file.Decls, generated[law.Name])
 		}
 	}
-	out := format.File(&file)
-	if err := checkCandidate(t.File, out, t.rules); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return format.File(&file)
 }
 
 // A separate proof may precede or follow its law.
@@ -70,6 +54,8 @@ func missingProofs(file *ast.File) map[string]bool {
 type emitter struct {
 	*Table
 	remaining int
+	search    int
+	planned   bool
 	record    *ast.PCtor
 	fields    map[string]proofField
 }

@@ -5,8 +5,8 @@
 | コマンド | 目的 |
 | --- | --- |
 | `go4t check [--full-types] FILE.gt\|DIR...` | 読み込み・型検査・法則と証明の検証。warning では失敗しない。foreign ABI はここでは検査しない。 |
-| `go4t synth FILE.gt [-o FILE.gt]` | [有限型の法則から関数と証明を生成](#法則から実装を生成する)し、検査。 |
-| `go4t synth FILE.gt --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR` | [元の Go 型で候補を生成](#既存の-go-型を使って合成する)し、比較に合格した場合だけ出力。 |
+| `go4t synth FILE.gt [--plan auto] [-o FILE.gt]` | [有限型の法則から関数と証明を生成](#法則から実装を生成する)し、検査。 |
+| `go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR` | [元の Go 型で候補を生成](#既存の-go-型を使って合成する)し、比較に合格した場合だけ出力。 |
 | `go4t controller FILE.gt -o DIR` | [OwnedConfigMap または WebApplication の Reconciler](../controller/example) を生成。 |
 | `go4t analyze ./...` | Go の各関数を抽出できるか調査。証明ではない。 |
 | `go4t check ./...` | `//go4t:verify` の付いた Go 関数を抽出し、各パッケージの法則を検査。[例](../examples/direct-go/check.gt) |
@@ -79,6 +79,30 @@ law proceed() { allow(true, true) == true }
 `Bool` と引数なしの列挙型に加え、それらをフィールドに持つ[平坦なレコード1個](cli.md#synthesize-a-decision)も入力にできます。
 法則にはレコード全体を渡し、`requires !o.suspended` のように直接フィールドを指定します。
 生成した Go の引数もレコードのままです。
+
+### 判定を自動分割し、独立した法則を検査する
+
+このチェックアウトからビルドした CLI で[アクセス判定の例](../cmd/go4t/testdata/access/policy.gt)を試します。
+
+```sh
+work=$(mktemp -d)
+go4t synth cmd/go4t/testdata/access/policy.gt --plan auto -o "$work/access.gt" &&
+go4t check "$work/access.gt"
+```
+
+`rules` だけで答えを決め、`invariant` は決定後の関数に対して検査します。
+`publish` 行を消すと仕様不足になり、`canPublish` は穴を埋めません。
+同じ行の結果だけを `Wait` にすると、仕様は完全でも `canPublish` に対する反例が出ます。
+どちらも以前の出力を上書きしません。生成物は通常の `law` と証明です。手書きの証明は変更しません。
+
+`--plan auto` と `invariant` はそれぞれ単独でも使えます。引数は Bool フィールドを持つ空でない平坦なレコードです。
+この例では全 128 通りを解き、結果に影響しない `retry` と `logged` を関数の型には残したまま判定から除きます。
+内部で Bool の判定を共通化することがありますが、分割は保証しません。入力・法則・証明の上限は変わりません。
+`--plan auto` と手動の `stage`・`from` は併用できません。
+
+通常の合成では標準エラーの `plan` と `obligations`、`--against` では JSON の `stages[].plan` と
+`obligations` を確認します。`obligations` の反例は独立した法則への違反、`raw` の反例は元の Go との不一致です。
+証明が終わらなかっただけでは反例とは言えません。
 
 ## 既存の Go 型を使って合成する
 

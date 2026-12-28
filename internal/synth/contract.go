@@ -44,20 +44,20 @@ type decisionPlan struct {
 
 // PlanReport describes an internal optimization, never an extra native stage.
 type PlanReport struct {
-	Shape          string   `json:"shape"`
-	Axes           []string `json:"axes"`
-	Rows           int      `json:"rows"`
-	Unused         []string `json:"unused,omitempty"`
-	Cut            []string `json:"cut,omitempty"`
-	Rest           []string `json:"rest,omitempty"`
-	Polarity       string   `json:"polarity,omitempty"`
-	TableSizes     []int    `json:"table_sizes"`
-	Masks          int      `json:"masks"`
-	Truncated      bool     `json:"truncated"`
-	Reason         string   `json:"reason,omitempty"`
-	Attempts       []string `json:"attempts"`
-	Nodes          int      `json:"nodes"`
-	Validated      int      `json:"validated"`
+	Shape      string   `json:"shape"`
+	Axes       []string `json:"axes"`
+	Rows       int      `json:"rows"`
+	Unused     []string `json:"unused,omitempty"`
+	Cut        []string `json:"cut,omitempty"`
+	Rest       []string `json:"rest,omitempty"`
+	Polarity   string   `json:"polarity,omitempty"`
+	TableSizes []int    `json:"table_sizes"`
+	Masks      int      `json:"masks"`
+	Truncated  bool     `json:"truncated"`
+	Reason     string   `json:"reason,omitempty"`
+	Attempts   []string `json:"attempts"`
+	Nodes      int      `json:"nodes"`
+	Validated  int      `json:"validated"`
 }
 
 // ObligationReport records evidence about an independent law, not a raw Go run.
@@ -75,14 +75,15 @@ type ObligationReport struct {
 // Evidence may describe a rejected attempt. Only a nil error permits use of
 // the returned source; native comparison has further gates before publication.
 type Evidence struct {
-	Plan        *PlanReport
-	Obligations []ObligationReport
+	Plan        *PlanReport        `json:"plan,omitempty"`
+	Obligations []ObligationReport `json:"obligations,omitempty"`
 }
 
 // Failure distinguishes a confirmed false law from an inconclusive proof.
 type Failure struct {
 	Phase   string
 	Outcome string
+	Defined bool // defining program checked before this failure
 	Err     error
 }
 

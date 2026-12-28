@@ -11,6 +11,7 @@ import (
 	"github.com/reoring/go4t/extract"
 	"github.com/reoring/go4t/internal/native"
 	"github.com/reoring/go4t/internal/nativebind"
+	"github.com/reoring/go4t/internal/synth"
 	"github.com/reoring/go4t/internal/verification"
 	"github.com/reoring/go4t/verify"
 )
@@ -19,36 +20,100 @@ type Request struct {
 	Input, Against, Function string
 	Source, Domain           []byte
 	Limit                    uint64
+	AutoPlan                 bool
 }
 
 type StageReport struct {
-	Alias     string         `json:"alias"`
-	Target    string         `json:"target"`
-	Axes      []string       `json:"axes"`
-	Expected  uint64         `json:"expected"`
-	Synthesis string         `json:"synthesis"`
-	Core      *verify.Report `json:"core,omitempty"`
-	Uncovered *uint64        `json:"uncovered,omitempty"`
+	Alias     string            `json:"alias"`
+	Target    string            `json:"target"`
+	Axes      []string          `json:"axes"`
+	Expected  uint64            `json:"expected"`
+	Synthesis string            `json:"synthesis"`
+	Plan      *synth.PlanReport `json:"plan,omitempty"`
+	Core      *verify.Report    `json:"core,omitempty"`
+	Uncovered *uint64           `json:"uncovered,omitempty"`
 }
 
 // Report separates proving the authored equations, validating the lowering,
 // and comparing raw Go inputs. The outer verdict refers to the weakest gate.
 type Report struct {
-	Function  string              `json:"function"`
-	Verdict   verify.Verdict      `json:"verdict"`
-	Phase     string              `json:"phase"`
-	Reason    string              `json:"reason,omitempty"`
-	Synthesis string              `json:"synthesis,omitempty"`
-	Build     map[string]string   `json:"build,omitempty"`
-	Reference string              `json:"reference_sha256,omitempty"`
-	Unused    []string            `json:"unused,omitempty"`
-	Domain    *native.Domain      `json:"domain,omitempty"`
-	Stages    []StageReport       `json:"stages,omitempty"`
-	Raw       *native.RawEvidence `json:"raw,omitempty"`
-	Digests   map[string]string   `json:"sha256,omitempty"`
+	Function    string                   `json:"function"`
+	Verdict     verify.Verdict           `json:"verdict"`
+	Phase       string                   `json:"phase"`
+	Reason      string                   `json:"reason,omitempty"`
+	Synthesis   string                   `json:"synthesis,omitempty"`
+	Build       map[string]string        `json:"build,omitempty"`
+	Reference   string                   `json:"reference_sha256,omitempty"`
+	Unused      []string                 `json:"unused,omitempty"`
+	Domain      *native.Domain           `json:"domain,omitempty"`
+	Stages      []StageReport            `json:"stages,omitempty"`
+	Obligations []synth.ObligationReport `json:"obligations,omitempty"`
+	Raw         *native.RawEvidence      `json:"raw,omitempty"`
+	Digests     map[string]string        `json:"sha256,omitempty"`
 }
 
 func digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
+
+// A failed claim says nothing about Go execution and does not undo the
+// defining proofs. Only a confirmed refutation can yield COUNTEREXAMPLE.
+func synthesisFailure(err error) (phase, status string, verdict verify.Verdict) {
+	var failure *synth.Failure
+	if errors.As(err, &failure) {
+		verdict = verify.Unknown
+		if failure.Outcome == string(verify.Unsupported) {
+			verdict = verify.Unsupported
+		}
+		if failure.Phase == "obligations" {
+			if !failure.Defined {
+				return failure.Phase, "", verdict
+			}
+			if failure.Outcome == string(verify.Counterexample) {
+				verdict = verify.Counterexample
+			}
+			return failure.Phase, "SYNTHESIZED", verdict
+		}
+		return failure.Phase, string(verdict), verdict
+	}
+
+	// Legacy analysis diagnostics predate typed synthesis failures.
+	for _, kind := range []string{"CONFLICT", "UNDERSPECIFIED", "UNSUPPORTED", "UNKNOWN"} {
+		if strings.Contains(err.Error(), kind+":") {
+			if kind == "UNSUPPORTED" {
+				return "synthesis", kind, verify.Unsupported
+			}
+			return "synthesis", kind, verify.Unknown
+		}
+	}
+	return "synthesis", "", verify.Unknown
+}
+
+func (r *Report) recordStage(s native.Stage, evidence synth.Evidence, err error, qualified bool) {
+	status := "SYNTHESIZED"
+	if err != nil {
+		if evidence.Plan == nil && len(evidence.Obligations) == 0 {
+			return
+		}
+		_, status, _ = synthesisFailure(err)
+	}
+	r.Stages = append(r.Stages, StageReport{
+		Alias: s.Alias, Target: s.Target, Axes: s.Axes, Expected: 1 << len(s.Axes),
+		Synthesis: status, Plan: evidence.Plan,
+	})
+	if qualified {
+		for i := range evidence.Obligations {
+			claim := &evidence.Obligations[i]
+			claim.Name = s.Alias + "." + claim.Name
+			for j, name := range claim.Dependencies {
+				claim.Dependencies[j] = s.Alias + "." + name
+			}
+		}
+	}
+	if len(r.Obligations) == 0 {
+		r.Obligations = evidence.Obligations
+	} else {
+		r.Obligations = append(r.Obligations, evidence.Obligations...)
+	}
+}
 
 // Run leaves all files private until both comparisons have finished. The CLI
 // checks the reference again immediately before publishing the review bundle.
@@ -61,25 +126,16 @@ func Run(ctx context.Context, req Request) (Report, map[string][]byte, *native.R
 		}
 		return r, nil, nil
 	}
-	p, err := assemble(req.Input, req.Source)
+	p, err := r.assemble(req)
 	if err != nil {
-		v := verify.Unknown
-		for _, kind := range []string{"CONFLICT", "UNDERSPECIFIED", "UNSUPPORTED", "UNKNOWN"} {
-			if strings.Contains(err.Error(), kind+":") {
-				r.Synthesis = kind
-				break
-			}
-		}
-		if r.Synthesis == "UNSUPPORTED" {
-			v = verify.Unsupported
-		}
-		return fail(v, err)
+		var verdict verify.Verdict
+		r.Phase, r.Synthesis, verdict = synthesisFailure(err)
+		return fail(verdict, err)
 	}
 	r.Synthesis = "SYNTHESIZED"
 	files := make(map[string][]byte, len(p.Stages)+1)
 	for i, s := range p.Stages {
 		files[fmt.Sprintf("stage%d.gt", i)] = s.Source
-		r.Stages = append(r.Stages, StageReport{Alias: s.Alias, Target: s.Target, Axes: s.Axes, Expected: 1 << len(s.Axes), Synthesis: r.Synthesis})
 	}
 	r.Phase = "reference"
 	var session extract.Session

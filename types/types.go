@@ -386,10 +386,11 @@ func AnnOf(e ast.Expr) *Ann {
 
 // Error is a positioned compiler diagnostic.
 type Error struct {
-	Pos  ast.Pos
-	End  ast.Pos // exclusive; zero when the source span is unavailable
-	Msg  string
-	File string // ast.File.Name of the file containing Pos ("" if unknown)
+	Pos   ast.Pos
+	End   ast.Pos // exclusive; zero when the source span is unavailable
+	Msg   string
+	File  string // ast.File.Name of the file containing Pos ("" if unknown)
+	Cause error  // optional machine-readable cause; not used for rendering
 	// detail defers potentially large full-type rendering until requested.
 	detail *diagnosticMessage
 	names  nameContext

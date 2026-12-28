@@ -62,7 +62,7 @@ law all(o Facts) { eligible(o) == Always }
 		{"//go4t:fact allow.ready =\n", "malformed"},
 	} {
 		src := entrySource + tc.source
-		_, err := assemble(write("rules.gt", src), []byte(src))
+		_, err := new(Report).assemble(Request{Input: write("rules.gt", src), Source: []byte(src)})
 		if err == nil || !strings.Contains(err.Error(), tc.reason) {
 			t.Errorf("%q: expected %s, got %v", tc.source, tc.reason, err)
 		}
@@ -78,7 +78,7 @@ func TestStageSymlinkOutsideEntry(t *testing.T) {
 	if err := os.Symlink(outer, filepath.Join(dir, "indirect.gt")); err != nil {
 		t.Skip(err)
 	}
-	_, err := assemble(filepath.Join(dir, "rules.gt"), []byte(entrySource+"//go4t:stage gate indirect.gt\n//go4t:from allow.active = gate.eligible\n"))
+	_, err := new(Report).assemble(Request{Input: filepath.Join(dir, "rules.gt"), Source: []byte(entrySource + "//go4t:stage gate indirect.gt\n//go4t:from allow.active = gate.eligible\n")})
 	if err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Fatal(err)
 	}

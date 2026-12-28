@@ -4,6 +4,7 @@
 package laws
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -33,6 +34,12 @@ type lawGoal struct {
 const StepLimit = 10000
 
 const proofLimit = 10 * StepLimit
+
+// IsFuelFailure distinguishes an exhausted proof from a refutation. Readback
+// and diagnostic search can also exhaust fuel, but never change this cause.
+func IsFuelFailure(err *types.Error) bool {
+	return err != nil && err.Cause == errStepLimit
+}
 
 // Checking one constructor should not consume another constructor's path
 // budget. Charge the reserve only for actual work, including nested splits.
@@ -174,6 +181,9 @@ func CheckIndependent(p *types.Program, independent map[string]bool) []*types.Er
 				message += "\nno proof was written for this law; it was checked by refl"
 			}
 			d := diagnostic(node, name, message)
+			if failure, ok := err.(*proofFailure); ok && failure.exhausted {
+				d.Cause = errStepLimit
+			}
 			d.File = files[proof.Decl]
 			if node == law.Requires || proof.Decl.Implicit {
 				d.File = files[info.Decl]
@@ -268,8 +278,9 @@ type proofVar struct {
 }
 
 type proofFailure struct {
-	node    ast.Node
-	message string
+	node      ast.Node
+	message   string
+	exhausted bool
 }
 
 func (f *proofFailure) Error() string { return f.message }
@@ -317,7 +328,7 @@ func (e *evaluator) prove(law lawGoal, proof ast.Tactic, env *environment, vars 
 			d := e.displayTerms(left, right)
 			message += fmt.Sprintf("\nLHS: %s\nRHS: %s", d.display(left), d.display(right))
 		}
-		err = &proofFailure{node: proof, message: message}
+		err = &proofFailure{node: proof, message: message, exhausted: errors.Is(err, errStepLimit)}
 	}()
 	if err = e.step(); err != nil {
 		return err

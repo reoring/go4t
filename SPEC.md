@@ -1021,6 +1021,37 @@ package-level Go function and requires separate finite core and raw executable
 comparisons before publishing a review bundle
 ([ADR 0041](docs/adr/0041-native-go-synthesis.md)).
 
+For a nonempty flat record of Bool fields, `--plan auto` may omit fields
+from the **decision body** and factor the result through one internal Bool
+([ADR 0043](docs/adr/0043-observation-planning.md)). It preserves the
+record, every original law and the full comparison domain. It is invalid
+with authored `stage` or `from` directives. The full table is solved before
+planning: the limits of 16,384 rows and 65,536 defining assignments before
+guard filtering still apply. All emitted shapes must agree with the solved
+table on every original row. The chosen shape must pass ordinary proof
+checking within the existing proof limits. The planner does not guarantee
+a split or an optimal program.
+
+For the same input profile, with or without `--plan auto`, contextual
+`invariant` in place of `law` states an independent requirement
+([ADR 0044](docs/adr/0044-independent-obligations.md)). It binds one whole
+record, allows the same signed field guards and requires one direct call
+on that binder. The body may equate the call to a compatible literal,
+constructor or direct field; assert or negate a Bool call; or assert a
+Bool-valued `match` on an enum call with one unguarded arm per constructor
+and literal Bool results. The names of laws, grouped rows and invariants
+must be distinct. The combined invariant assignment limit is 65,536 before
+filtering. Empty premises, sampled proofs and references to another
+invariant in a proof are not allowed.
+
+Only defining laws and grouped rows determine the decision. Check them
+without the invariants, then check each invariant on the same decision.
+Generate proofs only where absent. Emit every invariant as an ordinary
+`law` with the same proposition. A confirmed violating input is not a
+conflict between defining laws. A failed proof alone is not a counterexample.
+No failed gate publishes a candidate. Ordinary `law` and `explore` syntax
+and proof checking outside synthesis are unchanged.
+
 ### 6.5 Laws and proofs
 
 A `law` declares an equation universally quantified over its typed parameters
@@ -1647,8 +1678,8 @@ go4t analyze DIR|DIR/...
 go4t check [--full-types] DIR/...
 go4t verify --base REV [--head REV] [--func NAME] [--engine auto|finite|smt] [DIR|DIR/...]
 go4t extract GO_PACKAGE --func NAME [-o NEW_FILE.gt]
-go4t synth FILE.gt [-o FILE.gt]
-go4t synth FILE.gt --against DIR --func NAME [--domain FILE.json] --emit-go DIR [--limit N] [--timeout DURATION]
+go4t synth FILE.gt [--plan auto] [-o FILE.gt]
+go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go DIR [--limit N] [--timeout DURATION]
 go4t controller FILE.gt -o DIR
 go4t verify --against GO_PACKAGE [--func NAME] [--candidate NAME] [--engine finite|smt] [--ints LOW:HIGH] [--string VALUE]... [--limit N] [--timeout DURATION] FILE.gt|DIR
 go4t explore FILE.gt|DIR [--invariant NAME] [--states N] [--depth N] [--timeout DURATION] [--replay REPORT] [--save-test NEW_test.go]
