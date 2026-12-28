@@ -13,6 +13,15 @@ type witness struct {
 	assignment int
 }
 
+func (eq *equation) applies(n int) bool {
+	for _, guard := range eq.guards {
+		if (guard.param.value(n) == 1) != guard.want {
+			return false
+		}
+	}
+	return true
+}
+
 func (a *analysis) solve() error {
 	first := make([]witness, a.rows)
 	a.Results = make([]string, a.rows)
@@ -21,16 +30,17 @@ func (a *analysis) solve() error {
 	var disagreement string
 	for i := range a.equations {
 		eq := &a.equations[i]
-	assignments:
 		for n := range eq.count {
-			for _, guard := range eq.guards {
-				if (guard.param.value(n) == 1) != guard.want {
-					continue assignments
-				}
+			if !eq.applies(n) {
+				continue
 			}
-			row := 0
-			for _, arg := range eq.args {
-				row = row*arg.width + arg.value(n)
+			// A whole-record call is the identity on input assignments.
+			row := n
+			if a.input.record == nil {
+				row = 0
+				for _, arg := range eq.args {
+					row = row*arg.width + arg.value(n)
+				}
 			}
 			result := a.result[eq.result.value(n)]
 			if first[row].law == nil {
@@ -65,6 +75,22 @@ func (a *analysis) solve() error {
 }
 
 func (a *analysis) tuple(params []ast.Param, n int, named bool) string {
+	if d := a.input.record; d != nil {
+		values := make([]string, len(a.Axes))
+		for i, axis := range a.Axes {
+			value := a.Domains[axis.Type][a.digit(axis).value(n)]
+			if named {
+				values[i] = params[0].Name + "." + axis.Field + " = " + value
+			} else {
+				values[i] = axis.Field + ": " + value
+			}
+		}
+		fields := strings.Join(values, ", ")
+		if !named {
+			fields = d.Ctors[0].Name + "{" + fields + "}"
+		}
+		return "(" + fields + ")"
+	}
 	values := make([]string, len(params))
 	for i := len(params) - 1; i >= 0; i-- {
 		domain := a.Domains[params[i].Type.(*ast.TypeName).Name]

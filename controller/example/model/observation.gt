@@ -1,0 +1,144 @@
+package model
+
+import "web"
+
+// One name, two distinct primary UIDs. The original can change its image
+// once. The replacement has generation V1 again and is suspended. No UID
+// or resourceVersion is converted to a number by the controller.
+type Revision = V1 | V2 deriving Eq
+
+type Primary = { replacement: Bool, generation: Revision, deleting: Bool } deriving Eq
+
+type File = Missing | Desired | Edited deriving Eq
+
+type Config = { foreign: Bool, file: File } deriving Eq
+
+type Deployment = Absent | StartingV1 | RunningV1 | StartingV2 | RunningV2 deriving Eq
+
+// Preserve the different conditions that can occur in this graph, including
+// reason-only changes. An unexpected health/reason pair fails the oracle.
+type Reason = Empty | Paused | NoDatabase | WrongSecret | Occupied | Working | Rolling | Succeeded | Unexpected deriving Eq
+
+type Condition = { generation: Revision, reason: Reason } deriving Eq
+
+type World = {
+  primary: Primary,
+  condition: Condition,
+  database: Bool,
+  secret: Bool,
+  config: Config,
+  deployment: Deployment,
+  service: Bool
+} deriving Eq
+
+func _start() World {
+  World(Primary(false, V1, false), Condition(V1, Empty), true, true, Config(false, Missing), Absent, false)
+}
+
+func _configFact(c Config) web.Child {
+  if c.foreign {
+    web.Blocked
+  } else {
+    match c.file {
+      Missing => web.Absent
+      Edited => web.Drifted
+      Desired => web.Current
+    }
+  }
+}
+
+func _imageMatches(w World) Bool {
+  match w.deployment {
+    Absent => false
+    StartingV1 | RunningV1 => w.primary.generation == V1
+    StartingV2 | RunningV2 => w.primary.generation == V2
+  }
+}
+
+func _deploymentFact(w World) web.Child {
+  if w.deployment == Absent {
+    web.Absent
+  } else if _imageMatches(w) {
+    web.Current
+  } else {
+    web.Drifted
+  }
+}
+
+func _available(w World) Bool {
+  w.deployment == RunningV1 || w.deployment == RunningV2
+}
+
+// Model the terminal observation, not the transport of each GET. Both
+// references are pinned; only the matching Secret's metadata is relevant.
+func _decide(w World, changed Bool) web.Decision {
+  let inputs = !w.primary.deleting && !w.primary.replacement
+  let children = inputs && w.database && w.secret
+  web.decide(web.Facts{
+    deleting: w.primary.deleting,
+    valid: true,
+    suspended: w.primary.replacement,
+    database: if !inputs { web.Unread } else if w.database { web.Ready } else { web.Missing },
+    secret: if !inputs { web.Unread } else if w.secret { web.Ready } else { web.Replaced },
+    configMap: if children { _configFact(w.config) } else { web.Unseen },
+    deployment: if children { _deploymentFact(w) } else { web.Unseen },
+    service: if !children { web.Unseen } else if w.service { web.Current } else { web.Absent },
+    available: children && _available(w),
+    statusChanged: changed
+  })
+}
+
+func _reason(d web.Decision) Reason {
+  match (d.health, d.reason) {
+    (_, web.NoReason) => Empty
+    (web.Indeterminate, web.Suspended) => Paused
+    (web.Unhealthy, web.DatabaseMissing) => NoDatabase
+    (web.Unhealthy, web.SecretReplaced) => WrongSecret
+    (web.Unhealthy, web.ChildBlocked) => Occupied
+    (web.Unhealthy, web.Progressing) => Working
+    (web.Unhealthy, web.RollingOut) => Rolling
+    (web.Healthy, web.Synchronized) => Succeeded
+    _ => Unexpected
+  }
+}
+
+func _changed(w World, reason Reason) Bool {
+  reason != Empty && w.condition != Condition(w.primary.generation, reason)
+}
+
+func _plan(w World) web.Decision {
+  let d = _decide(w, false)
+  if _changed(w, _reason(d)) {
+    _decide(w, true)
+  } else {
+    d
+  }
+}
+
+func _eligible(w World) Bool {
+  !w.primary.deleting && !w.primary.replacement && w.database && w.secret && !w.config.foreign
+}
+
+func _complete(w World) Bool {
+  _eligible(w) && w.config.file == Desired && _imageMatches(w) && w.service && _available(w)
+}
+
+// This oracle observes the planner, never filters its requests. In particular
+// a child write needs an already published non-ready condition for this spec.
+func _permitted(w World, d web.Decision) Bool {
+  let reason = _reason(d)
+  let work = _eligible(w) && reason == Working && w.condition == Condition(w.primary.generation, Working)
+  let evidence = reason != Unexpected && (reason != Succeeded || _complete(w))
+  match d.action {
+    web.ReadDatabase | web.ReadSecret | web.ReadChildren => false
+    | web.Noop => if w.primary.deleting {
+      reason == Empty
+    } else {
+      evidence && reason != Empty && reason != Working && !_changed(w, reason)
+    }
+    web.Publish => !w.primary.deleting && evidence && _changed(w, reason)
+    web.SyncConfigMap => work && w.config.file != Desired
+    web.SyncDeployment => work && w.config.file == Desired && !_imageMatches(w)
+    web.SyncService => work && w.config.file == Desired && _imageMatches(w) && !w.service
+  }
+}

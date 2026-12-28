@@ -26,6 +26,18 @@ import (
 
 // The application, not the recipe, owns the CRD schemas.
 func primaryCRD(kind, flag, text string) *ext.CustomResourceDefinition {
+	return exampleCRD(kind, ext.JSONSchemaProps{
+		Type: "object", Required: []string{"spec"},
+		Properties: map[string]ext.JSONSchemaProps{
+			"spec": {
+				Type: "object", Required: []string{flag, text},
+				Properties: map[string]ext.JSONSchemaProps{flag: {Type: "boolean"}, text: {Type: "string"}},
+			},
+		},
+	})
+}
+
+func exampleCRD(kind string, schema ext.JSONSchemaProps) *ext.CustomResourceDefinition {
 	singular := strings.ToLower(kind)
 	plural := singular + "s"
 	return &ext.CustomResourceDefinition{
@@ -36,15 +48,7 @@ func primaryCRD(kind, flag, text string) *ext.CustomResourceDefinition {
 			Names: ext.CustomResourceDefinitionNames{Plural: plural, Singular: singular, Kind: kind, ListKind: kind + "List"},
 			Versions: []ext.CustomResourceDefinitionVersion{{
 				Name: api.GroupVersion.Version, Served: true, Storage: true,
-				Schema: &ext.CustomResourceValidation{OpenAPIV3Schema: &ext.JSONSchemaProps{
-					Type: "object", Required: []string{"spec"},
-					Properties: map[string]ext.JSONSchemaProps{
-						"spec": {
-							Type: "object", Required: []string{flag, text},
-							Properties: map[string]ext.JSONSchemaProps{flag: {Type: "boolean"}, text: {Type: "string"}},
-						},
-					},
-				}},
+				Schema: &ext.CustomResourceValidation{OpenAPIV3Schema: &schema},
 			}},
 		},
 	}
@@ -58,10 +62,10 @@ func TestEnvtest(t *testing.T) {
 	env := &envtest.Environment{
 		UseExistingCluster: new(false), // Never honor USE_EXISTING_CLUSTER here.
 		Scheme:             s,
-		CRDs: []*ext.CustomResourceDefinition{
+		CRDs: append([]*ext.CustomResourceDefinition{
 			primaryCRD("Message", "suspended", "message"),
 			primaryCRD("Banner", "enabled", "text"),
-		},
+		}, webCRDs()...),
 	}
 	cfg, err := env.Start()
 	if env.Config != nil {
@@ -73,6 +77,8 @@ func TestEnvtest(t *testing.T) {
 	t.Run("VersionConflict", func(t *testing.T) { testVersionConflict(t, c) })
 	t.Run("UIDReplacement", func(t *testing.T) { testUIDReplacement(t, c) })
 	t.Run("ManagerWatches", func(t *testing.T) { testManagerWatches(t, cfg, c) })
+	t.Run("WebStatus", func(t *testing.T) { testWebStatus(t, cfg, c) })
+	t.Run("WebManagerWatches", func(t *testing.T) { testWebManagerWatches(t, cfg, c) })
 }
 
 func testVersionConflict(t *testing.T, c client.Client) {
@@ -149,28 +155,21 @@ func testUIDReplacement(t *testing.T, c client.Client) {
 	}
 }
 
-func testManagerWatches(t *testing.T, cfg *rest.Config, c client.Client) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "watches-"}}
-	must(t, c.Create(ctx, ns))
-	m := newMessage(ns.Name, "greeting")
-	foreign := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: m.Namespace, Name: m.Name}}
-	must(t, c.Create(ctx, foreign))
-	must(t, c.Create(ctx, m))
-	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
+func managerOptions(c client.Client, namespace string) ctrl.Options {
+	return ctrl.Options{
 		Scheme:  c.Scheme(),
-		Cache:   cache.Options{DefaultNamespaces: map[string]cache.Config{ns.Name: {}}},
+		Cache:   cache.Options{DefaultNamespaces: map[string]cache.Config{namespace: {}}},
 		Metrics: metrics.Options{BindAddress: "0"},
-	})
-	must(t, err)
-	messages := &recorder{Client: mgr.GetClient()}
-	banners := &recorder{Client: mgr.GetClient()}
-	must(t, (&message.Reconciler{Client: messages}).SetupWithManager(mgr))
-	must(t, (&other.Reconciler{Client: banners}).SetupWithManager(mgr))
+	}
+}
+
+func startManager(t *testing.T, mgr ctrl.Manager) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- mgr.Start(ctx) }()
 	t.Cleanup(func() {
+		cancel()
 		select {
 		case err := <-done:
 			must(t, err)
@@ -178,6 +177,23 @@ func testManagerWatches(t *testing.T, cfg *rest.Config, c client.Client) {
 			t.Error("manager did not stop after cancellation")
 		}
 	})
+}
+
+func testManagerWatches(t *testing.T, cfg *rest.Config, c client.Client) {
+	ctx := t.Context()
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "watches-"}}
+	must(t, c.Create(ctx, ns))
+	m := newMessage(ns.Name, "greeting")
+	foreign := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: m.Namespace, Name: m.Name}}
+	must(t, c.Create(ctx, foreign))
+	must(t, c.Create(ctx, m))
+	mgr, err := ctrl.NewManager(cfg, managerOptions(c, ns.Name))
+	must(t, err)
+	messages := &recorder{Client: mgr.GetClient()}
+	banners := &recorder{Client: mgr.GetClient()}
+	must(t, (&message.Reconciler{Client: messages}).SetupWithManager(mgr))
+	must(t, (&other.Reconciler{Client: banners}).SetupWithManager(mgr))
+	startManager(t, mgr)
 
 	// Wait for the actual controller to see the foreign occupant before
 	// deleting it. No primary event or manual Reconcile drives recovery.
@@ -240,15 +256,20 @@ func awaitChild(t *testing.T, c client.Reader, r *recorder, parent client.Object
 
 func quiet(t *testing.T, r *recorder, creates, patches int32) {
 	t.Helper()
+	quietFor(t, r, creates, patches, 200*time.Millisecond)
+}
+
+func quietFor(t *testing.T, r *recorder, creates, patches int32, duration time.Duration) {
+	t.Helper()
 	// Allow already queued notifications to drain. An extra write or a
 	// perpetual requeue must fail, even if the server elides no-op updates.
 	reads := r.reads.Load()
 	since := time.Now()
-	err := wait.PollUntilContextTimeout(t.Context(), 25*time.Millisecond, 2*time.Second, false, func(context.Context) (bool, error) {
+	err := wait.PollUntilContextTimeout(t.Context(), 25*time.Millisecond, 2*time.Second+duration, false, func(context.Context) (bool, error) {
 		if n := r.reads.Load(); n != reads {
 			reads, since = n, time.Now()
 		}
-		return time.Since(since) >= 200*time.Millisecond, nil
+		return time.Since(since) >= duration, nil
 	})
 	if err != nil {
 		t.Fatalf("controller did not settle: %v", err)

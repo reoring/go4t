@@ -48,7 +48,11 @@ func TestProjectionMustBeTotal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := parseBinding(messageBinding)
+	contract, err := parseControllerInput(messageBinding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := parseBinding(contract)
 	if err != nil {
 		t.Fatal(err)
 	}

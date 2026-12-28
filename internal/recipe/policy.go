@@ -1,4 +1,4 @@
-// Package recipe specializes an OwnedConfigMap controller. Kubernetes types
+// Package recipe specializes checked controller profiles. Kubernetes types
 // enter only the generated application, not the compiler or the law checker.
 package recipe
 
@@ -69,25 +69,29 @@ var (
 	dataKey    = regexp.MustCompile(`^[-._a-zA-Z0-9]{1,253}$`)
 )
 
-func parseBinding(source string) (binding, error) {
+func parseControllerInput(source string) (*ast.File, error) {
 	f, err := parser.Parse(source)
 	if err != nil {
-		return binding{}, err
+		return nil, err
 	}
-	b := binding{pkg: f.Package}
-	if !token.IsIdentifier(b.pkg) || b.pkg == "main" || b.pkg == "_" {
-		return b, fmt.Errorf("%s: expected a Go library package name", f.PackagePos)
+	if !token.IsIdentifier(f.Package) || f.Package == "main" || f.Package == "_" {
+		return nil, fmt.Errorf("%s: expected a Go library package name", f.PackagePos)
 	}
 	if len(f.Imports) != 0 {
-		return b, fmt.Errorf("%s: controller input cannot import packages", f.Imports[0].Pos)
+		return nil, fmt.Errorf("%s: controller input cannot import packages", f.Imports[0].Pos)
 	}
 	for _, decl := range f.Decls {
 		switch decl.(type) {
 		case *ast.LawDecl, *ast.ProofDecl:
 		default:
-			return b, fmt.Errorf("%s: expected only intent laws and proofs", decl.GetPos())
+			return nil, fmt.Errorf("%s: expected only intent laws and proofs", decl.GetPos())
 		}
 	}
+	return f, nil
+}
+
+func parseBinding(f *ast.File) (binding, error) {
+	b := binding{pkg: f.Package}
 	for _, comment := range f.Comments {
 		text := strings.TrimSpace(strings.TrimPrefix(comment.Text, "//"))
 		if !strings.HasPrefix(text, "go4t:") {
@@ -121,19 +125,49 @@ func parseBinding(source string) (binding, error) {
 	return b, nil
 }
 
+type profile struct {
+	pos       ast.Pos
+	input     string
+	signature string
+	compose   func(*synth.Table) string
+	connect   func(codegen.GeneratedPackage) error
+}
+
+func selectProfile(file *ast.File) (profile, error) {
+	for _, comment := range file.Comments {
+		text := strings.TrimSpace(strings.TrimPrefix(comment.Text, "//"))
+		if strings.HasPrefix(text, "go4t:web-application-") {
+			return webProfile(file)
+		}
+	}
+	b, err := parseBinding(file)
+	if err != nil {
+		return profile{}, err
+	}
+	return profile{
+		pos: b.pos, input: b.primary + "." + b.input, signature: signature,
+		compose: func(t *synth.Table) string { return fmt.Sprintf(policy, t.Results[0], t.Results[1]) },
+		connect: b.connect,
+	}, nil
+}
+
 // Generate returns the complete package only after both the pure specialization
 // and the actual typed Go binding have been checked in the caller's module.
 func Generate(source string) (map[string][]byte, error) {
-	b, err := parseBinding(source)
+	file, err := parseControllerInput(source)
 	if err != nil {
 		return nil, err
 	}
-	table, err := synth.Analyze(source + signature)
+	p, err := selectProfile(file)
+	if err != nil {
+		return nil, err
+	}
+	table, err := synth.Analyze(source + p.signature)
 	if err != nil {
 		// Missing rows point at the signature supplied by the recipe. Report
 		// the author's binding rather than a line beyond the end of the file.
 		if problem, ok := err.(*types.Error); ok && problem.Pos.Line > strings.Count(source, "\n")+1 {
-			return nil, fmt.Errorf("%s: %s.%s: %s", b.pos, b.primary, b.input, problem.Msg)
+			return nil, fmt.Errorf("%s: %s: %s", p.pos, p.input, problem.Msg)
 		}
 		return nil, err
 	}
@@ -141,13 +175,13 @@ func Generate(source string) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	combined := fmt.Sprintf("%s%s\n"+policy, header, intent, table.Results[0], table.Results[1])
-	generated, err := specialize(combined, b.pkg)
+	combined := header + string(intent) + "\n" + p.compose(table)
+	generated, err := specialize(combined, file.Package)
 	if err != nil {
-		return nil, fmt.Errorf("controller policy: %w", err)
+		return nil, fmt.Errorf("%s: controller policy: %w", p.pos, err)
 	}
-	if err := b.connect(generated); err != nil {
-		return nil, fmt.Errorf("%s: %w", b.pos, err)
+	if err := p.connect(generated); err != nil {
+		return nil, fmt.Errorf("%s: %w", p.pos, err)
 	}
 	return generated.Sources, nil
 }

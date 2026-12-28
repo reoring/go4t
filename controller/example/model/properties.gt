@@ -1,0 +1,89 @@
+package model
+
+import "web"
+
+func _intact(c Config) Bool {
+  !c.foreign || c.file == Edited
+}
+
+// An old condition may remain visible, but never as evidence about the new
+// UID or a generation which did not exist when the status was written.
+func _bound(w World) Bool {
+  let sameOwner = (w.condition.reason == Paused) == w.primary.replacement
+  let notFuture = w.condition.generation == V1 || w.primary.generation == V2
+  w.condition.reason == Empty || (sameOwner && notFuture)
+}
+
+// Evaluate the policy against the retained snapshot, not the intervening
+// world. After submission the only fences are those on the target object.
+func safe(s State) Bool {
+  _intact(s.world.config) && _bound(s.world) && (!s.observed || _permitted(s.snapshot, _plan(s.snapshot)))
+}
+
+law initialIsSafe() {
+  safe(initial())
+}
+
+// Induction on the ConfigMap projection, shared by external edits, UID
+// replacement and server admission. Not induction over the full graph.
+law preservesForeignFile(c Config, e ConfigEvent) requires _intact(c) {
+  _intact(_configStep(c, e))
+} proof {
+  match c {
+    | Config(foreign, file) => match foreign {
+      | true => match file {
+        Missing | Desired => absurd
+        Edited => match e
+      }
+      | false => match file {
+        Missing | Desired | Edited => match e
+      }
+    }
+  }
+}
+
+law restartKeepsWorld(s State) {
+  step(s, Restart).world == s.world
+}
+
+law restartCannotRecallRequest(s State) {
+  step(s, Restart).inFlight == s.inFlight
+}
+
+law lostReplyDoesNotUndoCommit(s State) {
+  step(s, LoseReply).world == s.world
+}
+
+law deletionSkipsReadsAndWrites(w World) {
+  _decide(w{primary: w.primary{deleting: true}}, true).action == web.Noop
+}
+
+law oldProbeCannotBePromoted(w World, r Request) {
+  _publish(w{primary: Primary(false, V2, false)}, r{target: Primary(false, V1, false), reason: Succeeded}).world.condition == w.condition
+}
+
+law sameGenerationDoesNotAuthorizeNewUID(w World, r Request) {
+  _publish(w{primary: Primary(true, V1, false)}, r{target: Primary(false, V1, false)}).reply == Conflict
+}
+
+// These three predicates deliberately have counterexamples. Save the JSON
+// from explore --invariant NAME and replay it with --invariant safe --replay.
+// A successful replay is TESTED, not exhaustion or an eventual-progress law.
+func neverReady(s State) Bool {
+  !_complete(s.world) || s.world.condition != Condition(s.world.primary.generation, Succeeded)
+}
+
+// Too strong: even a previously sent child write can land after withdrawal.
+func atomicWithdrawal(s State) Bool {
+  s.reply != StoredAfterWithdrawal
+}
+
+// Remove the target precondition only for the pending ConfigMap repair.
+// The witness ends just before Accept; the trace test also admits it with
+// the real guard and checks both the conflict and the surviving file.
+func byName(s State) Bool {
+  match s.inFlight.action {
+    web.SyncConfigMap => s.inFlight.file != Edited || _intact(_patch(s.world.config, true))
+    _ => true
+  }
+}

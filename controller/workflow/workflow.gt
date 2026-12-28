@@ -1,0 +1,215 @@
+package workflow
+
+// One immutable operation key, two distinct epochs with immutable deadlines,
+// a nondecreasing clock and at most one request in flight. A new grant starts
+// before its own deadline. A later withdrawal does not undo an older effect.
+type Epoch = NoEpoch | First | Second deriving Eq, Debug
+
+type Clock = Before | At | After deriving Eq, Debug
+
+type Lease = {epoch: Epoch, clock: Clock, withdrawn: Bool, closed: Bool} deriving Debug
+
+type Reply = Silent | SuccessPending | DenialPending | Acknowledged | Refused deriving Eq, Debug
+
+// registration is durable. observed is positive read-back evidence, not an
+// acknowledgement. admitted records only the acceptance on the last step,
+// including acceptance of an idempotent duplicate.
+type Receiver = {registration: Epoch, observed: Epoch, reply: Reply, admitted: Bool} deriving Debug
+
+type State = {
+  lease: Lease,
+  cached: Epoch,
+  inFlight: Epoch,
+  fenced: Receiver,
+  control: Receiver
+} deriving Debug
+
+type Event = ReadGrant | Submit | Replace | Withdraw | Tick | Accept | DeliverReply | LoseReply | Restart | Observe | Close deriving Debug
+
+func initial() State {
+  let receiver = Receiver(NoEpoch, NoEpoch, Silent, false)
+  State(Lease(First, Before, false, false), NoEpoch, NoEpoch, receiver, receiver)
+}
+
+func _permitted(l Lease, request Epoch) Bool {
+  !l.closed && !l.withdrawn && l.clock == Before && l.epoch == request
+}
+
+func _tick(c Clock) Clock {
+  match c {
+    Before => At
+    At | After => After
+  }
+}
+
+func _accept(r Receiver, request Epoch, allowed Bool) Receiver {
+  if allowed {
+    r{registration: request, admitted: true, reply: SuccessPending}
+  } else {
+    r{reply: DenialPending}
+  }
+}
+
+func _deliver(r Reply) Reply {
+  match r {
+    SuccessPending => Acknowledged
+    DenialPending => Refused
+    Silent | Acknowledged | Refused => r
+  }
+}
+
+func step(s State, e Event) State {
+  let f = s.fenced{admitted: false}
+  let u = s.control{admitted: false}
+  let idle = s{fenced: f, control: u}
+  match e {
+    | ReadGrant => if _permitted(s.lease, s.lease.epoch) {
+      idle{cached: s.lease.epoch}
+    } else {
+      idle{cached: NoEpoch}
+    }
+    | Submit => if s.inFlight == NoEpoch {
+      idle{cached: NoEpoch, inFlight: s.cached}
+    } else {
+      idle
+    }
+    | Replace => if !s.lease.closed && s.lease.epoch == First {
+      idle{lease: Lease(Second, Before, false, false)}
+    } else {
+      idle
+    }
+    Withdraw => idle{lease: s.lease{withdrawn: true}}
+    Tick => idle{lease: s.lease{clock: _tick(s.lease.clock)}}
+    // Both receivers see exactly the same requests. The negative control
+    // trusts the earlier lease read; it still enforces the terminal receipt.
+    | Accept => if s.inFlight == NoEpoch {
+      idle
+    } else {
+      idle{
+        inFlight: NoEpoch,
+        fenced: _accept(f, s.inFlight, _permitted(s.lease, s.inFlight)),
+        control: _accept(u, s.inFlight, !s.lease.closed)
+      }
+    }
+    DeliverReply => idle{fenced: f{reply: _deliver(f.reply)}, control: u{reply: _deliver(u.reply)}}
+    LoseReply => idle{fenced: f{reply: Silent}, control: u{reply: Silent}}
+    // Neither restart nor closing recalls a request that was already sent.
+    Restart => idle{
+      cached: NoEpoch,
+      fenced: f{observed: NoEpoch, reply: Silent},
+      control: u{observed: NoEpoch, reply: Silent}
+    }
+    Observe => idle{fenced: f{observed: f.registration}, control: u{observed: u.registration}}
+    Close => idle{
+      lease: s.lease{closed: true},
+      fenced: f{registration: NoEpoch},
+      control: u{registration: NoEpoch}
+    }
+  }
+}
+
+func _legal(l Lease, r Receiver) Bool {
+  (!l.closed || r.registration == NoEpoch) && (!r.admitted || _permitted(l, r.registration))
+}
+
+func safe(s State) Bool {
+  _legal(s.lease, s.fenced)
+}
+
+// Explore with --invariant unfenced, then replay the events against safe.
+func unfenced(s State) Bool {
+  _legal(s.lease, s.control)
+}
+
+law initialIsSafe() {
+  safe(initial())
+}
+
+law preservesSafety(s State, e Event) requires safe(s) {
+  safe(step(s, e))
+} proof {
+  match e {
+    | ReadGrant => match _permitted(s.lease, s.lease.epoch)
+    | Submit => match s.inFlight == NoEpoch
+    | Replace => match !s.lease.closed && s.lease.epoch == First
+    | Accept => if s.inFlight == NoEpoch {
+      refl
+    } else {
+      if _permitted(s.lease, s.inFlight) {
+        refl
+      } else {
+        refl
+      }
+    }
+    Withdraw | Tick | DeliverReply | LoseReply | Restart | Observe | Close => refl
+  }
+}
+
+law installsExactRequest(s State)
+  requires !(s.inFlight == NoEpoch)
+  requires _permitted(s.lease, s.inFlight)
+{
+  step(s, Accept).fenced.registration == s.inFlight
+}
+
+law restartCannotRecall(s State) {
+  step(s, Restart).inFlight == s.inFlight
+}
+
+law closedIsTerminal(s State, e Event) {
+  step(step(s, Close), e).lease.closed
+} proof {
+  match e {
+    | Submit | Accept => match s.inFlight == NoEpoch
+    ReadGrant | Replace | Withdraw | Tick | DeliverReply | LoseReply | Restart | Observe | Close => refl
+  }
+}
+
+func _submitted(s State) State {
+  step(step(s, ReadGrant), Submit)
+}
+
+func _delayed(e Event) State {
+  step(step(_submitted(initial()), e), Accept)
+}
+
+law epochFenceIsNecessary() {
+  safe(_delayed(Replace)) && !unfenced(_delayed(Replace)) && (_delayed(Replace).fenced.registration == NoEpoch)
+}
+
+law equalityIsExpired() {
+  (_delayed(Tick).lease.clock == At) && !unfenced(_delayed(Tick)) && (_delayed(Tick).fenced.reply == DenialPending)
+}
+
+law closingWins() {
+  (_delayed(Close).fenced.registration == NoEpoch) && (_delayed(Close).fenced.reply == DenialPending)
+}
+
+func _committed() State {
+  step(_submitted(initial()), Accept)
+}
+
+law liveRequestSucceeds() {
+  (_committed().fenced.registration == First) && (step(_committed(), DeliverReply).fenced.reply == Acknowledged)
+}
+
+func _recovered() State {
+  step(step(step(_committed(), LoseReply), Restart), Observe)
+}
+
+law lostReplyCanBeRecovered() {
+  (_recovered().fenced.observed == First) && (_recovered().fenced.reply == Silent)
+}
+
+func _withdrawnRetry() State {
+  let sent = _submitted(_recovered())
+  step(step(step(sent, Withdraw), Restart), Accept)
+}
+
+law evenADuplicateNeedsPermission() {
+  !unfenced(_withdrawnRetry()) && (_withdrawnRetry().fenced.reply == DenialPending) && (_withdrawnRetry().fenced.registration == First)
+}
+
+law replacementCanProgress() {
+  step(_submitted(_delayed(Replace)), Accept).fenced.registration == Second
+}

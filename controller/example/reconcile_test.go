@@ -9,6 +9,7 @@ import (
 	"github.com/reoring/go4t/controller/example/api"
 	"github.com/reoring/go4t/controller/example/message"
 	"github.com/reoring/go4t/controller/example/other"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -23,6 +24,7 @@ func scheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
 	s := runtime.NewScheme()
 	must(t, corev1.AddToScheme(s))
+	must(t, appsv1.AddToScheme(s))
 	must(t, api.AddToScheme(s))
 	return s
 }
@@ -74,6 +76,7 @@ type recorder struct {
 	creates atomic.Int32
 	patches atomic.Int32
 	childRV atomic.Value
+	webRV   atomic.Value
 }
 
 func (r *recorder) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
@@ -86,6 +89,9 @@ func (r *recorder) Get(ctx context.Context, key client.ObjectKey, obj client.Obj
 	if cm, ok := obj.(*corev1.ConfigMap); ok && err == nil {
 		r.childRV.Store(cm.ResourceVersion)
 	}
+	if app, ok := obj.(*api.WebApplication); ok && err == nil {
+		r.webRV.Store(app.ResourceVersion)
+	}
 	return err
 }
 
@@ -97,6 +103,20 @@ func (r *recorder) Create(ctx context.Context, obj client.Object, opts ...client
 func (r *recorder) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
 	r.patches.Add(1)
 	return r.Client.Patch(ctx, obj, patch, opts...)
+}
+
+func (r *recorder) Status() client.SubResourceWriter {
+	return &statusRecorder{SubResourceWriter: r.Client.Status(), recorder: r}
+}
+
+type statusRecorder struct {
+	client.SubResourceWriter
+	recorder *recorder
+}
+
+func (w *statusRecorder) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
+	w.recorder.patches.Add(1)
+	return w.SubResourceWriter.Patch(ctx, obj, patch, opts...)
 }
 
 func (r *recorder) check(t *testing.T, reads, creates, patches int32) {

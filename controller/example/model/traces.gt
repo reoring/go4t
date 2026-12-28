@@ -1,0 +1,80 @@
+package model
+
+import "web"
+
+func _send(s State) State {
+  step(step(s, Observe), Send)
+}
+
+func _pass(s State) State {
+  step(step(_send(s), Accept), Deliver)
+}
+
+// A single witness, not a fairness assumption. Delivering the first status
+// wakes maintenance. Lose the ConfigMap response and restart before recovery.
+func _serving() State {
+  let progressing = _pass(initial())
+  let written = step(_send(progressing), Accept)
+  let restarted = step(step(written, LoseReply), Restart)
+  let deployed = _pass(restarted)
+  _pass(deployed)
+}
+
+func _readyRequest() State {
+  _send(step(_serving(), FinishRollout))
+}
+
+func testReadyAndQuietAfterLoss() Bool {
+  let serving = _serving().world
+  let published = step(_readyRequest(), Accept)
+  let quiet = _send(step(published, Deliver))
+  serving.service && serving.deployment == StartingV1 && serving.condition == Condition(V1, Working) &&
+    !neverReady(published) && published.reply == Published && !_pending(quiet.inFlight)
+}
+
+func testReobserveNewSpecAfterConflict() Bool {
+  let changed = step(_readyRequest(), UpdateSpec)
+  let rejected = step(step(changed, Restart), Accept)
+  let progressing = _pass(step(rejected, Deliver))
+  let deployed = _pass(progressing)
+  let ready = _pass(step(deployed, FinishRollout))
+  rejected.reply == Conflict && rejected.world.condition == Condition(V1, Working) &&
+    progressing.world.condition == Condition(V2, Working) && deployed.world.deployment == StartingV2 &&
+    !neverReady(ready) && ready.world.condition.generation == V2
+}
+
+func testRepairCannotOverwriteReplacement() Bool {
+  let ready = step(step(_readyRequest(), Accept), LoseReply)
+  let warned = _pass(step(ready, DriftConfig))
+  let pending = _send(warned)
+  let replaced = step(pending, ReplaceConfig)
+  let rejected = step(step(replaced, Restart), Accept)
+  let repaired = step(pending, Accept)
+  warned.world.condition.reason == Working && repaired.world.config.file == Desired &&
+    !byName(replaced) && rejected.reply == Conflict && rejected.world.config == Config(true, Edited)
+}
+
+func testWithdrawalIsNotAnAdmissionFence() Bool {
+  let pending = _send(_pass(initial()))
+  let withdrawn = step(pending, WithdrawDatabase)
+  let stored = step(withdrawn, Accept)
+  let waiting = _pass(step(stored, LoseReply))
+  let stale = step(step(step(waiting, Restart), ReadStaleDatabase), Send)
+  let stalePlan = match stale.inFlight.action {
+    web.Publish => stale.inFlight.reason == Working
+    _ => false
+  }
+  !atomicWithdrawal(stored) && stored.world.config.file == Desired &&
+    waiting.world.condition.reason == NoDatabase && stalePlan
+}
+
+func testDeletionAndUIDReuse() Bool {
+  let deleting = step(step(_readyRequest(), ReplaceSecret), Delete)
+  let replacement = step(deleting, Recreate)
+  let rejected = step(replacement, Accept)
+  let paused = _pass(step(rejected, Deliver))
+  let afterDelete = step(deleting, Accept)
+  let stopped = _send(step(afterDelete, Deliver))
+  rejected.reply == Conflict && rejected.world.condition.reason == Empty &&
+    paused.world.condition.reason == Paused && afterDelete.reply == Conflict && !_pending(stopped.inFlight)
+}

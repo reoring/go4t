@@ -47,8 +47,8 @@ ADRs written in Japanese carry an English summary.
 | [0036](0036-verification-boundaries.md) | Separate evidence, analysis and executable verification | Accepted |
 | [0037](0037-finite-law-synthesis.md) | Synthesize a finite decision from its laws and check the emitted program | Accepted |
 | [0038](0038-controller-recipes.md) | Generate a reconciler from a reusable controller recipe and local laws | Accepted |
-| [0039](0039-controller-composition.md) | Compose checked controller libraries into one WebApplication reconciler | Proposed |
-| [0040](0040-finite-record-synthesis.md) | Synthesize a decision over a finite observation record without changing the Go ABI | Proposed |
+| [0039](0039-controller-composition.md) | Compose checked controller libraries into one WebApplication reconciler | Accepted |
+| [0040](0040-finite-record-synthesis.md) | Synthesize a decision over a finite observation record without changing the Go ABI | Accepted |
 
 The [standard-library law reach report](../laws-std-reach.md) is a generated
 snapshot maintained by `laws/taint_reach_test.go`, not a decision record.

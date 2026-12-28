@@ -109,6 +109,9 @@ type Color = Grey | Blue | Amber deriving Eq
 		"Grey", "Blue", "Amber", "Grey", "Grey", "Grey",
 		"Grey", "Blue", "Amber", "Blue", "Blue", "Blue",
 		"Grey", "Blue", "Amber", "Amber", "Amber", "Amber")
+	if !slices.Equal(table.Axes, []Axis{{"x", "", "Color", 6}, {"flag", "", "Bool", 3}, {"y", "", "Color", 1}}) {
+		t.Fatalf("scalar axes = %+v", table.Axes)
+	}
 	if !slices.Equal(table.Domains["Color"], []string{"Grey", "Blue", "Amber"}) || !slices.Equal(table.Domains["Bool"], []string{"false", "true"}) {
 		t.Fatalf("domains = %v", table.Domains)
 	}

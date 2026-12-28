@@ -1,0 +1,189 @@
+// A wait must name an unmet gate. Only the application can decide which
+// reason wins when both are missing. A pause needs no dependency reads.
+func _waiting(i Intent) Bool {
+  match i {
+    WaitDatabase | WaitSecret => true
+    Pause | Maintain => false
+  }
+}
+
+law webPause(d Bool, s Bool) {
+  intent(Observation(true, d, s)) == Pause
+} proof {
+  match d {
+    true => match s
+    false => match s
+  }
+}
+
+law webBothMissing() {
+  _waiting(intent(Observation(false, false, false)))
+}
+
+law webDatabaseRequired() {
+  intent(Observation(false, false, true)) == WaitDatabase
+}
+
+law webSecretRequired() {
+  intent(Observation(false, true, false)) == WaitSecret
+}
+
+law webCanProgress() {
+  intent(Observation(false, true, true)) == Maintain
+}
+
+func _read(action Action) Decision {
+  Decision(action, Indeterminate, NoReason)
+}
+
+func _wait(reason Reason) Decision {
+  Decision(Noop, Unhealthy, reason)
+}
+
+func _ready(d Dependency) Bool {
+  match d {
+    Ready => true
+    _ => false
+  }
+}
+
+func _reason(d Dependency, missing Reason, replaced Reason, pending Reason) Reason {
+  match d {
+    Missing => missing
+    Replaced => replaced
+    Pending => pending
+    Unread | Ready => InvalidSpec
+  }
+}
+
+// Fold from right to left. A blocker anywhere prevents all repairs. Among
+// blockers (or among repairs) the earliest projection in the graph wins.
+func _visit(child Child, sync Action, later Decision) Decision {
+  match child {
+    Unseen => _read(ReadChildren)
+    Blocked => _wait(ChildBlocked)
+    Terminating => _wait(ChildTerminating)
+    Current => later
+    | Absent | Drifted => match later.reason {
+      NoReason | ChildBlocked | ChildTerminating => later
+      _ => Decision(sync, Unhealthy, Progressing)
+    }
+  }
+}
+
+func _children(f Facts) Decision {
+  let rollout = if f.available {
+    Decision(Noop, Healthy, Synchronized)
+  } else {
+    _wait(RollingOut)
+  }
+  let service = _visit(f.service, SyncService, rollout)
+  let deployment = _visit(f.deployment, SyncDeployment, service)
+  _visit(f.configMap, SyncConfigMap, deployment)
+}
+
+func _live(f Facts, want Intent) Decision {
+  match want {
+    Pause => Decision(Noop, Indeterminate, Suspended)
+    WaitDatabase => _wait(_reason(f.database, DatabaseMissing, DatabaseReplaced, DatabasePending))
+    WaitSecret => _wait(_reason(f.secret, SecretMissing, SecretReplaced, SecretPending))
+    Maintain => _children(f)
+  }
+}
+
+func _plan(f Facts) Decision {
+  if f.deleting {
+    _read(Noop)
+  } else if !f.valid {
+    _wait(InvalidSpec)
+  } else if f.suspended {
+    _live(f, Pause)
+  } else {
+    match f.database {
+      Unread => _read(ReadDatabase)
+      | _ => match f.secret {
+        Unread => _read(ReadSecret)
+        _ => _live(f, intent(Observation(f.suspended, _ready(f.database), _ready(f.secret))))
+      }
+    }
+  }
+}
+
+func _publish(d Decision, changed Bool) Decision {
+  match d.reason {
+    NoReason => d
+    | _ => if changed { d{action: Publish} } else { d }
+  }
+}
+
+func decide(f Facts) Decision {
+  _publish(_plan(f), f.statusChanged)
+}
+
+law webDeletionBypassesGates(f Facts) {
+  decide(f{deleting: true}) == Decision(Noop, Indeterminate, NoReason)
+}
+
+law webPausePreservesChildren(f Facts) {
+  decide(f{deleting: false, valid: true, suspended: true, statusChanged: false}) == Decision(Noop, Indeterminate, Suspended)
+}
+
+law webMissingIsNotReady() {
+  _ready(Missing) == false
+}
+
+law webReplacementIsNotReady() {
+  _ready(Replaced) == false
+}
+
+law webPendingIsNotReady() {
+  _ready(Pending) == false
+}
+
+law webBlockerPreventsRepair(a Action) {
+  _visit(Drifted, a, _wait(ChildBlocked)) == _wait(ChildBlocked)
+}
+
+law webTerminatingPreventsCreate(a Action) {
+  _visit(Absent, a, _wait(ChildTerminating)) == _wait(ChildTerminating)
+}
+
+law webStatusFirst(a Action) {
+  _publish(Decision(a, Unhealthy, Progressing), true) == Decision(Publish, Unhealthy, Progressing)
+}
+
+law webStatusDoesNotStarve(a Action) {
+  _publish(Decision(a, Unhealthy, Progressing), false).action == a
+}
+
+func _eligible(c Child, d Child, s Child, available Bool, changed Bool) Facts {
+  Facts(false, true, false, Ready, Ready, c, d, s, available, changed)
+}
+
+law webCreateInOrder() {
+  decide(_eligible(Absent, Absent, Absent, false, false)).action == SyncConfigMap
+}
+
+law webRepairBeforeRollout() {
+  decide(_eligible(Current, Drifted, Absent, false, false)).action == SyncDeployment
+}
+
+law webServiceBeforeAvailability() {
+  decide(_eligible(Current, Current, Absent, false, false)).action == SyncService
+}
+
+law webDoNotAdopt() {
+  decide(_eligible(Absent, Drifted, Blocked, true, false)) == Decision(Noop, Unhealthy, ChildBlocked)
+}
+
+law webRolloutRequired() {
+  decide(_eligible(Current, Current, Current, false, false)) == Decision(Noop, Unhealthy, RollingOut)
+}
+
+law webReportReady() {
+  decide(_eligible(Current, Current, Current, true, true)) == Decision(Publish, Healthy, Synchronized)
+}
+
+law webSteady() {
+  decide(_eligible(Current, Current, Current, true, false)) == Decision(Noop, Healthy, Synchronized)
+}

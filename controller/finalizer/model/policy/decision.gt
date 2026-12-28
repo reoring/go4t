@@ -1,0 +1,107 @@
+package policy
+
+// Unread and Unseen request observations, not defaults for a failed read.
+type Gate = Unread | Invalid | Pending | Eligible deriving Eq, Debug
+
+type Receipt = Unseen | Absent | Granted | Applied | Revoked | Closing | Closed deriving Eq, Debug
+
+type Facts = {deleting: Bool, held: Bool, gate: Gate, receipt: Receipt}
+
+// Noop relies on the primary watch. Wait also needs a bounded external wake.
+type Action = Noop | ReadLive | ReadProvider | Protect | Apply | Wait | Close | Release deriving Eq, Debug
+
+func decide(f Facts) Action {
+  if f.deleting {
+    if f.held {
+      match f.receipt {
+        Unseen => ReadProvider
+        Closing => Wait
+        Closed => Release
+        Absent | Granted | Applied | Revoked => Close
+      }
+    } else {
+      Noop
+    }
+  } else {
+    match f.gate {
+      Unread => ReadLive
+      Invalid => Noop
+      Pending => Wait
+      | Eligible => if f.held {
+        match f.receipt {
+          Unseen => ReadProvider
+          Granted => Apply
+          Absent | Revoked | Closing => Wait
+          Applied | Closed => Noop
+        }
+      } else {
+        Protect
+      }
+    }
+  }
+}
+
+law deletionWithoutObligation(g Gate, r Receipt) {
+  decide(Facts(true, false, g, r)) == Noop
+}
+
+// Deletion bypasses even the observation of live prerequisites.
+law cleanup(g Gate, r Receipt) {
+  decide(Facts(true, true, g, r)) == (match r {
+    Unseen => ReadProvider
+    Absent | Granted | Applied | Revoked => Close
+    Closing => Wait
+    Closed => Release
+  })
+} proof {
+  match r
+}
+
+law onlyClosedReleases(f Facts) {
+  (decide(f) == Release) == (f.deleting && f.held && f.receipt == Closed)
+} proof {
+  match f {
+    | Facts(deleting, held, gate, receipt) => match deleting {
+      | true => match held {
+        false => refl
+        true => match receipt
+      }
+      | false => match gate {
+        Unread | Invalid | Pending => refl
+        | Eligible => match held {
+          false => refl
+          true => match receipt
+        }
+      }
+    }
+  }
+}
+
+law checkLiveBeforeWork(held Bool, r Receipt) {
+  decide(Facts(false, held, Unread, r)) == ReadLive
+}
+
+law invalidWaitsForPrimary(held Bool, r Receipt) {
+  decide(Facts(false, held, Invalid, r)) == Noop
+}
+
+law pendingNeedsWake(held Bool, r Receipt) {
+  decide(Facts(false, held, Pending, r)) == Wait
+}
+
+law protectBeforeApply(r Receipt) {
+  decide(Facts(false, false, Eligible, r)) == Protect
+}
+
+law applyExactlyWhenGranted(g Gate, r Receipt) {
+  (decide(Facts(false, true, g, r)) == Apply) == (g == Eligible && r == Granted)
+} proof {
+  match g {
+    Unread | Invalid | Pending => refl
+    Eligible => match r
+  }
+}
+
+law appliedIsQuiet() {
+  decide(Facts(false, true, Eligible, Applied)) == Noop
+}

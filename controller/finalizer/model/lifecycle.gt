@@ -1,0 +1,188 @@
+package lifecycle
+
+import "policy"
+
+// One original UID, one grant and at most one outstanding request of each
+// kind. Deletion here starts after protection. A replacement is a distinct
+// UID at the same name; only the original operation is modeled.
+type Owner = Bare | Protected | Deleting | Released | Replacement deriving Eq, Debug
+
+type State = {
+  owner: Owner,
+  database: Bool,
+  valid: Bool,
+  receipt: policy.Receipt,
+  plan: policy.Action,
+  stale: Bool,
+  applying: Bool,
+  closing: Bool,
+  reply: Bool
+} deriving Debug
+
+type Event = Observe | Submit | Authorize | DeliverApply | DeliverClose | FinishClose | ReceiveReply | LoseReply | Delete | LoseDatabase | EditSpec | ReadFailed | Restart | Replace | StaleRead deriving Debug
+
+func initial() State {
+  State(Bare, true, true, policy.Absent, policy.Noop, false, false, false, false)
+}
+
+// A successful observation includes the authoritative provider read. The
+// mutant waits for a disappeared database with neither a timer nor a watch.
+func _plan(s State, mutant Bool) policy.Action {
+  if s.owner == Released || s.owner == Replacement {
+    policy.Noop
+  } else if mutant && s.owner == Deleting && !s.database {
+    policy.Noop
+  } else {
+    let gate = if s.owner == Deleting {
+      policy.Unread
+    } else if !s.valid {
+      policy.Invalid
+    } else if s.database {
+      policy.Eligible
+    } else {
+      policy.Pending
+    }
+    policy.decide(policy.Facts(s.owner == Deleting, s.owner != Bare, gate, s.receipt))
+  }
+}
+
+// The API tests UID and version. A provider request, in contrast, can
+// outlive the version that sent it and even the sending process.
+func _submit(s State) State {
+  let done = s{plan: policy.Noop}
+  match s.plan {
+    policy.Protect if s.owner == Bare && !s.stale => done{owner: Protected}
+    policy.Release if s.owner == Deleting && !s.stale => done{owner: Released}
+    policy.Apply => done{applying: true}
+    policy.Close => done{closing: true}
+    _ => done
+  }
+}
+
+// Only delivery changes the receiver. Closing models an asynchronous
+// provider; the local Store performs delivery and completion atomically.
+func _receiver(s State, e Event) policy.Receipt {
+  match e {
+    Authorize if s.receipt == policy.Absent => policy.Granted
+    DeliverApply if s.receipt == policy.Granted && s.applying => policy.Applied
+    DeliverClose if s.receipt != policy.Closed && s.closing => policy.Closing
+    FinishClose if s.receipt == policy.Closing => policy.Closed
+    _ => s.receipt
+  }
+}
+
+func _controller(s State, e Event) State {
+  match e {
+    Observe => s{plan: _plan(s, false), stale: false}
+    Submit => _submit(s)
+    DeliverApply if s.applying => s{applying: false, reply: true}
+    DeliverClose if s.closing => s{closing: false, reply: true}
+    ReceiveReply | LoseReply => s{reply: false}
+    Delete if s.owner == Protected => s{owner: Deleting, stale: true}
+    LoseDatabase => s{database: false}
+    EditSpec if s.valid => s{valid: false, stale: true}
+    ReadFailed => s{plan: policy.Noop}
+    Restart => s{plan: policy.Noop, reply: false}
+    Replace if s.owner == Released => s{owner: Replacement, stale: true}
+    StaleRead if s.owner == Replacement => s{plan: policy.decide(policy.Facts(true, true, policy.Unread, s.receipt)), stale: true}
+    _ => s
+  }
+}
+
+func step(s State, e Event) State {
+  let next = _controller(s, e)
+  next{receipt: _receiver(s, e)}
+}
+
+// A pass can start cleanup or release, or has a valid external wake. This
+// enabledness check is not a fairness or eventual-convergence claim.
+func _enabled(s State, mutant Bool) Bool {
+  if s.owner != Deleting || s.closing {
+    true
+  } else {
+    match _plan(s, mutant) {
+      policy.Close | policy.Release => true
+      policy.Wait => s.receipt == policy.Closing
+      _ => false
+    }
+  }
+}
+
+func safe(s State) Bool {
+  let protected = s.receipt != policy.Applied || s.owner == Protected || s.owner == Deleting
+  let released = s.owner == Released || s.owner == Replacement
+  protected && (!released || s.receipt == policy.Closed) && _enabled(s, false)
+}
+
+// Two deliberately failing exploration queries. Demand an actual applied
+// obligation with no pending plan, request or reply to rescue the mutant.
+func deadlockMutant(s State) Bool {
+  s.receipt != policy.Applied || s.plan != policy.Noop || s.applying || s.reply || _enabled(s, true)
+}
+
+func neverCleaned(s State) Bool {
+  s.owner != Released || s.database
+}
+
+law initiallySafe() {
+  safe(initial())
+}
+
+law closedIsTerminal(s State, e Event) {
+  step(s{receipt: policy.Closed}, e).receipt == policy.Closed
+} proof {
+  match e
+}
+
+func _pass(s State) State {
+  step(step(s, Observe), Submit)
+}
+
+func _sent() State {
+  _pass(step(_pass(initial()), Authorize))
+}
+
+func _deleting(s State) State {
+  step(step(step(s, LoseDatabase), EditSpec), Delete)
+}
+
+func _lost(s State) State {
+  let accepted = step(_pass(_deleting(s)), DeliverClose)
+  step(step(accepted, LoseReply), Restart)
+}
+
+law creationCanSucceed() {
+  step(_sent(), DeliverApply).receipt == policy.Applied
+}
+
+law pendingCloseKeepsProtection() {
+  _pass(_lost(_sent())).owner == Deleting
+}
+
+func _observedClosed(s State) State {
+  step(step(_lost(s), FinishClose), Observe)
+}
+
+func _released(s State) State {
+  step(_observedClosed(s), Submit)
+}
+
+law cleanupAfterRestart() {
+  _released(step(_sent(), DeliverApply)).owner == Released
+}
+
+law absentStillGetsFenced() {
+  _released(_pass(initial())).receipt == policy.Closed
+}
+
+law delayedApplyCannotReopen() {
+  step(_released(_sent()), DeliverApply).receipt == policy.Closed
+}
+
+law readFailureDiscardsRelease() {
+  step(step(_observedClosed(_sent()), ReadFailed), Submit).owner == Deleting
+}
+
+law oldReceiptCannotReleaseReplacement() {
+  step(step(step(_released(_sent()), Replace), StaleRead), Submit).owner == Replacement
+}

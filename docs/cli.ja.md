@@ -6,7 +6,7 @@
 | --- | --- |
 | `go4t check [--full-types] FILE.gt\|DIR...` | 読み込み・型検査・法則と証明の検証。warning では失敗しない。foreign ABI はここでは検査しない。 |
 | `go4t synth FILE.gt [-o FILE.gt]` | [有限型の法則から関数と証明を生成](#法則から実装を生成する)し、検査。 |
-| `go4t controller FILE.gt -o DIR` | [ConfigMap を管理する Reconciler](../controller/example) を生成。 |
+| `go4t controller FILE.gt -o DIR` | [OwnedConfigMap または WebApplication の Reconciler](../controller/example) を生成。 |
 | `go4t analyze ./...` | Go の各関数を抽出できるか調査。証明ではない。 |
 | `go4t check ./...` | `//go4t:verify` の付いた Go 関数を抽出し、各パッケージの法則を検査。[例](../examples/direct-go/check.gt) |
 | `go4t verify --base REV [--head REV]` | 変更した Go 関数を版間で比較。`--head` 省略時は作業ツリー。 |
@@ -75,13 +75,33 @@ law proceed() { allow(true, true) == true }
 `proceed` を消すと、`true, true` の結果を決められず `UNDERSPECIFIED` になります。
 法則同士の矛盾は `CONFLICT`、対象外は `UNSUPPORTED`、探索上限や証明の失敗は `UNKNOWN` です。
 成功時だけ出力を置き換えます。失敗時は古い出力を使わず、処理を止めてください。
-[対象範囲](cli.md#synthesize-a-decision) は `Bool` と引数なしの列挙型です。
+`Bool` と引数なしの列挙型に加え、それらをフィールドに持つ[平坦なレコード1個](cli.md#synthesize-a-decision)も入力にできます。
+法則にはレコード全体を渡し、`requires !o.suspended` のように直接フィールドを指定します。
+生成した Go の引数もレコードのままです。
 
-Kubernetes では `cd controller && go generate ./example && go test ./...` で
-異なる 2 つの API から生成できます。利用者は型・フィールド・データキーの対応と、
+## Kubernetes Controller を生成する
+
+```sh
+cd controller
+go generate ./example ./finalizer
+go test ./...
+```
+
+OwnedConfigMap では、利用者は型・フィールド・データキーの対応と、
 `Maintain` または `Pause` を返す法則を書きます。生成した `Reconciler` を既存の
 Manager に登録します。`Pause` は子を削除せず、送信済みの処理を取り消しません。
 [権限・登録・証明の範囲](cli.md#generate-a-controller) も参照してください。
+
+[WebApplication の例](../controller/example/policies/web/policy.gt) では、4本の法則で
+休止、Database 待ち、Secret 待ち、維持を選びます。両方が未準備のときの優先順位は法則で指定します。
+すべての入力に答えがあっても、依存先を無視したり、準備完了後も永久に休止したりする指定は拒否します。
+
+生成された一つの Reconciler が ConfigMap・Deployment・Service と `Ready` を管理します。
+変更は1回につき最大1件です。`Ready` を読むときは `observedGeneration` を照合してください。
+親の削除時には依存先を待たず、子の削除を Kubernetes の GC に任せます。
+[外部処理の Finalizer](../controller/finalizer) は明示して使う別の仕組みです。
+Secret はメタデータだけを観測しますが、RBAC 上の読み取り権限や Pod の名前参照による
+差し替えリスクは残ります。[構成と保証の境界](adr/0039-controller-composition.md) を参照してください。
 
 ## 観測した事実の有効期間
 

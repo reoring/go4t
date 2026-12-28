@@ -1,6 +1,6 @@
 # ADR 0039: Compose checked controller libraries around one reconciler
 
-Status: Proposed. The example directive and libraries below are not shipped.
+Status: Accepted (design).
 
 ## Context and goal
 
@@ -18,10 +18,10 @@ proof scripts. Retain `go4t controller FILE.gt -o DIR`, ordinary checked
 `policy.gt`, Go exports, and `Reconciler{Client: c}.SetupWithManager(mgr)`.
 Do not change the effects, RBAC or generated API of `OwnedConfigMap`.
 
-## Proposed author boundary
+## Author boundary
 
-One versioned recipe binds a fixed resource graph. This is a sketch of its
-input, not a general-purpose language for executing Kubernetes operations.
+One versioned recipe binds a fixed resource graph. Its directives describe
+typed bindings, not a general-purpose language for executing Kubernetes operations.
 Paths following a type are exported Go selectors relative to that type.
 
 ```text
@@ -223,7 +223,7 @@ Database uses `Status.Conditions`. References have `Name string` and `UID`
 `internal/recipe/web_types.gtinc` define the runtime and generated ABI.
 
 * **Planner and integration:** `internal/recipe/policy.go` routes WebApplication
-  sources to `generateWeb(source string) (map[string][]byte, error)`. The
+  sources to `webProfile(file *ast.File) (profile, error)`. The
   integration owner composes `intent(o Observation) Intent` with
   `decide(f Facts) Decision` and mandatory laws, then calls
   `webBinding.connect(codegen.GeneratedPackage) error`. `NoReason` is not
@@ -231,7 +231,7 @@ Database uses `Status.Conditions`. References have `Name string` and `UID`
   Unknown. `Synchronized` is the only success reason. A closed graph has
   the primary, Database and Secret inputs and three same-key children.
 * **Go adapter:** `internal/recipe/web_binding*.go` owns
-  `parseWebBinding(source string) (webBinding, error)` with fields `pkg string`
+  `parseWebBinding(file *ast.File) (webBinding, error)` with fields `pkg string`
   and `pos ast.Pos` (binding location), directive validation and `connect`.
   It reuses package checking in `binding.go`. It emits `Reconciler{Client: c}`
   with the same methods as 0038, converting by constructor identity.
@@ -294,10 +294,39 @@ RBAC. Preserve source locations for conflicting application and library rules.
    preservation and manager recovery. Use disposable Kind for a real rollout,
    Service allocation and garbage collection. Measure client calls separately
    from HTTP requests ([0032](0032-refinement.md)). Require at most one mutation
-   per pass and zero mutations at a fixed point. No results claimed yet.
+   per pass and zero mutations at a fixed point.
 
 A scaffold duplicates protocol code. A single synthesized world table grows
 with every child and cannot make I/O atomic. Independent controllers per
 library create competing writers. Prefer checked small decisions, one planner
 and explicit Go adapters. Keep the existing Go shell when a required effect
 cannot meet this contract.
+
+## Observed results
+
+The [Go decision test](../../controller/example/web_contract_test.go) covers
+172,800 combinations of five Boolean facts, two five-way dependencies and
+three six-way child observations. In envtest 1.37, first publication needed
+seven client reads: the normal six plus the unstructured primary so adding
+`Ready` cannot erase unknown sibling status fields. A stable eligible pass
+used six reads and no writes. The manager test exercised status-only changes,
+retargeting, foreign occupants, recovery and metadata-only Secret requests.
+On Kind 1.36.1 the [rollout test](../../controller/example/web_kind_test.go)
+observed a new Ready Pod after a config-only update, preserving Deployment
+and Service identities and the allocated Service IP. Removing the Database
+first did not prevent garbage collection. The unowned Secret survived.
+The separate [external cleanup fixture](../../controller/finalizer/envtest_test.go)
+uses the checked-in generated policy so clients can import the finalizer
+package without a build-time dependency on the compiler.
+
+| Finite model | States checked by `explore --invariant safe` | Negative queries |
+| --- | ---: | --- |
+| [Generated planner](../../controller/example/model) | 33,022 | `neverReady`, `atomicWithdrawal`, `byName` |
+| [Finalizer](../../controller/finalizer/model) | 748 | `deadlockMutant`, `neverCleaned` |
+| [Receiver](../../controller/workflow/workflow.gt) | 3,320 | `unfenced` |
+
+All three closed their reachable sets. Each negative query found a witness;
+replaying it against `safe` gave `TESTED`. In particular, withdrawal between
+send and acceptance is possible for Kubernetes child writes, while the local
+receiver rejects a superseded grant at acceptance. These are different
+contracts, not contradictory proofs.

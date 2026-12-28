@@ -12,7 +12,7 @@ import (
 // caller will publish. Keep the source tree intact as the independent contract.
 func Emit(t *Table) ([]byte, error) {
 	e := emitter{Table: t, remaining: maxNodes - 1} // the new function block
-	body, err := e.decision(t.Target.Params, t.Results)
+	body, err := e.decision(t.Axes, t.Results)
 	if err != nil {
 		return nil, err
 	}
@@ -30,7 +30,7 @@ func Emit(t *Table) ([]byte, error) {
 		}
 		file.Decls = append(file.Decls, decl)
 		if law, ok := decl.(*ast.LawDecl); ok && missing[law.Name] {
-			proof, err := e.proof(law)
+			proof, err := e.proof(law, body)
 			if err != nil {
 				return nil, err
 			}
@@ -63,6 +63,8 @@ func missingProofs(file *ast.File) map[string]bool {
 type emitter struct {
 	*Table
 	remaining int
+	record    *ast.PCtor
+	fields    map[string]proofField
 }
 
 func nodeLimit(n ast.Node) error {
@@ -72,8 +74,7 @@ func nodeLimit(n ast.Node) error {
 // Count the same nodes as ast.Walk, before allocating the arms. Expression
 // and tactic matches each have a scrutinee, an arm and pattern per value,
 // and (for Bool) a literal inside each pattern. Bodies are charged separately.
-func (e *emitter) split(p ast.Param) ([]string, int) {
-	typ := p.Type.(*ast.TypeName).Name
+func (e *emitter) split(typ string) ([]string, int) {
 	values := e.Domains[typ]
 	nodes := 2 + 2*len(values) // domain width is bounded by Analyze
 	if typ == "Bool" {
@@ -96,16 +97,19 @@ func pattern(value string) ast.Pattern {
 	return &ast.PCtor{Name: value}
 }
 
-// Each value of the next parameter selects a contiguous suffix table. Equal
+// Each value of the next axis selects a contiguous suffix table. Equal
 // slices give identical subtrees; discard that axis before constructing any
 // children. This also keeps singleton axes off the recursion stack.
-func (e *emitter) decision(params []ast.Param, rows []string) (ast.Expr, error) {
-	for i, p := range params {
-		values, nodes := e.split(p)
-		width := len(rows) / len(values)
+func (e *emitter) decision(axes []Axis, rows []string) (ast.Expr, error) {
+	for i, axis := range axes {
+		width := axis.Stride
 		if slices.Equal(rows[width:], rows[:len(rows)-width]) {
 			rows = rows[:width]
 			continue
+		}
+		values, nodes := e.split(axis.Type)
+		if axis.Field != "" {
+			nodes++ // the projection in addition to its receiver
 		}
 		if nodes > e.remaining {
 			return nil, nodeLimit(e.Target)
@@ -113,13 +117,17 @@ func (e *emitter) decision(params []ast.Param, rows []string) (ast.Expr, error) 
 		e.remaining -= nodes
 		arms := make([]ast.Arm, len(values))
 		for j, value := range values {
-			body, err := e.decision(params[i+1:], rows[j*width:(j+1)*width])
+			body, err := e.decision(axes[i+1:], rows[j*width:(j+1)*width])
 			if err != nil {
 				return nil, err
 			}
 			arms[j] = ast.Arm{Pat: pattern(value), Body: body}
 		}
-		return &ast.Match{Scrut: &ast.Ident{Name: p.Name}, Arms: arms}, nil
+		var scrut ast.Expr = &ast.Ident{Name: axis.Parameter}
+		if axis.Field != "" {
+			scrut = &ast.Field{X: scrut, Name: axis.Field, Index: -1}
+		}
+		return &ast.Match{Scrut: scrut, Arms: arms}, nil
 	}
 	if e.remaining == 0 {
 		return nil, nodeLimit(e.Target)
@@ -128,31 +136,45 @@ func (e *emitter) decision(params []ast.Param, rows []string) (ast.Expr, error) 
 	return literal(rows[0]), nil
 }
 
-func (e *emitter) proof(law *ast.LawDecl) (*ast.ProofDecl, error) {
-	// The checker assumes each signed guard literal before the first tactic.
-	// Splitting a pinned variable would fail as already decided: its impossible
-	// case is eliminated by requires, not a branch needing an absurd tactic.
+func (e *emitter) proof(law *ast.LawDecl, decision ast.Expr) (*ast.ProofDecl, error) {
+	// requires already eliminates the contradictory case. Preserve the sign:
+	// the proof must follow the corresponding arm, not split a decided Bool.
 	pinned := make(map[string]bool)
-	ast.Walk(law.Requires, func(n ast.Node) {
-		if id, ok := n.(*ast.Ident); ok {
-			pinned[id.Name] = true
+	if err := guards(law.Requires, func(atom ast.Expr, want bool) error {
+		switch x := atom.(type) {
+		case *ast.Ident:
+			pinned[x.Name] = want
+		case *ast.Field:
+			pinned[x.Name] = want
+		default:
+			return fmt.Errorf("%s: UNKNOWN: unsupported proof guard", atom.GetPos())
 		}
-	})
+		return nil
+	}); err != nil {
+		return nil, err
+	}
 	// Inline proofs acquire the law's binders when reparsed. Charge these,
 	// the proof declaration and the final refl even for a parameterless law.
 	if len(law.Params)+2 > e.remaining {
 		return nil, nodeLimit(law)
 	}
 	e.remaining -= 1 + len(law.Params)
+	if len(e.Axes) != 0 && e.Axes[0].Field != "" {
+		body, err := e.recordProof(law, decision, pinned)
+		if err != nil {
+			return nil, err
+		}
+		return &ast.ProofDecl{Name: law.Name, Inline: true, Body: body}, nil
+	}
 	var body ast.Tactic = &ast.TRefl{}
 	size := 1
 	rhs, _ := law.RHS.(*ast.Ident)
 	for i := len(law.Params) - 1; i >= 0; i-- {
 		p := law.Params[i]
-		if pinned[p.Name] {
+		if _, fixed := pinned[p.Name]; fixed {
 			continue
 		}
-		values, nodes := e.split(p)
+		values, nodes := e.split(p.Type.(*ast.TypeName).Name)
 		// The decision never inspects singleton axes. Only a singleton
 		// variable on the right has to be refined to its sole constructor.
 		if len(values) == 1 && (rhs == nil || rhs.Name != p.Name) {

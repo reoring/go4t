@@ -2,6 +2,7 @@ package synth
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -28,6 +29,8 @@ func Analyze(source string) (*Table, error) {
 type analysis struct {
 	*Table
 	constructors map[string]operand
+	local        map[string]*ast.TypeDecl
+	input        layout
 	result       []string
 	rows         int
 	instances    int
@@ -51,13 +54,14 @@ func resolveContract(source string) (*analysis, error) {
 	a := &analysis{
 		Table:        &Table{File: file, Domains: map[string][]string{"Bool": {"false", "true"}}},
 		constructors: make(map[string]operand),
+		local:        make(map[string]*ast.TypeDecl),
 	}
 	laws := make(map[string]*ast.LawDecl)
 	proofs := make(map[string]bool)
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
 		case *ast.TypeDecl:
-			if err := a.enum(d, laws); err != nil {
+			if err := a.declareType(d, laws); err != nil {
 				return nil, err
 			}
 		case *ast.FuncDecl:
@@ -97,7 +101,7 @@ func resolveContract(source string) (*analysis, error) {
 			}
 			proofs[d.Name] = true
 		default:
-			return nil, analysisError(d, "UNSUPPORTED: expected a local enum, synth func, law or proof")
+			return nil, analysisError(d, "UNSUPPORTED: expected a local enum, input record, synth func, law or proof")
 		}
 	}
 	if a.Target == nil {
@@ -106,10 +110,18 @@ func resolveContract(source string) (*analysis, error) {
 	if len(laws) == 0 {
 		return nil, analysisError(a.Target, "synthesis requires at least one law")
 	}
-	_, a.rows, err = a.parameters(a.Target.Params, maxRows, "input row")
+	params := a.Target.Params
+	var record *ast.TypeDecl
+	if len(params) == 1 {
+		if t, ok := params[0].Type.(*ast.TypeName); ok && len(t.Args) == 0 && a.Domains[t.Name] == nil {
+			record = a.local[t.Name]
+		}
+	}
+	a.input, a.rows, err = a.parameters(params, record, maxRows, "input row")
 	if err != nil {
 		return nil, err
 	}
+	a.Axes = a.input.axes
 	resultType, err := a.finiteType(a.Target.Ret)
 	if err != nil {
 		return nil, err
@@ -125,6 +137,13 @@ func resolveContract(source string) (*analysis, error) {
 			if err := resolveProof(d, laws[d.Name]); err != nil {
 				return nil, err
 			}
+		}
+	}
+	// Check binder types first so an equation over a different record is
+	// diagnosed as a type error, not just an unused payload declaration.
+	for _, decl := range file.Decls {
+		if d, ok := decl.(*ast.TypeDecl); ok && a.Domains[d.Name] == nil && d != record {
+			return nil, analysisError(d, "UNSUPPORTED: record %s must be the sole synthesis input", d.Name)
 		}
 	}
 	return a, nil
@@ -180,13 +199,14 @@ func builtinType(name string) bool {
 	return false
 }
 
-func (a *analysis) enum(d *ast.TypeDecl, laws map[string]*ast.LawDecl) error {
+func (a *analysis) declareType(d *ast.TypeDecl, laws map[string]*ast.LawDecl) error {
 	if len(d.TParams) != 0 || len(d.Ctors) == 0 {
-		return analysisError(d, "UNSUPPORTED: expected a nonempty monomorphic enum")
+		return analysisError(d, "UNSUPPORTED: expected a nonempty monomorphic enum or input record")
 	}
-	if builtinType(d.Name) || a.Domains[d.Name] != nil {
+	if builtinType(d.Name) || a.local[d.Name] != nil {
 		return analysisError(d, "duplicate declaration %s", d.Name)
 	}
+	a.local[d.Name] = d
 	first, _ := utf8.DecodeRuneInString(strings.TrimLeft(d.Name, "_"))
 	if !unicode.IsUpper(first) {
 		return analysisError(d, "type name must be capitalised")
@@ -198,7 +218,7 @@ func (a *analysis) enum(d *ast.TypeDecl, laws map[string]*ast.LawDecl) error {
 		switch class {
 		case "Eq", "Ord", "Debug", "Show":
 		default:
-			return analysisError(d, "cannot derive %s for local enum %s", class, d.Name)
+			return analysisError(d, "cannot derive %s for local type %s", class, d.Name)
 		}
 		if derived[class] {
 			return analysisError(d, "duplicate deriving class %s for %s", class, d.Name)
@@ -208,10 +228,15 @@ func (a *analysis) enum(d *ast.TypeDecl, laws map[string]*ast.LawDecl) error {
 	if derived["Ord"] && !derived["Eq"] {
 		return analysisError(d, "deriving Ord for %s requires an Eq instance", d.Name)
 	}
-	values := make([]string, len(d.Ctors))
+	var values []string
+	if len(d.Ctors) != 1 || len(d.Ctors[0].FieldNames) == 0 {
+		values = make([]string, len(d.Ctors))
+	} else if derived["Show"] && len(d.Ctors[0].Fields) != 1 {
+		return analysisError(d, "deriving Show is only supported for enums and single-field newtypes")
+	}
 	for i := range d.Ctors {
 		c := &d.Ctors[i]
-		if len(c.Fields) != 0 {
+		if values != nil && len(c.Fields) != 0 {
 			return analysisError(c, "UNSUPPORTED: enum constructor %s must be nullary", c.Name)
 		}
 		first, _ := utf8.DecodeRuneInString(strings.TrimLeft(c.Name, "_"))
@@ -221,11 +246,19 @@ func (a *analysis) enum(d *ast.TypeDecl, laws map[string]*ast.LawDecl) error {
 		if a.constructors[c.Name].typ != "" || laws[c.Name] != nil || a.Target != nil && c.Name == a.Target.Name {
 			return analysisError(c, "duplicate declaration %s", c.Name)
 		}
-		values[i] = c.Name
+		if values != nil {
+			values[i] = c.Name
+		}
 		a.constructors[c.Name] = operand{typ: d.Name, width: len(values), literal: i}
 	}
-	a.Domains[d.Name] = values
+	if values != nil {
+		a.Domains[d.Name] = values
+	}
 	return nil
+}
+
+func (a *analysis) knownType(name string) bool {
+	return a.local[name] != nil || builtinType(name) || name == "Ordering" || name == "Unit"
 }
 
 func (a *analysis) finiteType(t ast.Type) (string, error) {
@@ -236,14 +269,14 @@ func (a *analysis) finiteType(t ast.Type) (string, error) {
 	if a.Domains[n.Name] != nil {
 		return n.Name, nil
 	}
-	if builtinType(n.Name) || n.Name == "Ordering" || n.Name == "Unit" {
+	if a.knownType(n.Name) {
 		return "", analysisError(t, "UNSUPPORTED: type %s is not Bool or a local enum", n.Name)
 	}
 	return "", analysisError(t, "unknown type %s", n.Name)
 }
 
-func bindNames(params []ast.Param) (map[string]operand, error) {
-	scope := make(map[string]operand, len(params))
+func bindNames(params []ast.Param) (map[string]int, error) {
+	scope := make(map[string]int, len(params))
 	for i := range params {
 		p := &params[i]
 		if err := valueName(p, p.Name); err != nil {
@@ -252,28 +285,82 @@ func bindNames(params []ast.Param) (map[string]operand, error) {
 		if _, ok := scope[p.Name]; ok {
 			return nil, analysisError(p, "duplicate parameter %s", p.Name)
 		}
-		scope[p.Name] = operand{}
+		scope[p.Name] = i
 	}
 	return scope, nil
 }
 
-func (a *analysis) parameters(params []ast.Param, limit int, stage string) (map[string]operand, int, error) {
-	scope, err := bindNames(params)
-	if err != nil {
-		return nil, 0, err
+// A layout indexes either scalar parameters or the fields of one record.
+// For a record law only binder changes: the axes still identify the original
+// target projections and the assignment number is already the input row.
+type layout struct {
+	record *ast.TypeDecl
+	binder string
+	axes   []Axis
+	index  map[string]int
+}
+
+func (a *analysis) parameters(params []ast.Param, decl *ast.TypeDecl, limit int, stage string) (layout, int, error) {
+	scope := layout{record: decl}
+	if decl != nil {
+		record := &decl.Ctors[0]
+		scope.binder = params[0].Name
+		if err := valueName(&params[0], scope.binder); err != nil {
+			return layout{}, 0, err
+		}
+		scope.axes = make([]Axis, len(record.Fields))
+		scope.index = make(map[string]int, len(record.Fields))
+		for i, name := range record.FieldNames {
+			if err := valueName(record, name); err != nil {
+				return layout{}, 0, err
+			}
+			if _, ok := scope.index[name]; ok {
+				return layout{}, 0, analysisError(record, "duplicate field %s in constructor %s", name, record.Name)
+			}
+			scope.index[name] = i
+			scope.axes[i] = Axis{Parameter: scope.binder, Field: name}
+		}
+	} else {
+		names, err := bindNames(params)
+		if err != nil {
+			return layout{}, 0, err
+		}
+		scope.index = names
+		scope.axes = make([]Axis, len(params))
+		for i, p := range params {
+			scope.axes[i].Parameter = p.Name
+		}
 	}
 	count := 1
-	for i := len(params) - 1; i >= 0; i-- {
-		p := &params[i]
-		typ, err := a.finiteType(p.Type)
+	for i := len(scope.axes) - 1; i >= 0; i-- {
+		var t ast.Type
+		if scope.record != nil {
+			t = scope.record.Ctors[0].Fields[i]
+		} else {
+			t = params[i].Type
+		}
+		typ, err := a.finiteType(t)
 		if err != nil {
-			return nil, 0, err
+			return layout{}, 0, err
+		}
+		if decl != nil && typ != "Bool" {
+			// No imports or instances: an enum field can satisfy a record's
+			// derived class only by deriving that same class itself.
+			for _, class := range decl.Deriving {
+				if !slices.Contains(a.local[typ].Deriving, class) {
+					return layout{}, 0, analysisError(t, "deriving %s for %s requires %s[%s]", class, decl.Name, class, typ)
+				}
+			}
 		}
 		width := len(a.Domains[typ])
 		if count > limit/width {
-			return nil, 0, analysisError(p, "UNKNOWN: %s limit exceeded (%d)", stage, limit)
+			var where ast.Node = t
+			if decl == nil {
+				where = &params[i]
+			}
+			return layout{}, 0, analysisError(where, "UNKNOWN: %s limit exceeded (%d)", stage, limit)
 		}
-		scope[p.Name] = operand{typ: typ, width: width, stride: count}
+		scope.axes[i].Type, scope.axes[i].Stride = typ, count
 		count *= width
 	}
 	return scope, count, nil

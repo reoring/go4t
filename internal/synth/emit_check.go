@@ -73,10 +73,11 @@ func sameStatement(want, got ast.Decl) bool {
 	switch w := want.(type) {
 	case *ast.TypeDecl:
 		g, ok := got.(*ast.TypeDecl)
-		return ok && w.Name == g.Name && len(g.TParams) == 0 && slices.Equal(w.Deriving, g.Deriving) &&
-			slices.EqualFunc(w.Ctors, g.Ctors, func(a, b ast.Ctor) bool {
-				return a.Name == b.Name && len(b.Fields) == 0
-			})
+		return ok && w.Name == g.Name && len(g.TParams) == 0 && w.Shorthand == g.Shorthand &&
+			slices.Equal(w.Deriving, g.Deriving) && slices.EqualFunc(w.Ctors, g.Ctors, func(a, b ast.Ctor) bool {
+			return a.Name == b.Name && slices.Equal(a.FieldNames, b.FieldNames) &&
+				slices.EqualFunc(a.Fields, b.Fields, sameType)
+		})
 	case *ast.FuncDecl:
 		g, ok := got.(*ast.FuncDecl)
 		return ok && w.Name == g.Name && len(g.TParams) == 0 && g.Body != nil && g.Extern == nil &&
@@ -85,6 +86,7 @@ func sameStatement(want, got ast.Decl) bool {
 		g, ok := got.(*ast.LawDecl)
 		return ok && w.Name == g.Name && len(g.TParams) == 0 && !g.Predicate &&
 			slices.EqualFunc(w.Params, g.Params, sameParameter) && sameTerm(w.Requires, g.Requires) &&
+			slices.EqualFunc(w.RequiresClauses, g.RequiresClauses, sameTerm) &&
 			sameTerm(w.LHS, g.LHS) && sameTerm(w.RHS, g.RHS)
 	case *ast.ProofDecl:
 		// Authored tactics can use the full language. Compare their canonical
@@ -117,6 +119,9 @@ func sameTerm(want, got ast.Expr) bool {
 	case *ast.Ident:
 		g, ok := got.(*ast.Ident)
 		return ok && w.Name == g.Name
+	case *ast.Field:
+		g, ok := got.(*ast.Field)
+		return ok && w.Index == g.Index && w.Name == g.Name && sameTerm(w.X, g.X)
 	case *ast.BoolLit:
 		g, ok := got.(*ast.BoolLit)
 		return ok && w.Value == g.Value

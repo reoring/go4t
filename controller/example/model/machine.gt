@@ -1,0 +1,198 @@
+package model
+
+import "web"
+
+// One reconcile and at most one outstanding request. A restart forgets
+// local reads and replies, not a request already sent. There is no retry
+// from the payload: every new send needs another observation.
+type Request = {
+  action: web.Action,
+  target: Primary,
+  reason: Reason,
+  file: File,
+  deployment: Deployment
+}
+
+type Reply = NoReply | Conflict | Published | ChildStored | StoredAfterWithdrawal deriving Eq
+
+type State = {
+  world: World,
+  observed: Bool,
+  snapshot: World,
+  inFlight: Request,
+  reply: Reply
+}
+
+type Event = Observe | ReadStaleDatabase | Send | Accept | Deliver | LoseReply | Restart | UpdateSpec | WithdrawDatabase | ReplaceSecret | DriftConfig | ReplaceConfig | FinishRollout | Delete | Recreate
+
+func _empty() Request {
+  Request(web.Noop, Primary(false, V1, false), Empty, Missing, Absent)
+}
+
+func _idle(w World) State {
+  State(w, false, _start(), _empty(), NoReply)
+}
+
+func initial() State {
+  _idle(_start())
+}
+
+func _pending(r Request) Bool {
+  match r.action {
+    web.Noop => false
+    _ => true
+  }
+}
+
+func _observe(s State, snapshot World) State {
+  if s.observed || _pending(s.inFlight) || s.reply != NoReply {
+    s
+  } else {
+    s{observed: true, snapshot: snapshot}
+  }
+}
+
+// Retain only the preconditions and payload of the selected mutation.
+// The primary key on a child create denotes its owner, not a second CAS.
+func _request(w World) Request {
+  let d = _plan(w)
+  let r = _empty(){action: d.action, target: w.primary}
+  match d.action {
+    web.Noop => _empty()
+    web.Publish => r{reason: _reason(d)}
+    web.SyncConfigMap => r{file: w.config.file}
+    web.SyncDeployment => r{deployment: w.deployment}
+    web.SyncService => r
+    // Read actions here are an incomplete terminal observation; safe rejects it.
+    web.ReadDatabase | web.ReadSecret | web.ReadChildren => _empty()
+  }
+}
+
+type ConfigEvent = Create | Repair | Edit | Replace
+
+// Only the original edited ConfigMap is patchable. A same-name replacement
+// also has edited content, but a different UID/resourceVersion. There is
+// no second external edit of an already edited object in this graph.
+func _patch(c Config, byName Bool) Config {
+  if c.file == Edited && (byName || !c.foreign) {
+    c{file: Desired}
+  } else {
+    c
+  }
+}
+
+func _configStep(c Config, e ConfigEvent) Config {
+  match e {
+    | Create => if c.file == Missing {
+      c{file: Desired}
+    } else {
+      c
+    }
+    Repair => _patch(c, false)
+    | Edit => if c.file == Desired {
+      c{file: Edited}
+    } else {
+      c
+    }
+    Replace => Config(true, Edited)
+  }
+}
+
+func _storeChild(before World, after World) State {
+  let reply = if before == after {
+    Conflict
+  } else if before.database && before.secret {
+    ChildStored
+  } else {
+    StoredAfterWithdrawal
+  }
+  _idle(after){reply: reply}
+}
+
+// The only competing primary writes here are a single spec change, deletion
+// and recreation. Within one outstanding request the primary tuple therefore
+// distinguishes exactly the versions that can race a status patch.
+func _publish(w World, r Request) State {
+  if w.primary == r.target {
+    let status = Condition(r.target.generation, r.reason)
+    _idle(w{condition: status}){reply: Published}
+  } else {
+    _idle(w){reply: Conflict}
+  }
+}
+
+// Admission consults only the object being changed. In particular neither
+// withdrawal nor deletion recalls a previously submitted child mutation.
+func _accept(s State) State {
+  let w = s.world
+  let r = s.inFlight
+  match r.action {
+    web.Publish => _publish(w, r)
+    | web.SyncConfigMap => {
+      let change = if r.file == Missing { Create } else { Repair }
+      _storeChild(w, w{config: _configStep(w.config, change)})
+    }
+    | web.SyncDeployment => if w.deployment == r.deployment {
+      let image = if r.target.generation == V1 { StartingV1 } else { StartingV2 }
+      _storeChild(w, w{deployment: image})
+    } else {
+      _idle(w){reply: Conflict}
+    }
+    web.SyncService => _storeChild(w, w{service: true})
+    web.Noop | web.ReadDatabase | web.ReadSecret | web.ReadChildren => s
+  }
+}
+
+func _rollout(d Deployment) Deployment {
+  match d {
+    StartingV1 => RunningV1
+    StartingV2 => RunningV2
+    Absent | RunningV1 | RunningV2 => d
+  }
+}
+
+func step(s State, e Event) State {
+  let w = s.world
+  let p = w.primary
+  match e {
+    Observe => _observe(s, w)
+    // The cache can still show the original positive Database observation.
+    ReadStaleDatabase => _observe(s, w{database: true})
+    | Send => if s.observed {
+      _idle(w){inFlight: _request(s.snapshot)}
+    } else {
+      s
+    }
+    Accept => _accept(s)
+    // A delivered status response requeues even without a generation change.
+    | Deliver => if s.reply == Published {
+      _observe(_idle(w), w)
+    } else {
+      s{reply: NoReply}
+    }
+    LoseReply => s{reply: NoReply}
+    Restart => _idle(w){inFlight: s.inFlight}
+    | UpdateSpec => if !p.deleting && !p.replacement {
+      s{world: w{primary: p{generation: V2}}}
+    } else {
+      s
+    }
+    WithdrawDatabase => s{world: w{database: false}}
+    ReplaceSecret => s{world: w{secret: false}}
+    DriftConfig => s{world: w{config: _configStep(w.config, Edit)}}
+    ReplaceConfig => s{world: w{config: _configStep(w.config, Replace)}}
+    FinishRollout => s{world: w{deployment: _rollout(w.deployment)}}
+    | Delete => if p.replacement {
+      s
+    } else {
+      s{world: w{primary: p{deleting: true}}}
+    }
+    // One new UID, no reuse. Old children can outlive their owner; GC is
+    // outside this machine and the example has no finalizer.
+    | Recreate => if p.deleting {
+      s{world: w{primary: Primary(true, V1, false), condition: Condition(V1, Empty)}}
+    } else {
+      s
+    }
+  }
+}

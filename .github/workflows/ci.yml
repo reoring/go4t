@@ -94,11 +94,18 @@ jobs:
           go generate ./...
           git diff --exit-code -- .
           go test ./...
-      - name: Generate and test owned ConfigMap controllers
+      - name: Generate and test composed controllers
         if: matrix.go == 'stable'
         working-directory: controller
         run: |
-          go generate ./example
+          go generate ./example ./finalizer
+          git diff --exit-code -- finalizer/policy
+          go build -o "$RUNNER_TEMP/go4t" github.com/reoring/go4t/cmd/go4t
+          for model in example/model finalizer/model workflow/workflow.gt; do
+            "$RUNNER_TEMP/go4t" check "$model"
+            "$RUNNER_TEMP/go4t" explore "$model" --invariant safe
+          done
+          "$RUNNER_TEMP/go4t" test example/model
           go test ./...
       - name: Bootstrap self-hosted compiler
         run: bash selfhost/bootstrap.sh

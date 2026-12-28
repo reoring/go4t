@@ -1,4 +1,4 @@
-// Package api contains the example application's primary resources.
+// Package api contains the example application's namespaced resources.
 package api
 
 import (
@@ -13,6 +13,7 @@ var GroupVersion = schema.GroupVersion{Group: "example.go4t.dev", Version: "v1"}
 
 func AddToScheme(s *runtime.Scheme) error {
 	s.AddKnownTypes(GroupVersion, &Message{}, &MessageList{}, &Banner{}, &BannerList{})
+	s.AddKnownTypes(GroupVersion, &WebApplication{}, &WebApplicationList{}, &Database{}, &DatabaseList{})
 	metav1.AddToGroupVersion(s, GroupVersion)
 	return nil
 }

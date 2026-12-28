@@ -6,7 +6,7 @@
 | --- | --- |
 | `go4t check [--full-types] FILE.gt\|DIR...` | Load, type-check and verify laws/proofs; warnings do not fail; foreign ABI is not checked here. |
 | `go4t synth FILE.gt [-o FILE.gt]` | [Derive a finite function from its laws](#synthesize-a-decision) and check its proof. |
-| `go4t controller FILE.gt -o DIR` | [Generate an OwnedConfigMap reconciler](#generate-a-controller) for a typed Kubernetes API. |
+| `go4t controller FILE.gt -o DIR` | [Generate an OwnedConfigMap or WebApplication reconciler](#generate-a-controller) for a typed Kubernetes API. |
 | `go4t extract DIR --func NAME [-o NEW_FILE.gt]` | Extract a pure Go function and its local helpers. |
 | `go4t verify --against DIR FILE.gt\|DIR` | Compare executable return values on a finite domain or validate scalar Go via Z3. |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | Check reachable states, reporting a shortest violating event path. |
@@ -101,11 +101,36 @@ parameter. Arguments use the same forms. Guards may conjoin Boolean parameters
 or their negations. No imports, sampled proofs or calls inside calls.
 See [ADR 0037](adr/0037-finite-law-synthesis.md) for limits and proof scope.
 
+For several independent facts, a single **flat record** keeps the fields
+named even when their types are identical:
+
+```text
+package gate
+type Facts = { enabled: Bool, approved: Bool }
+synth func allow(f Facts) Bool
+law disabled(o Facts) requires !o.enabled { allow(o) == false }
+law active(o Facts) requires o.enabled { allow(o) == o.approved }
+```
+
+The exported Go API remains `Allow(f Facts) bool`. Record laws pass the
+entire binder to the target and may use a direct field as the result.
+Fields can be Boolean or local nullary enums; guards can only conjoin signed
+Boolean fields. Guards restrict a law, not the input domain. Removing `active`
+leaves two inputs unspecified. See [ADR 0040](adr/0040-finite-record-synthesis.md).
+
 ## Generate a controller
 
 The [controller example](../controller/example) supplies two namespaced Go
-APIs. From the repository root, run `cd controller && go generate ./example &&
-go test ./...`. In a consuming Go module, depend on both `github.com/reoring/go4t`
+APIs for OwnedConfigMap and a composed WebApplication. From the repository
+root, run the following before importing the generated packages:
+
+```sh
+cd controller
+go generate ./example ./finalizer
+go test ./...
+```
+
+In a consuming Go module, depend on both `github.com/reoring/go4t`
 and `github.com/reoring/go4t/controller` at compatible revisions. Run the CLI
 with that module's Go toolchain. For a `Message` type in `example.org/api/v1`,
 save this as `message.gt`:
@@ -130,6 +155,80 @@ key, but never adopts them. Do not run competing writers for a projection.
 `Pause` issues no mutation; it neither deletes the child nor cancels a request
 already sent. The [recipe](adr/0038-controller-recipes.md) proves the pure
 decision, not cache freshness, API acceptance or eventual garbage collection.
+
+### WebApplication: multiple children, one writer
+
+The [four laws](../controller/example/policies/web/policy.gt) decide when to
+pause, which unmet dependency to report, and when to maintain the application.
+`go4t controller` supplies the `Observation` type and `intent` signature.
+Do not add a second signature or send a controller input to `go4t synth`.
+From the `controller` module:
+
+```sh
+go run github.com/reoring/go4t/cmd/go4t controller example/policies/web/policy.gt -o example/web
+go run github.com/reoring/go4t/cmd/go4t check example/web/policy.gt
+```
+
+The four directives bind two namespaced Go types, three gating inputs, four
+workload fields and the primary's `Ready` condition. Both references require
+an exact name and UID. The Database must report `Ready=True` for its current
+generation. The Secret check uses live identity in the observed metadata, not
+credential contents. The policy may choose which unmet gate wins when both
+are missing; it cannot allow maintenance through either gate or permanently
+pause an eligible application.
+
+Register the generated reconciler with the existing manager. It observes the
+primary, dependencies and same-name children, then makes **at most one write**
+per pass. A changed non-ready condition goes first, then ConfigMap, Deployment
+and Service repair in order. `Ready=True` requires a subsequent observation of
+current projections and an available rollout. Consumers must check
+`observedGeneration`. Deletion bypasses dependency reads and relies on owner
+references and Kubernetes garbage collection, not an implicit finalizer.
+
+The application supplies schemes, CRDs with a status subresource, and scoped
+permissions: get/list/watch the primary, Database, Secrets and three child
+kinds; patch primary status; create/patch the children. Metadata-only watches
+do not reduce the authority of Secret RBAC. A name-based Secret mount does
+not pin a UID; a successful dependency read cannot fence an in-flight
+cross-object write. See [ADR 0039](adr/0039-controller-composition.md) for
+the ownership, wake-up, retry and cleanup contracts.
+
+### External cleanup and replay
+
+[Finalizer](../controller/finalizer/reconciler.go) is a separate, opt-in Go
+adapter. Its generated policy is included so consumer modules need no
+generation step to import it. Supply `Client`, `NewPrimary`, `Provider` and a read-only `Live`
+classifier. Its [example](../controller/finalizer/reconciler_test.go) binds
+a ConfigMap UID to an external registration. It persists the finalizer before
+submitting work and removes only its own entry after observing a durable
+`Closed` receipt. The deletion path neither waits for the Database nor requests
+a fresh grant. A DELETE acknowledgement alone is insufficient.
+
+The [local provider](../controller/workflow/store.go) stores the actual
+registration and its grant in a private directory on a filesystem supporting
+directory `flock`, atomic rename and `fsync`. All handles must share a
+nondecreasing receiver clock. Only the grant issuer calls `Authorize` or
+`Revoke`. `Apply` checks the operation key, epoch and exclusive deadline under
+the lock; `Close` permanently fences that key. This is a local example of
+receipt semantics, not a distributed lock for arbitrary external services.
+Use a new owner UID for a new operation.
+
+After generation, run these from `controller/` to check the models:
+
+```sh
+go build -o ./go4t-check github.com/reoring/go4t/cmd/go4t
+for model in example/model finalizer/model workflow/workflow.gt; do
+  ./go4t-check check "$model"
+  ./go4t-check explore "$model" --invariant safe
+done
+./go4t-check test example/model
+```
+
+For a negative control, `./go4t-check explore finalizer/model --invariant
+deadlockMutant > trace.json` finds a cleanup path blocked by a lost dependency.
+`./go4t-check explore finalizer/model --invariant safe --replay trace.json`
+checks the same events under the safe invariant. Expect `COUNTEREXAMPLE` and
+then `TESTED`, both nonzero. Exhaustion applies only to the finite model.
 
 ## Keep production code in Go
 

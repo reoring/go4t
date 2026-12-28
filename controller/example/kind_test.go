@@ -46,19 +46,26 @@ func kindConfig(t *testing.T) *rest.Config {
 	return cfg
 }
 
-func TestKindGarbageCollection(t *testing.T) {
-	cfg := kindConfig(t)
+func kindFixtures(t *testing.T, cfg *rest.Config, prefix string, crds ...*ext.CustomResourceDefinition) (client.Client, *corev1.Namespace) {
+	t.Helper()
 	s := scheme(t)
 	must(t, ext.AddToScheme(s))
 	c, err := client.New(cfg, client.Options{Scheme: s})
 	must(t, err)
-	crd := primaryCRD("Message", "suspended", "message")
-	createFixture(t, c, crd)
-	must(t, envtest.WaitForCRDs(cfg, []*ext.CustomResourceDefinition{crd}, envtest.CRDInstallOptions{
+	for _, crd := range crds {
+		createFixture(t, c, crd)
+	}
+	must(t, envtest.WaitForCRDs(cfg, crds, envtest.CRDInstallOptions{
 		PollInterval: 100 * time.Millisecond, MaxTime: 15 * time.Second,
 	}))
-	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "go4t-gc-"}}
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: prefix}}
 	createFixture(t, c, ns)
+	return c, ns
+}
+
+func TestKindGarbageCollection(t *testing.T) {
+	cfg := kindConfig(t)
+	c, ns := kindFixtures(t, cfg, "go4t-gc-", primaryCRD("Message", "suspended", "message"))
 	ctx := t.Context()
 	control := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, Name: "unrelated"}}
 	must(t, c.Create(ctx, control))

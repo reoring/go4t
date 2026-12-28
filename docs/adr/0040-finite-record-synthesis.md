@@ -1,16 +1,15 @@
 # ADR 0040: Synthesize a decision over a finite observation record
 
-Status: Proposed. Extends [0037](0037-finite-law-synthesis.md) for the
-[composed controller](0039-controller-composition.md). No syntax or CLI change
-is in effect yet.
+Status: Accepted (design). Extends [0037](0037-finite-law-synthesis.md) for the
+[composed controller](0039-controller-composition.md).
 
 ## Context and alternatives
 
 A call like `intent(false, true, false)` makes it easy to swap independent
 facts with identical types. The existing language already has records and
 field projections. The finite [analyzer](../../internal/synth/analyze.go)
-currently accepts only Bool and nullary enums; [operands and guards](../../internal/synth/analyze_laws.go)
-resolve simple names, and the [emitter](../../internal/synth/emit.go) splits
+originally accepted only Bool and nullary enums; [operands and guards](../../internal/synth/analyze_laws.go)
+resolved simple names, and the [emitter](../../internal/synth/emit.go) split
 parameters rather than fields.
 
 Do not generate a separate Boolean DSL, rewrite the user's laws into a second
@@ -22,7 +21,7 @@ concept belongs in this extension.
 ## First supported fragment
 
 The controller recipe supplies these declarations before synthesis. The
-application supplies the four [intent laws](0039-controller-composition.md#proposed-author-boundary).
+application supplies the four [intent laws](0039-controller-composition.md#author-boundary).
 
 ```text
 type Observation = { suspended: Bool, databaseReady: Bool, secretReady: Bool }
@@ -136,6 +135,10 @@ unique policy; the **recipe's** progress law, not synthesis, must reject it.
   above. Re-run the existing scalar and OwnedConfigMap examples unchanged.
   Measure output size and proof cost before considering larger products.
 
-These are acceptance criteria, not completed experiments. The existing
+[The CLI acceptance test](../../cmd/go4t/record_synthesis_test.go) generated
+and rechecked the source, called the compiled Go export on all eight rows,
+and rejected all three incomplete or conflicting variants without output.
+[The recipe tests](../../internal/recipe/web_test.go) also rejected a complete
+policy that pauses instead of progressing. The existing
 [proof limits](0033-proof-branch-fuel.md) and [trust boundary](../laws-trust.md)
 remain unchanged.
