@@ -1,6 +1,6 @@
 # ADR 0037: Synthesize a finite decision from its laws
 
-Status: Proposed. The syntax and command below are not implemented.
+Status: Accepted (design).
 
 ## Context
 
@@ -13,7 +13,7 @@ Today a [law](../../SPEC.md#65-laws-and-proofs) has no runtime representation.
 Keep that rule. Synthesis produces an ordinary function **before** normal law
 checking and Go generation. It is not a proof tactic.
 
-## Proposed interface
+## Interface
 
 ```text
 package publish
@@ -84,8 +84,9 @@ constraints. No integer samples masquerade as a complete type.
    type needs no arbitrary choice. Never infer a default or a priority.
 4. For a unique table, split on parameters in declaration order. Collapse
    identical subtrees and emit ordinary exhaustive `match` or `if` expressions.
-   Generate missing proofs by case analysis on law parameters, closing concrete
-   cases by `refl` and impossible ones by checked `absurd` ([0018](0018-tactics-absurd-and-case-analysis.md)).
+   Generate missing proofs by [case analysis](0018-tactics-absurd-and-case-analysis.md)
+   on parameters not already fixed by the guards. Close concrete cases by
+   `refl`; no contradictory branch is needed for a guard-pinned Boolean.
    Do not silently replace an author's proof, weaken a guard or add axioms.
 5. Reparse and type-check the emitted file. Require a one-to-one match to the
    original signatures and law statements, including guards, modulo formatting
@@ -156,8 +157,9 @@ not evidence of conflict or ambiguity. No fallback to sampling.
 
 ## Acceptance and cost
 
-These are expected results, not measurements. The example has eight rows,
-thirteen ground equations and one positive row. Remove `readyPublishes`:
+`TestAnalyzePublication` counts eight rows, thirteen ground equations and
+one positive row. `TestSynthesisPublishedGo` checks all eight through the
+generated Go export. Remove `readyPublishes`:
 `(true, false, true)` must admit both results. Instead add a law demanding
 `true` for `(true, true, true)`: report the conflict with revocation. Do both:
 the conflict wins. Reorder laws without changing the decision.
@@ -170,5 +172,10 @@ reject their mutant. Recheck emitted source with `go4t check`, then call the
 Go export on every input against an independent expected table.
 
 The table costs one slot per input, exponential in the number of Boolean
-parameters. Record row count, instantiations, generated nodes and proof work
-on both the publishing and controller examples before setting default budgets.
+parameters. In the publishing example the generated body needs three binary
+splits and the four proofs have thirteen concrete leaves in total. Each
+controller specialization synthesizes just two input rows from two closed
+laws (one decision split and two `refl` leaves). The five-way observation
+split belongs to the reusable recipe and does not multiply synthesis work.
+`TestEmitExpandedNodeLimit` shows why the expression size alone cannot bound
+the cost of printing a proof.

@@ -178,6 +178,11 @@ go4t run publish.gt
 - `canPublish` can only use the values it's given. Printing the answer is the job of `main`, which returns `IO[Unit]`.
 - Proved laws add no runtime code. You can [call a single generated function from Go](examples/go-decision-template).
 
+If you only have laws, [synthesize a finite decision](docs/cli.md#synthesize-a-decision)
+with `go4t synth`. It reports an input if two answers are still possible.
+For Kubernetes, [generate a reconciler](docs/cli.md#generate-a-controller) from
+two intent laws and a binding to your Go API.
+
 ## When is a test enough?
 
 With three booleans, it's easy to test all eight combinations in Go. Now

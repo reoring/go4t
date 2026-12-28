@@ -127,7 +127,23 @@ func LoadFiles(files []*ast.File, directory string, options ...Options) ([]*ast.
 	return l.order, nil
 }
 
+// LoadStandalone checks an import-free entry against the embedded prelude.
+// A synthesized program cannot depend on the caller's directory or GO4T_PATH.
+func LoadStandalone(file *ast.File) ([]*ast.Module, error) {
+	if len(file.Imports) != 0 {
+		imp := file.Imports[0]
+		return nil, &Error{File: file.Name, Pos: imp.Pos, End: imp.End, Msg: "standalone source cannot import packages"}
+	}
+	l := loader{embeddedOnly: true, seen: make(map[string]*ast.Module)}
+	if _, err := l.importModule("std/prelude", ""); err != nil {
+		return nil, err
+	}
+	entry := &ast.Module{Path: file.Package, Name: file.Package, Files: []*ast.File{file}}
+	return append(l.order, entry), nil
+}
+
 type loader struct {
+	embeddedOnly bool
 	base         string
 	projectRoot  string
 	goBinder     GoBinder
@@ -311,6 +327,9 @@ func (l *loader) importModule(importPath, from string) (*ast.Module, error) {
 	return nil, fmt.Errorf("module %q not found", importPath)
 }
 func (l *loader) resolveDirectory(importPath, from string) (string, error) {
+	if l.embeddedOnly {
+		return "", nil
+	}
 	root, manifest, err := FindRoot(from)
 	if err != nil {
 		return "", err

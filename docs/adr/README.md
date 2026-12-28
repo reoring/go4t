@@ -45,8 +45,8 @@ ADRs written in Japanese carry an English summary.
 | [0034](0034-direct-go.md) | Check annotated Go decisions and compare revisions without production dependencies | Accepted |
 | [0035](0035-freshness.md) | Check signed observations across environmental interference | Accepted |
 | [0036](0036-verification-boundaries.md) | Separate evidence, analysis and executable verification | Accepted |
-| [0037](0037-finite-law-synthesis.md) | Synthesize a finite decision from its laws and check the emitted program | Proposed |
-| [0038](0038-controller-recipes.md) | Generate a reconciler from a reusable controller recipe and local laws | Proposed |
+| [0037](0037-finite-law-synthesis.md) | Synthesize a finite decision from its laws and check the emitted program | Accepted |
+| [0038](0038-controller-recipes.md) | Generate a reconciler from a reusable controller recipe and local laws | Accepted |
 
 The [standard-library law reach report](../laws-std-reach.md) is a generated
 snapshot maintained by `laws/taint_reach_test.go`, not a decision record.

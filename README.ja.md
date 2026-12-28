@@ -167,6 +167,10 @@ go4t run publish.gt
 - `canPublish` は渡された値だけで判断します。画面への出力は `IO[Unit]` を返す `main` が担当します。
 - 証明した法則は生成する Go コードには含まれません。[Go から関数を一つだけ呼ぶ例](examples/go-decision-template)もあります。
 
+実装がまだなければ、`go4t synth` で[法則から有限型の関数を生成](docs/cli.ja.md#法則から実装を生成する)できます。
+答えが一つに決まらないときは、その入力を表示します。Kubernetes 向けには、法則 2 本と
+Go のフィールド指定から [ConfigMap を管理する Reconciler](controller/example) を生成できます。
+
 ## テストとどう使い分けるか
 
 今回のように入力が `bool` 3 つなら、Go のテストで全 8 通りを試すのも簡単です。

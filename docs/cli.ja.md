@@ -5,6 +5,8 @@
 | コマンド | 目的 |
 | --- | --- |
 | `go4t check [--full-types] FILE.gt\|DIR...` | 読み込み・型検査・法則と証明の検証。warning では失敗しない。foreign ABI はここでは検査しない。 |
+| `go4t synth FILE.gt [-o FILE.gt]` | [有限型の法則から関数と証明を生成](#法則から実装を生成する)し、検査。 |
+| `go4t controller FILE.gt -o DIR` | [ConfigMap を管理する Reconciler](../controller/example) を生成。 |
 | `go4t analyze ./...` | Go の各関数を抽出できるか調査。証明ではない。 |
 | `go4t check ./...` | `//go4t:verify` の付いた Go 関数を抽出し、各パッケージの法則を検査。[例](../examples/direct-go/check.gt) |
 | `go4t verify --base REV [--head REV]` | 変更した Go 関数を版間で比較。`--head` 省略時は作業ツリー。 |
@@ -56,6 +58,30 @@ Go のビルド診断は stderr に出力し、失敗時は非ゼロで終了し
 
 終了コード:通常の IO エラーは 1、捕捉されない action panic は 2。プログラム内での回復は
 `io.tryIO(action) : IO[Result[io.IoError, A]]`。
+
+## 法則から実装を生成する
+
+次の内容を `gate.gt` に保存し、`go4t synth gate.gt -o generated/gate.gt` を実行します。
+出力は通常の go4t なので、`go4t check generated/gate.gt` で再検証できます。
+
+```text
+package gate
+synth func allow(ready Bool, approved Bool) Bool
+law notReady(a Bool) { allow(false, a) == false }
+law notApproved(r Bool) { allow(r, false) == false }
+law proceed() { allow(true, true) == true }
+```
+
+`proceed` を消すと、`true, true` の結果を決められず `UNDERSPECIFIED` になります。
+法則同士の矛盾は `CONFLICT`、対象外は `UNSUPPORTED`、探索上限や証明の失敗は `UNKNOWN` です。
+成功時だけ出力を置き換えます。失敗時は古い出力を使わず、処理を止めてください。
+[対象範囲](cli.md#synthesize-a-decision) は `Bool` と引数なしの列挙型です。
+
+Kubernetes では `cd controller && go generate ./example && go test ./...` で
+異なる 2 つの API から生成できます。利用者は型・フィールド・データキーの対応と、
+`Maintain` または `Pause` を返す法則を書きます。生成した `Reconciler` を既存の
+Manager に登録します。`Pause` は子を削除せず、送信済みの処理を取り消しません。
+[権限・登録・証明の範囲](cli.md#generate-a-controller) も参照してください。
 
 ## 観測した事実の有効期間
 

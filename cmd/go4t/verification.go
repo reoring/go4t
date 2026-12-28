@@ -33,6 +33,8 @@ func runVerification(command string, args []string) error {
 		args = append(slices.Clip(args[1:]), args[0])
 	}
 	switch command {
+	case "synth", "controller":
+		return runSynthesis(flags, args)
 	case "extract":
 		return runExtract(flags, args)
 	case "verify":

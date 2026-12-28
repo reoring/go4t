@@ -841,6 +841,11 @@ func negativePattern(pat ast.Pattern) bool {
 }
 
 func (p *printer) multilineArm(a ast.Arm) bool {
+	// A nested match always opens a new line. Rendering it to measure its
+	// height would visit every branch twice at every level of a decision tree.
+	if _, ok := a.Body.(*ast.Match); ok {
+		return true
+	}
 	q := &printer{indent: p.indent, col: p.col, comments: p.comments}
 	q.arm(a)
 	return strings.Contains(q.b.String(), "\n")

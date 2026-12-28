@@ -1,0 +1,11 @@
+package message
+
+//go4t:owned-config-map github.com/reoring/go4t/controller/example/api.Message Spec.Suspended Spec.Message message
+
+law maintain() {
+  intent(false) == Maintain
+}
+
+law suspend() {
+  intent(true) == Pause
+}

@@ -1,7 +1,6 @@
 # ADR 0038: Generate a reconciler from a reusable controller recipe and local laws
 
-Status: Proposed. Depends on [finite law synthesis](0037-finite-law-synthesis.md).
-No controller generator or Kubernetes library is shipped by this ADR.
+Status: Accepted (design). Depends on [finite law synthesis](0037-finite-law-synthesis.md).
 
 ## Context
 
@@ -17,7 +16,7 @@ separates observation, a generated Go decision and one action. The
 also shows the actual `controller-runtime` entry points. Both require authored
 logic. Reuse these boundaries, not their application-specific defaults.
 
-## Proposed author experience
+## Author experience
 
 Start with one opt-in recipe, `OwnedConfigMap`. A project already has a
 namespaced `Message` API and a manager. Its author binds these typed fields
@@ -172,10 +171,24 @@ necessarily a suspension flag. The key and namespace of the child are fixed.
    collection separately on a cluster running the garbage collector; an API
    server alone cannot demonstrate it.
 4. Instantiate a second API with different local policy without copying the
-   loop or changing the compiler. Record handwritten bindings, laws, proof
-   scripts, custom Go, operations on the steady path and failures caught.
-   No measurements yet. If the common part is only registration boilerplate,
-   keep the [ordinary decision template](../../examples/go-decision-template/README.md).
+   loop or changing the compiler. If the common part is only registration
+   boilerplate, keep the [ordinary decision template](../../examples/go-decision-template/README.md).
+
+## Observed consequences
+
+[Message](../../controller/example/policies/message/policy.gt) and
+[Banner](../../controller/example/policies/other/policy.gt) each use one binding,
+two laws, no handwritten proof and no application-specific reconcile code.
+They interpret opposite Boolean values as `Maintain`. The Go export tests
+cover all twenty decisions; a current Message takes two client reads and no
+writes. These counts are client calls, not HTTP requests.
+
+The [API-server tests](../../controller/example/envtest_test.go) passed with
+envtest 1.37, including separate stale-version and UID rejection, watch-driven
+recovery after a foreign occupant disappeared, drift repair and quiescence.
+The [garbage-collection test](../../controller/example/kind_test.go) passed
+on Kind with Kubernetes 1.36.1: deleting the paused primary collected its
+child without a running reconciler and left an unrelated ConfigMap intact.
 
 ## Alternatives and extension boundary
 

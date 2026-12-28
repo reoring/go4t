@@ -126,6 +126,17 @@ func (l *Loader) Preload(paths []string) error {
 	return err
 }
 
+// Import implements types.Importer for checking generated Go against the same
+// export data as its bindings, without constructing foreign function adapters.
+func (l *Loader) Import(path string) (*types.Package, error) {
+	if _, known := l.dependencies[path]; !known {
+		if err := l.Preload([]string{path}); err != nil {
+			return nil, err
+		}
+	}
+	return l.importer.Import(path)
+}
+
 // Load resolves a package using the active Go toolchain, module replacements,
 // build constraints and export data. Only the standard library is required.
 func (l *Loader) Load(path string) (*Package, error) {

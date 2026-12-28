@@ -52,6 +52,10 @@ func TestLoaderPreload(t *testing.T) {
 		if pkg.Path != path || len(pkg.Functions) == 0 {
 			t.Fatalf("incomplete package %s: %#v", path, pkg)
 		}
+		typed, err := loader.Import(path)
+		if err != nil || typed != pkg.goPackage {
+			t.Fatalf("generated bindings and type checker disagree on %s: %v", path, err)
+		}
 	}
 	if err := loader.Preload(paths); err != nil {
 		t.Fatalf("preloading known packages invoked Go again: %v", err)

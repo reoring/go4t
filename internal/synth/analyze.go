@@ -1,0 +1,280 @@
+package synth
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/reoring/go4t/ast"
+	"github.com/reoring/go4t/parser"
+	"github.com/reoring/go4t/types"
+)
+
+// Analyze resolves the finite fragment without giving the missing function a
+// body. Only Emit may submit a completed program to the ordinary compiler.
+func Analyze(source string) (*Table, error) {
+	a, err := resolveContract(source)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.solve(); err != nil {
+		return nil, err
+	}
+	return a.Table, nil
+}
+
+type analysis struct {
+	*Table
+	constructors map[string]operand
+	result       []string
+	rows         int
+	instances    int
+	equations    []equation
+}
+
+func analysisError(n ast.Node, format string, args ...any) *types.Error {
+	return &types.Error{Pos: n.GetPos(), End: n.GetEnd(), Msg: fmt.Sprintf(format, args...)}
+}
+
+// Resolve all declarations and preflight both products before allocating any
+// rows. In particular a conflict in a prefix cannot mask a later budget error.
+func resolveContract(source string) (*analysis, error) {
+	file, err := parser.ParseSynth(source)
+	if err != nil {
+		return nil, err
+	}
+	if len(file.Imports) != 0 {
+		return nil, analysisError(&file.Imports[0], "UNSUPPORTED: synthesis does not allow imports")
+	}
+	a := &analysis{
+		Table:        &Table{File: file, Domains: map[string][]string{"Bool": {"false", "true"}}},
+		constructors: make(map[string]operand),
+	}
+	laws := make(map[string]*ast.LawDecl)
+	proofs := make(map[string]bool)
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.TypeDecl:
+			if err := a.enum(d, laws); err != nil {
+				return nil, err
+			}
+		case *ast.FuncDecl:
+			if d.Body != nil || d.Extern != nil {
+				return nil, analysisError(d, "UNSUPPORTED: other functions are not allowed in synthesis")
+			}
+			if a.Target != nil || len(d.TParams) != 0 {
+				return nil, analysisError(d, "UNSUPPORTED: expected exactly one monomorphic synth func")
+			}
+			if err := valueName(d, d.Name); err != nil {
+				return nil, err
+			}
+			if d.Name == "main" {
+				return nil, analysisError(d, "main must have type func() IO[Unit]")
+			}
+			if laws[d.Name] != nil || a.constructors[d.Name].typ != "" {
+				return nil, analysisError(d, "duplicate declaration %s", d.Name)
+			}
+			a.Target = d
+		case *ast.LawDecl:
+			if len(d.TParams) != 0 {
+				return nil, analysisError(d, "UNSUPPORTED: synthesis laws must be monomorphic")
+			}
+			if reserved(d.Name) {
+				return nil, analysisError(d, "identifier %q uses reserved prefix", d.Name)
+			}
+			if laws[d.Name] != nil {
+				return nil, analysisError(d, "duplicate law %s", d.Name)
+			}
+			if a.Target != nil && d.Name == a.Target.Name || a.constructors[d.Name].typ != "" {
+				return nil, analysisError(d, "duplicate declaration %s", d.Name)
+			}
+			laws[d.Name] = d
+		case *ast.ProofDecl:
+			if proofs[d.Name] {
+				return nil, analysisError(d, "duplicate proof %s", d.Name)
+			}
+			proofs[d.Name] = true
+		default:
+			return nil, analysisError(d, "UNSUPPORTED: expected a local enum, synth func, law or proof")
+		}
+	}
+	if a.Target == nil {
+		return nil, &types.Error{Pos: file.PackagePos, End: file.PackageEnd, Msg: "expected one synth func signature"}
+	}
+	if len(laws) == 0 {
+		return nil, analysisError(a.Target, "synthesis requires at least one law")
+	}
+	_, a.rows, err = a.parameters(a.Target.Params, maxRows, "input row")
+	if err != nil {
+		return nil, err
+	}
+	resultType, err := a.finiteType(a.Target.Ret)
+	if err != nil {
+		return nil, err
+	}
+	a.result = a.Domains[resultType]
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.LawDecl:
+			if err := a.equation(d, resultType); err != nil {
+				return nil, err
+			}
+		case *ast.ProofDecl:
+			if err := resolveProof(d, laws[d.Name]); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return a, nil
+}
+
+// Explicit proofs are preserved for checking against the completed body.
+// Sampled laws, even under a nested tactic, cannot supply proof evidence.
+func resolveProof(d *ast.ProofDecl, law *ast.LawDecl) error {
+	if law == nil {
+		return analysisError(d, "proof %s has no law %s", d.Name, d.Name)
+	}
+	if len(d.Params) != len(law.Params) {
+		return analysisError(d, "proof %s: want %d parameters, got %d", d.Name, len(law.Params), len(d.Params))
+	}
+	if !d.Inline {
+		if _, err := bindNames(d.Params); err != nil {
+			return err
+		}
+	}
+	var err error
+	ast.Walk(d.Body, func(n ast.Node) {
+		if _, sampled := n.(*ast.TSample); sampled && err == nil {
+			err = analysisError(n, "UNSUPPORTED: sample(N) is not a checked proof")
+		}
+	})
+	return err
+}
+
+func reserved(name string) bool {
+	return strings.HasPrefix(name, "dict_") || strings.HasPrefix(name, "ext_")
+}
+
+func valueName(n ast.Node, name string) error {
+	if reserved(name) {
+		return analysisError(n, "identifier %q uses reserved prefix", name)
+	}
+	first, _ := utf8.DecodeRuneInString(name)
+	if first != '_' && !unicode.IsLower(first) {
+		return analysisError(n, "value name must start with a lower-case letter")
+	}
+	return nil
+}
+
+func builtinType(name string) bool {
+	switch name {
+	case "Bool", "Int", "Float", "String", "GoError", "IO", "Map", "Set", "Array", "Fiber", "Ref", "MutMap", "Chan", "RecvChan", "SendChan":
+		return true
+	}
+	if suffix, ok := strings.CutPrefix(name, "Tuple"); ok {
+		n, err := strconv.Atoi(suffix)
+		return err == nil && n >= 2 && strconv.Itoa(n) == suffix
+	}
+	return false
+}
+
+func (a *analysis) enum(d *ast.TypeDecl, laws map[string]*ast.LawDecl) error {
+	if len(d.TParams) != 0 || len(d.Ctors) == 0 {
+		return analysisError(d, "UNSUPPORTED: expected a nonempty monomorphic enum")
+	}
+	if builtinType(d.Name) || a.Domains[d.Name] != nil {
+		return analysisError(d, "duplicate declaration %s", d.Name)
+	}
+	first, _ := utf8.DecodeRuneInString(strings.TrimLeft(d.Name, "_"))
+	if !unicode.IsUpper(first) {
+		return analysisError(d, "type name must be capitalised")
+	}
+	// Without imports or custom instances these are the only classes
+	// derivable for a type with no type parameters (SPEC §7.2).
+	derived := make(map[string]bool)
+	for _, class := range d.Deriving {
+		switch class {
+		case "Eq", "Ord", "Debug", "Show":
+		default:
+			return analysisError(d, "cannot derive %s for local enum %s", class, d.Name)
+		}
+		if derived[class] {
+			return analysisError(d, "duplicate deriving class %s for %s", class, d.Name)
+		}
+		derived[class] = true
+	}
+	if derived["Ord"] && !derived["Eq"] {
+		return analysisError(d, "deriving Ord for %s requires an Eq instance", d.Name)
+	}
+	values := make([]string, len(d.Ctors))
+	for i := range d.Ctors {
+		c := &d.Ctors[i]
+		if len(c.Fields) != 0 {
+			return analysisError(c, "UNSUPPORTED: enum constructor %s must be nullary", c.Name)
+		}
+		first, _ := utf8.DecodeRuneInString(strings.TrimLeft(c.Name, "_"))
+		if !unicode.IsUpper(first) {
+			return analysisError(c, "constructor name must be capitalised")
+		}
+		if a.constructors[c.Name].typ != "" || laws[c.Name] != nil || a.Target != nil && c.Name == a.Target.Name {
+			return analysisError(c, "duplicate declaration %s", c.Name)
+		}
+		values[i] = c.Name
+		a.constructors[c.Name] = operand{typ: d.Name, width: len(values), literal: i}
+	}
+	a.Domains[d.Name] = values
+	return nil
+}
+
+func (a *analysis) finiteType(t ast.Type) (string, error) {
+	n, ok := t.(*ast.TypeName)
+	if !ok || len(n.Args) != 0 {
+		return "", analysisError(t, "UNSUPPORTED: expected Bool or a local enum")
+	}
+	if a.Domains[n.Name] != nil {
+		return n.Name, nil
+	}
+	if builtinType(n.Name) || n.Name == "Ordering" || n.Name == "Unit" {
+		return "", analysisError(t, "UNSUPPORTED: type %s is not Bool or a local enum", n.Name)
+	}
+	return "", analysisError(t, "unknown type %s", n.Name)
+}
+
+func bindNames(params []ast.Param) (map[string]operand, error) {
+	scope := make(map[string]operand, len(params))
+	for i := range params {
+		p := &params[i]
+		if err := valueName(p, p.Name); err != nil {
+			return nil, err
+		}
+		if _, ok := scope[p.Name]; ok {
+			return nil, analysisError(p, "duplicate parameter %s", p.Name)
+		}
+		scope[p.Name] = operand{}
+	}
+	return scope, nil
+}
+
+func (a *analysis) parameters(params []ast.Param, limit int, stage string) (map[string]operand, int, error) {
+	scope, err := bindNames(params)
+	if err != nil {
+		return nil, 0, err
+	}
+	count := 1
+	for i := len(params) - 1; i >= 0; i-- {
+		p := &params[i]
+		typ, err := a.finiteType(p.Type)
+		if err != nil {
+			return nil, 0, err
+		}
+		width := len(a.Domains[typ])
+		if count > limit/width {
+			return nil, 0, analysisError(p, "UNKNOWN: %s limit exceeded (%d)", stage, limit)
+		}
+		scope[p.Name] = operand{typ: typ, width: width, stride: count}
+		count *= width
+	}
+	return scope, count, nil
+}

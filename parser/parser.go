@@ -15,6 +15,7 @@
 //	Ctor     := Ident [ '(' [ Type { ',' Type } ] ')' | '{' NamedType { ',' NamedType } [ ',' ] '}' ]
 //	NamedType := Ident ':' Type // records need at least one field; no positional/named mixing
 //	Func     := 'func' Ident [ TParams ] '(' Params ')' Type Block
+//	Synth    := 'synth' 'func' Ident [ TParams ] '(' Params ')' Type  // ParseSynth only
 //	Extern   := 'extern' 'func' Ident [ TParams ] '(' Params ')' Type '=' String '.' Ident
 //	Law      := 'law' Ident '(' Params ')' '{' Expr '==' Expr '}'
 //	          // parse a single expression with a top-level ==, then retain its operands;
@@ -85,7 +86,18 @@ type Parser struct {
 	source string // retained for capture-free placeholder names, including interpolation source
 }
 
-func Parse(src string) (f *ast.File, err error) {
+func Parse(src string) (*ast.File, error) {
+	return parseFile(src, false)
+}
+
+// ParseSynth additionally accepts top-level synth func signatures. Only this
+// mode can return a FuncDecl with neither Body nor Extern; the result is input
+// to synthesis, not to ordinary type checking or code generation.
+func ParseSynth(src string) (*ast.File, error) {
+	return parseFile(src, true)
+}
+
+func parseFile(src string, allowSynth bool) (f *ast.File, err error) {
 	l := lexer.New(src)
 	toks, err := l.All()
 	if err != nil {
@@ -93,7 +105,7 @@ func Parse(src string) (f *ast.File, err error) {
 	}
 	p := &Parser{toks: toks, source: src}
 	defer recoverParseError(&err)
-	f = p.file()
+	f = p.file(allowSynth)
 	f.Source = src
 	f.Comments = l.Comments
 	return f, nil
@@ -222,7 +234,7 @@ func (p *Parser) acceptP(text string) bool {
 
 // ---- declarations ----
 
-func (p *Parser) file() *ast.File {
+func (p *Parser) file(allowSynth bool) *ast.File {
 	p.skipSemis()
 	pos := p.expectK("package").Pos
 	f := &ast.File{Package: p.ident(), PackagePos: pos, PackageEnd: p.end()}
@@ -241,7 +253,7 @@ func (p *Parser) file() *ast.File {
 		p.skipSemis()
 	}
 	for p.tok().Kind != lexer.EOF {
-		decl := p.decl()
+		decl := p.decl(allowSynth)
 		f.Decls = append(f.Decls, decl)
 		p.skipSemis()
 		if law, ok := decl.(*ast.LawDecl); ok && p.isK("proof") {
@@ -265,9 +277,21 @@ func (p *Parser) file() *ast.File {
 	return f
 }
 
-func (p *Parser) decl() (decl ast.Decl) {
+func (p *Parser) decl(allowSynth bool) (decl ast.Decl) {
 	defer func() { p.finish(decl) }()
 	t := p.tok()
+	if p.is(lexer.Ident, "synth") && p.toks[p.i+1].Kind == lexer.Keyword && p.toks[p.i+1].Text == "func" {
+		if !allowSynth {
+			p.fail(t.Pos, "unresolved synth func; run go4t synth first")
+		}
+		p.next()
+		d := p.funcSignature()
+		d.Pos = t.Pos
+		if p.isP("{") {
+			p.fail(p.pos(), "synth func must not have a body")
+		}
+		return d
+	}
 	if t.Kind != lexer.Keyword {
 		p.fail(t.Pos, "expected declaration, found %s", t)
 	}
@@ -562,13 +586,18 @@ func (p *Parser) typeDecl() ast.Decl {
 	return d
 }
 
-func (p *Parser) funcDecl(extern bool) (decl ast.Decl) {
-	defer func() { p.finish(decl) }()
+func (p *Parser) funcSignature() *ast.FuncDecl {
 	pos := p.expectK("func").Pos
 	d := &ast.FuncDecl{Pos: pos, Name: p.ident()}
 	d.TParams = p.tparams()
 	d.Params = p.params()
 	d.Ret = p.typ()
+	return d
+}
+
+func (p *Parser) funcDecl(extern bool) (decl ast.Decl) {
+	defer func() { p.finish(decl) }()
+	d := p.funcSignature()
 	if extern {
 		p.expectP("=")
 		t := p.tok()

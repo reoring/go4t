@@ -1,0 +1,11 @@
+package other
+
+//go4t:owned-config-map github.com/reoring/go4t/controller/example/api.Banner Spec.Enabled Spec.Text banner
+
+law disabled() {
+  intent(false) == Pause
+}
+
+law enabled() {
+  intent(true) == Maintain
+}

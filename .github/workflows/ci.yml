@@ -94,6 +94,12 @@ jobs:
           go generate ./...
           git diff --exit-code -- .
           go test ./...
+      - name: Generate and test owned ConfigMap controllers
+        if: matrix.go == 'stable'
+        working-directory: controller
+        run: |
+          go generate ./example
+          go test ./...
       - name: Bootstrap self-hosted compiler
         run: bash selfhost/bootstrap.sh
   fuzz:

@@ -5,6 +5,8 @@
 | Command | Purpose |
 | --- | --- |
 | `go4t check [--full-types] FILE.gt\|DIR...` | Load, type-check and verify laws/proofs; warnings do not fail; foreign ABI is not checked here. |
+| `go4t synth FILE.gt [-o FILE.gt]` | [Derive a finite function from its laws](#synthesize-a-decision) and check its proof. |
+| `go4t controller FILE.gt -o DIR` | [Generate an OwnedConfigMap reconciler](#generate-a-controller) for a typed Kubernetes API. |
 | `go4t extract DIR --func NAME [-o NEW_FILE.gt]` | Extract a pure Go function and its local helpers. |
 | `go4t verify --against DIR FILE.gt\|DIR` | Compare executable return values on a finite domain or validate scalar Go via Z3. |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | Check reachable states, reporting a shortest violating event path. |
@@ -19,7 +21,7 @@
 | `go4t init <module-path>` / `go4t get <path>@<version>` | Project and dependency management. |
 | `go4t lsp` | Stdio language server (diagnostics, hover, definition, symbols). |
 
-`check` verifies proofs; `freshness` also uses the law checker for its policy.
+`check`, `synth` and `controller` verify proofs; `freshness` also uses the law checker for its policy.
 `build`, `run`, `test` and `eval` omit laws/proofs
 from generated code but still require their source to parse and type-check.
 
@@ -63,6 +65,71 @@ Checking and building can have separate entries because their shim import paths
 differ. Missing or unparsable entries are regenerated, and cache write failures
 do not prevent compilation. `GO4T_TRACE=1` reports per-package cache hits,
 misses, disabled caching, and cache errors on stderr.
+
+## Synthesize a decision
+
+Save as `gate.gt`. The two rules overlap when neither flag is set. They agree,
+so their order does not matter.
+
+```text
+package gate
+synth func allow(ready Bool, approved Bool) Bool
+law notReady(a Bool) { allow(false, a) == false }
+law notApproved(r Bool) { allow(r, false) == false }
+law proceed() { allow(true, true) == true }
+```
+
+```sh
+go4t synth gate.gt -o generated/gate.gt
+go4t check generated/gate.gt
+go4t build --emit-go core --package gate generated/gate.gt
+```
+
+The output is ordinary go4t, including the original laws and checked proofs.
+Without `-o`, stdout contains only that source. Success (`SYNTHESIZED`) and
+diagnostics go to stderr. Use a separate file: `-o` atomically replaces the
+destination on success. Stop on nonzero exit; an older output may still exist.
+
+Remove `proceed` and `UNDERSPECIFIED` identifies the input where either answer
+works. Require `allow(false, true) == true` instead and `CONFLICT` identifies
+incompatible rules. `UNSUPPORTED` means the input is outside the fragment;
+`UNKNOWN` includes exhausted limits and failed proofs, not evidence of conflict.
+
+Use one signature per file, with `Bool` or local enums without payloads.
+Each law must equate one direct target call to a literal, constructor or
+parameter. Arguments use the same forms. Guards may conjoin Boolean parameters
+or their negations. No imports, sampled proofs or calls inside calls.
+See [ADR 0037](adr/0037-finite-law-synthesis.md) for limits and proof scope.
+
+## Generate a controller
+
+The [controller example](../controller/example) supplies two namespaced Go
+APIs. From the repository root, run `cd controller && go generate ./example &&
+go test ./...`. In a consuming Go module, depend on both `github.com/reoring/go4t`
+and `github.com/reoring/go4t/controller` at compatible revisions. Run the CLI
+with that module's Go toolchain. For a `Message` type in `example.org/api/v1`,
+save this as `message.gt`:
+
+```text
+package message
+//go4t:owned-config-map example.org/api/v1.Message Spec.Suspended Spec.Message message
+law maintain() { intent(false) == Maintain }
+law suspend() { intent(true) == Pause }
+```
+
+`go4t controller message.gt -o generated/message` resolves the two exported,
+non-optional Go field paths (`bool`, `string`) in the current module and
+checks the composed `policy.gt` and Go package. Use a dedicated output directory.
+Register the primary and core types in your manager's scheme and call
+`(&message.Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr)`.
+The manager needs read/watch access to the primary and ConfigMaps and create
+and patch access to ConfigMaps. It watches even foreign occupants at the same
+key, but never adopts them. Do not run competing writers for a projection.
+
+`Maintain` creates a same-name owned ConfigMap or repairs only `data["message"]`.
+`Pause` issues no mutation; it neither deletes the child nor cancels a request
+already sent. The [recipe](adr/0038-controller-recipes.md) proves the pure
+decision, not cache freshness, API acceptance or eventual garbage collection.
 
 ## Keep production code in Go
 
