@@ -34,7 +34,7 @@ law unconfirmed(r Bool, v Bool) { canPublish(r, v, false) == false }
 law publishWhenReady() { canPublish(true, false, true) == true }
 ```
 
-From a checkout of `v0.5.0` with Go 1.22 or newer:
+From a checkout of `v0.6.0` with Go 1.22 or newer:
 
 ```sh
 go build -o ./go4t ./cmd/go4t
@@ -84,7 +84,11 @@ and still produce the wrong replacement for your application.
 `go4t synth --against` compares the generated function with the original
 on the inputs you specify. It keeps private Go types, adds no go4t runtime
 dependency and leaves your source untouched. [Try the one-line mistake](docs/law-first.md#catch-a-wrong-law)
-or [see the v0.5.0 release notes](https://github.com/reoring/go4t/releases/tag/v0.5.0).
+or [see the v0.6.0 release notes](https://github.com/reoring/go4t/releases/tag/v0.6.0).
+
+[Verification contracts](docs/cli.md#verification-contracts) check what the
+Go inputs preserve, report external assumptions separately, and let you
+replay a model failure against a Go test fixture.
 
 ## Four laws, one Kubernetes reconciler
 
@@ -175,7 +179,7 @@ See [Laws: scope and limits](docs/laws.md) for more examples and
 ## Use go4t in your own Go project
 
 ```sh
-go install github.com/reoring/go4t/cmd/go4t@v0.5.0
+go install github.com/reoring/go4t/cmd/go4t@v0.6.0
 ```
 
 Put the install directory on `PATH`. In your Go module, start with
@@ -305,7 +309,7 @@ The [evaluation](docs/evaluation.md) includes a comparison with randomized Go te
 | [Editor setup](editors/README.md) and [agent skill](skills/go4t-dev/SKILL.md) | VS Code, LSP and coding agent instructions. |
 | [Architecture decisions](docs/adr/README.md) and [design history](docs/history/DESIGN.md) | Why the language works the way it does. |
 
-**Version:** These examples target [v0.5.0](https://github.com/reoring/go4t/tree/v0.5.0).
+**Version:** These examples target [v0.6.0](https://github.com/reoring/go4t/tree/v0.6.0).
 Pin the compiler and examples to the same version. Syntax and Go interop can change before 1.0.
 See [known limitations](SPEC.md#9-known-limitations).
 

@@ -6,6 +6,8 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
 ### Added
 
 - [Verification contracts](docs/cli.md#verification-contracts) check that a
@@ -246,7 +248,8 @@ First tagged release: the language, standard library, `go:` imports,
 `--emit-go`, equational laws, LSP server and self-hosted compiler as described
 in `SPEC.md` at that tag.
 
-[Unreleased]: https://github.com/reoring/go4t/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/reoring/go4t/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/reoring/go4t/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/reoring/go4t/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/reoring/go4t/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/reoring/go4t/compare/v0.2.0...v0.3.0
