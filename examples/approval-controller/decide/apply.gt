@@ -148,7 +148,7 @@ func _newWorkflowObject(kind String) IO[unstructured.Unstructured] {
   do {
     let obj = unstructured.newUnstructured()
     _ <- unstructured.unstructuredSetGroupVersionKind(obj, schema.GroupVersionKind{
-      group: "storage.appthrust.io", version: "v1alpha1", kind: kind
+      group: "storage.example.org", version: "v1alpha1", kind: kind
     })
     obj
   }
@@ -249,11 +249,11 @@ func _operationForApproval(approval unstructured.Unstructured, plan unstructured
     _ <- unstructured.unstructuredSetNamespace(operation, namespace)
     _ <- unstructured.unstructuredSetName(operation, name)
     _ <- unstructured.unstructuredSetLabels(operation, map.mapFromList([
-      ("appthrust.io/managed-by", "storage-operator"),
-      ("storage.appthrust.io/resize-plan", planName),
-      ("storage.appthrust.io/storage-approval", approvalName),
-      ("storage.appthrust.io/storage-capability", capability),
-      ("storage.appthrust.io/workflow-generation", show(generation))
+      ("example.org/managed-by", "storage-operator"),
+      ("storage.example.org/resize-plan", planName),
+      ("storage.example.org/storage-approval", approvalName),
+      ("storage.example.org/storage-capability", capability),
+      ("storage.example.org/workflow-generation", show(generation))
     ]))
     fields <- unstructured.unstructuredObject(operation)
     _ <- unstructured.unstructuredSetObject(operation, map.mapInsert(fields, "spec", dyn.Map(withOptional)))

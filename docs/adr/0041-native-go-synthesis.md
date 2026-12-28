@@ -5,7 +5,7 @@ Status: Accepted (design). Existing plain `synth`, `build --emit-go`,
 
 ## Problem and evidence
 
-In the ChangePreview experiment (go4t `96b67d6`, Go 1.27.5, linux/amd64),
+In a preview environment controller trial (go4t `96b67d6`, Go 1.27.5, linux/amd64),
 three Go decisions occupied 51 physical lines. Four synthesis inputs took 52
 lines and the handwritten Go adapter another 47. All 27,677 representative
 comparisons, 24 existing unit tests and three envtests agreed. Yet `extract`
@@ -214,7 +214,7 @@ self-contained Go packages.
 
 ## Performance and adoption gates
 
-The original `decidePreview` measured 4.739 ns/op, 0 B/op, 0 allocs/op;
+The original preview decision measured 4.739 ns/op, 0 B/op, 0 allocs/op;
 the hand-adapted generated version measured 34.13 ns/op, 16 B/op, 1 alloc/op
 (medians of three 200,000-call runs over eight action paths). This does **not**
 identify the allocating expression or measure reconcile latency.
@@ -228,9 +228,8 @@ identify the allocating expression or measure reconcile latency.
   the string payload copy, on the supported reference toolchains. Report
   timings separately; no machine-specific nanosecond guarantee. Keep a failed
   performance target distinct from a failed proof.
-* Reproduce the private trial without a handwritten Go bridge: 27,648 preview
-  inputs (12 phase representatives × 128 flags × 3 heads × 3 retired heads ×
-  2 receipt heads), 24 build inputs and 5 source inputs. Require the same
+* Repeat the comparison without a handwritten Go bridge: 27,648 preview
+  inputs, 24 build inputs and 5 source inputs. Require the same
   eight lifecycle actions, all 24 unit tests and three envtests, and equal
   reads, ordered writes and requeues in the five fixture scenarios. Include
   missing, contradictory, same-revision rearm, swapped fields, wrong enum
@@ -243,7 +242,7 @@ identify the allocating expression or measure reconcile latency.
 
 ## Measured consequences
 
-The same ChangePreview source and domains were exercised again on Go 1.27.5,
+The same controller source and domains were exercised again on Go 1.27.5,
 linux/amd64. Both bodies passed the 24 existing unit tests and three existing
 envtests. The five measured reconcile scenarios had identical client read
 counts, ordered write targets and requeues. These were overlays, not an
@@ -260,7 +259,7 @@ All four deliberately faulty candidates (same-head rearm, swapped projections,
 swapped action constants, dropped failure reason) passed synthesis but failed
 raw comparison. No review directory was published for those runs.
 
-Native `decidePreview` took 10.60 ns/op versus 8.77 ns/op for the original in
+The native preview decision took 10.60 ns/op versus 8.77 ns/op for the original in
 the same measurement (median of three 200,000-call runs; eight paths). The
 old adapter in a separate run took 49.29 ns/op versus its 8.159 ns/op control.
 Of the individually measured old projection, eligibility, lifecycle and

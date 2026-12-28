@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	StorageCapabilityGroup     = "storage.appthrust.io"
+	StorageCapabilityGroup     = "storage.example.org"
 	StorageCapabilityVersion   = "v1alpha1"
 	StorageResizePlanKind      = "StorageResizePlan"
 	StorageResizeOperationKind = "StorageResizeOperation"

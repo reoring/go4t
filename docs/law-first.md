@@ -80,6 +80,49 @@ only `101` may publish. `build` alone does not check laws. The proof covers
 the pure answer, not whether another process publishes the release later.
 See [the finite fragment and limits](cli.md#synthesize-a-decision).
 
+## Check a requirement without defining the answer
+
+The last example used a Go test as a second opinion. You can also state an
+independent requirement **before you have any Go code**. Take the
+[access policy](../cmd/go4t/testdata/access/policy.gt): a ready service must
+publish unless access was revoked, a fault occurred, or the resource was
+replaced. `canPublish` checks that requirement, even if the rules say otherwise.
+
+Run this section on its own from the repository root:
+
+```sh
+work=$(mktemp -d)
+go build -o "$work/go4t" ./cmd/go4t
+policy=cmd/go4t/testdata/access/policy.gt
+"$work/go4t" synth "$policy" --plan auto -o "$work/access.gt" &&
+"$work/go4t" check "$work/access.gt"
+```
+
+Read the JSON on stderr. `plan.cut` groups `revoked`, `fault` and `replaced`.
+The second decision uses that one result, `ready` and `connected`. `logged`
+is never read. `retry` changes which rule applies but not the answer. Both
+fields stay in the input type. The two eight-entry tables still have to agree
+with the original decision on all 128 inputs (`plan.validated`).
+
+Why does `canPublish` have **eight** satisfying inputs? Its four conditions
+leave `connected`, `retry` and `logged` free. Publishing must work for all
+eight combinations. Now make a consistent mistake in a scratch copy:
+
+```sh
+sed '/publish: o.ready/s/=> Publish/=> Wait/' "$policy" > "$work/wrong.gt"
+"$work/go4t" synth "$work/wrong.gt" --plan auto -o "$work/rejected.gt"
+```
+
+The command exits nonzero. In `obligations`, find `canPublish` with
+`status: COUNTEREXAMPLE`, `expected: Publish` and `actual: Wait`. The input
+with only `ready` set is enough to reject the policy. There is no
+`rejected.gt`; the earlier `access.gt` still describes the good policy.
+
+If you **delete** the `publish` row instead, you get `UNDERSPECIFIED`.
+An invariant cannot supply an answer. Review it against the original
+requirement, not just the rules: if both encode the same mistake, both
+may pass. [CLI options and limits](cli.md#plan-a-decision-and-check-independent-requirements).
+
 ## Catch a wrong law
 
 Suppose a retired branch should reopen only on a new revision. The

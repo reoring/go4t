@@ -82,27 +82,31 @@ law proceed() { allow(true, true) == true }
 
 ### 判定を自動分割し、独立した法則を検査する
 
-このチェックアウトからビルドした CLI で[アクセス判定の例](../cmd/go4t/testdata/access/policy.gt)を試します。
+`--plan auto` と `invariant` はそれぞれ単独でも使えます。
+入力はすべてのフィールドが Bool の空でない平坦なレコード一つ、結果は Bool または引数なしの列挙型です。
+[アクセス判定の例で反例を出す](law-first.ja.md#答えを決めずに要件を検査する)
 
-```sh
-work=$(mktemp -d)
-go4t synth cmd/go4t/testdata/access/policy.gt --plan auto -o "$work/access.gt" &&
-go4t check "$work/access.gt"
-```
+- `--plan auto` は、分割しない判定と、途中で一つの Bool を渡す二段の判定を比較します。
+  分割しない場合もあります。手動の `stage`・`from` とは併用できません。`fact`・`yield` は使えます。
+- `invariant` は合成入力で[法則](laws.ja.md#法則とは)と同じ書式を使い、レコード全体を渡す呼び出しを一つだけ書きます。
+  本体は結果の等式、Bool を返す呼び出しかその否定、または列挙型の結果を網羅して Bool を返す `match` です。
+  前提は Bool フィールドかその否定を `&&` でつなぎます。`check` は各要件が通常の `law` になった**出力側**に実行します。
 
-`rules` だけで答えを決め、`invariant` は決定後の関数に対して検査します。
-`publish` 行を消すと仕様不足になり、`canPublish` は穴を埋めません。
-同じ行の結果だけを `Wait` にすると、仕様は完全でも `canPublish` に対する反例が出ます。
-どちらも以前の出力を上書きしません。生成物は通常の `law` と証明です。手書きの証明は変更しません。
+通常の `synth` は `-o` を省くと標準出力にソースを出し、JSON の要約は診断とともに標準エラーに出します。
+`--against` では標準出力の JSON を読みます。成功時は同じ内容が `evidence.json` に保存されます。
+この場合、下表の `plan` は `stages[].plan` に読み替えてください。
 
-`--plan auto` と `invariant` はそれぞれ単独でも使えます。引数は Bool フィールドを持つ空でない平坦なレコードです。
-この例では全 128 通りを解き、結果に影響しない `retry` と `logged` を関数の型には残したまま判定から除きます。
-内部で Bool の判定を共通化することがありますが、分割は保証しません。入力・法則・証明の上限は変わりません。
-`--plan auto` と手動の `stage`・`from` は併用できません。
+| 項目 | 読み方 |
+| --- | --- |
+| `plan.shape`、`plan.cut`、`plan.rest` | `flat` は分割なし、`cut` は分割あり。分割時は前段・後段の入力フィールドも示す。 |
+| `plan.unused` | 判定に不要なフィールド。関数の型と比較範囲には残る。 |
+| `plan.table_sizes`、`plan.validated` | 内部の判定表の大きさと、元の入力で検査した件数。表の行数の合計は検査件数ではない。 |
+| `obligations[]` | 要件名、証明の由来、前提を満たす入力数（`premises`）、判定結果。反例には `input`・`expected`・`actual` が付く。 |
 
-通常の合成では標準エラーの `plan` と `obligations`、`--against` では JSON の `stages[].plan` と
-`obligations` を確認します。`obligations` の反例は独立した法則への違反、`raw` の反例は元の Go との不一致です。
-証明が終わらなかっただけでは反例とは言えません。
+分割**前**の上限は入力 16,384 通り、前提で絞る前の定義用の法則への割り当てが延べ 65,536 件です。
+`invariant` の割り当てには別枠で 65,536 件の上限があります。`--limit` は元の Go との比較件数に対する指定です。
+`obligations` の反例は要件違反、`raw` の反例は Go 関数間の不一致です。証明が終わらなかっただけでは反例とは言えません。
+[有限型合成の仕様](../SPEC.md#finite-synthesis-inputs)
 
 ## 既存の Go 型を使って合成する
 

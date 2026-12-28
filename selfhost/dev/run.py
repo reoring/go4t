@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-RUNNER = Path('/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests')
+RUNNER = Path.home() / '.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests'
 
 
 def checked(command: list[str]) -> None:

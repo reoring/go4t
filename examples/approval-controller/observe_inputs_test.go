@@ -285,11 +285,11 @@ func TestApplyCreatesOperationWithBindingAndEvents(t *testing.T) {
 		t.Fatalf("operation spec = %#v", spec)
 	}
 	wantLabels := map[string]string{
-		"appthrust.io/managed-by":                  "storage-operator",
-		"storage.appthrust.io/resize-plan":         "plan-a",
-		"storage.appthrust.io/storage-approval":    "approval-a",
-		"storage.appthrust.io/storage-capability":  "rook-ceph",
-		"storage.appthrust.io/workflow-generation": "1",
+		"example.org/managed-by":                  "storage-operator",
+		"storage.example.org/resize-plan":         "plan-a",
+		"storage.example.org/storage-approval":    "approval-a",
+		"storage.example.org/storage-capability":  "rook-ceph",
+		"storage.example.org/workflow-generation": "1",
 	}
 	if !reflect.DeepEqual(operation.GetLabels(), wantLabels) {
 		t.Fatalf("operation labels = %#v", operation.GetLabels())

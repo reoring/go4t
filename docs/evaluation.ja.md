@@ -24,8 +24,9 @@ README の比較表の最後の行には注釈が要ります。node-drain の `
 サンプルを書くのではなく、実際のコードを移植して検証しました。
 
 **実際の controller 2 本を移植。** `examples/approval-controller` と
-`examples/attachment-repair-controller` の決定ロジックを go4t に移し、元の Go テスト(6 本 + 22 本)を
-一切変えずにそのまま通しました。approval では、元テストが一度も実行していなかった分岐を
+`examples/attachment-repair-controller` の決定ロジックを go4t に移し、既存の Go テスト（6 本と 22 本）で
+振る舞いを確認しました。公開例の API グループやリソース名はサンプル用です。
+approval では、元テストが一度も実行していなかった分岐を
 網羅性検査が見つけ、扱うまでコンパイルを拒否しました。attachment では、観測 → 認可 → compare-and-swap 削除 → 公開という
 複数ステップのワークフローを純粋な `Decide(Observed) Action` 一つにまとめ、Go 側が reconcile ごとに
 最大 3 回呼ぶ形にしました。
@@ -274,8 +275,8 @@ cordon は merge patch、eviction は create で、いずれも resourceVersion 
 
 ## 既存 controller を層ごとに移行する (2026-11-04)
 
-**Go は 271 → 88 行になり、元の 6 テストは変えていません。**
-`examples/approval-controller` は AppThrust の controller を抽出し、
+**Go は 271 → 88 行になり、既存の 6 テストに合格しました。**
+`examples/approval-controller` は Kubernetes のストレージ管理を例に、
 3 段階で `observe`・`decide`・`apply` を go4t に移しました。
 Go に残るのは reconcile loop、manager の設定、controller-runtime client です。
 export 側で `*kubernetes.Clientset`、`client.Client`、

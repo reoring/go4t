@@ -1,16 +1,9 @@
 # Attachment repair controller extraction
 
-## Provenance
-
-Standalone Go module `attachrepairctl`, package `storage`, extracted from
-`/workspace/platform/internal/controllers/storage/` at platform commit
-`0a9a5de52b47d70f5ad8f5174d1f98efbedef3c3`.
-
-The initial extraction copied
-`storage_attachment_repair_operation_controller.go` and
-`storage_attachment_repair_operation_controller_test.go` verbatim; `cmp`
-against each original exited 0. The operation workflow now delegates decisions
-to go4t. The 22 original tests remain byte-unchanged as its oracle.
+Standalone Go module `attachrepairctl`, package `storage`. This example adapts
+a Kubernetes attachment repair workflow. The API groups, resource names and
+namespace in its fixtures are examples, not live cluster configuration.
+The 22 regression tests check the behaviour of the port.
 
 ## Decision in go4t
 
@@ -94,57 +87,16 @@ observation helper, the retained shared validator/expiry helper, and test code.
 The interpreter loop shrank by one line; its branches correspond to protocol
 effects, not individual workflow outcomes.
 
-## Production helpers
+## Go helpers and test fixtures
 
-`helpers.go` contains verbatim declarations from the same platform package,
-with a local import block and only the required declarations selected:
+`helpers.go` handles status patches, events, feature gates and parsing storage
+capabilities. The decision consumes the parsed storage class rather than the
+entire provider configuration. Custom resources use `storage.example.org`.
 
-- `storage_resource_controller.go`: `patchUnstructuredStatus`.
-- `storage_autopilot_status.go`: `firstStatusString`,
-  `firstNonEmptyNestedString`.
-- `storage_workflow_events.go`: `recordStorageWorkflowEvent`,
-  `storageAttachmentRepairOperationEvent`, `storageAttachmentRepairApprovalEvent`,
-  and transitive `appendAuditCorrelation`.
-- `storage_feature_gates.go`: the complete `StorageFeatureGates` type. The
-  environment-loading functions are not referenced and are not copied.
-- `storagecapability_controller.go`: `newStorageCapabilityObject`,
-  `storageCapabilityGVK`, `condition`, `setCondition`,
-  `conditionsToUnstructured`, `existingConditions`, `nestedInt64`, and
-  `numericToInt64`.
-- The same capability source also supplies the complete `parseSpec`,
-  `capabilitySpec`, and `objectGatewayEndpoint`, plus transitively required
-  `parseObjectGatewayEndpoints`, `parseStringMap`, `stringValue`, and
-  `replicationSizeFromInt64`. Although the repair controller only consumes the
-  parsed storage class, the parser is preserved rather than simplified.
-- Constants from the capability source: `StorageCapabilityGroup`,
-  `StorageCapabilityVersion`, `StorageCapabilityKind`,
-  `storageCapabilityManagedProvider`, `storageCapabilityConvergedMode`,
-  `defaultRookNamespace`, `defaultRookClusterName`, `defaultRookStorageClassName`,
-  `defaultRookVolumeSnapshotClass`, `defaultRookBlockPoolName`,
-  `defaultRookFilesystemName`, `defaultRookFilesystemStorageName`,
-  `defaultRookObjectBucketStorage`, `defaultRookObjectGatewayPort`,
-  `defaultRookMDSCommandImage`, `defaultRookMDSSessionAutocloseSeconds`,
-  `defaultRookMDSReconnectTimeoutSeconds`, `defaultRookMDSBlocklistOnTimeout`,
-  `defaultRookMDSBlocklistOnEvict`, `defaultRookObjectGatewaySvcType`, and
-  `defaultRookFailureDomain`.
-
-No extra whole production files are copied. The repair operation and approval
-GVKs, reconcilers, digest helpers, and node/attachment logic already live in the
-extracted controller file.
-
-## Test fixtures and trimming
-
-`helpers_test.go` copies `newProviderRecoveryCapability` verbatim from
-`storage_provider_recovery_operation_controller_test.go` and
-`hasConditionReason` verbatim from `storage_approval_controller_test.go`.
-
-No fixture bodies or scheme registrations are trimmed. Unlike the approval
-example, these tests already have their own `newAttachmentRepairTestClient`,
-node/attachment builders, PVC/PV/Pod construction, and reconciliation helpers
-in the copied test file. Its `corev1`, `storagev1`, and unstructured capability,
-operation, and approval registrations are retained unchanged.
-`newAutopilotTestClient` and `hasConditionStatus` are not referenced and are
-therefore not copied; no Ceph evidence injection is introduced.
+`helpers_test.go` supplies the capability fixture and condition assertions.
+The fake client registers core and storage API types alongside the example's
+unstructured resources. The tests build nodes, attachments, claims, volumes
+and pods locally; they do not require a running storage backend.
 
 ## Verification
 
@@ -156,29 +108,11 @@ go generate ./... # generated Go must be byte-identical
 go vet ./...
 go test ./... -count=1
 go test . -run '^TestAttachmentRepairDecisionProtocol$' -count=1 -v
-git diff --stat -- storage_attachment_repair_operation_controller_test.go
 ```
 
-Both generation runs exited 0, and all nine generated Go files were
-byte-identical. Vet exited 0 without diagnostics. All 22 original top-level
-tests (including the three bounded-time-window subtests), plus the new protocol
-trace test, passed. Exact module test output, excluding the VM test-lock
-wrapper's acquisition/release diagnostics:
-
-```text
-ok  	attachrepairctl	0.155s
-?   	attachrepairctl/decide	[no test files]
-```
-
-The focused trace run reported `max decision iterations observed: 3` and:
-
-```text
-PASS
-ok  	attachrepairctl	0.065s
-```
-
-The oracle's SHA-256 before and after the rewrite is
-`ab5840c99a046b16f20c9fb8e66067a000cb4366c265aa1e9486ac8b1f6c0a14`.
+The original verification covered all 22 top-level regression tests
+(including three bounded-time-window subtests) and the protocol trace test.
+The trace observed at most three decision iterations per reconcile.
 
 The module uses the same Go line (`1.26.9`) and direct Kubernetes,
 controller-runtime, and logr versions as `../approval-controller/go.mod`.

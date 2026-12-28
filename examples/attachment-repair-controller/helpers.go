@@ -21,19 +21,19 @@ import (
 const (
 
 
-	StorageCapabilityGroup   = "storage.appthrust.io"
+	StorageCapabilityGroup   = "storage.example.org"
 	StorageCapabilityVersion = "v1alpha1"
 	StorageCapabilityKind    = "StorageCapability"
 
 
 	defaultRookNamespace                         = "rook-ceph"
 	defaultRookClusterName                       = "rook-ceph"
-	defaultRookStorageClassName                  = "appthrust-ceph-block"
-	defaultRookVolumeSnapshotClass               = "appthrust-ceph-block"
-	defaultRookBlockPoolName                     = "appthrust-blockpool"
-	defaultRookFilesystemName                    = "appthrust-cephfs"
-	defaultRookFilesystemStorageName             = "appthrust-ceph-filesystem"
-	defaultRookObjectBucketStorage               = "appthrust-ceph-object-bucket"
+	defaultRookStorageClassName                  = "example-ceph-block"
+	defaultRookVolumeSnapshotClass               = "example-ceph-block"
+	defaultRookBlockPoolName                     = "example-blockpool"
+	defaultRookFilesystemName                    = "example-cephfs"
+	defaultRookFilesystemStorageName             = "example-ceph-filesystem"
+	defaultRookObjectBucketStorage               = "example-ceph-object-bucket"
 	defaultRookObjectGatewayPort                 = int32(80)
 	defaultRookMDSCommandImage                   = "quay.io/ceph/ceph:v19.2.4"
 	defaultRookMDSSessionAutocloseSeconds        = int32(45)
@@ -127,7 +127,7 @@ func parseSpec(capability *unstructured.Unstructured) capabilitySpec {
 		mdsBlocklistOnTimeout:        defaultRookMDSBlocklistOnTimeout,
 		mdsBlocklistOnEvict:          defaultRookMDSBlocklistOnEvict,
 		mdsCommandImage:              defaultRookMDSCommandImage,
-		objectStoreName:              "appthrust-object-store",
+		objectStoreName:              "example-object-store",
 		objectBucketStorageClassName: defaultRookObjectBucketStorage,
 		objectGatewayPort:            defaultRookObjectGatewayPort,
 		objectGatewayServiceType:     defaultRookObjectGatewaySvcType,

@@ -7,7 +7,7 @@ OUT=/tmp/go4t-soak
 KUBECONFIG=/tmp/go4t-soak.kubeconfig
 export KUBECONFIG
 HOURS=${SOAK_HOURS:-3}
-SERIALIZER=/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests
+SERIALIZER="$HOME/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests"
 mkdir -p "$OUT"
 exec 9>"$OUT/driver.lock"
 flock -n 9 || { echo 'Another soak driver is running' >&2; exit 1; }

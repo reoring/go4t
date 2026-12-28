@@ -142,36 +142,37 @@ and `check` on its output. See [ADR 0042](adr/0042-grouped-laws-and-lifecycle.md
 
 ### Plan a decision and check independent requirements
 
-With a CLI built from this checkout, try the [access policy](../cmd/go4t/testdata/access/policy.gt):
+`--plan auto` and `invariant` are independent options for a single nonempty
+flat record of Boolean fields. The result is a Bool or a nullary enum.
+[Run the access example and make it fail](law-first.md#check-a-requirement-without-defining-the-answer).
 
-```sh
-work=$(mktemp -d)
-go4t synth cmd/go4t/testdata/access/policy.gt --plan auto -o "$work/access.gt" &&
-go4t check "$work/access.gt"
-```
+- `--plan auto` compares a flat decision with an optional split through one
+  Boolean result. It may keep the flat form. It cannot be combined with
+  explicit `stage` or `from` wiring. `fact` and `yield` still apply.
+- `invariant` uses the [law syntax](laws.md#what-a-law-is) in a synthesis
+  input, with a single call on the whole record. Use a result equation, a
+  Boolean call or its negation, or an exhaustive Boolean-valued `match` on
+  the enum result. Join Boolean fields or their negations with `&&` in guards.
+  Run `check` on the **output**, where each invariant is an ordinary law.
 
-`rules` determines the result. `invariant` checks a separate requirement
-**after** the definition has been chosen. Remove the `publish` row: the
-`canPublish` invariant cannot fill the gap. Change just that row's answer to
-`Wait`: the definition is complete, but `canPublish` rejects it. Neither
-failure replaces a previous output. The emitted program contains ordinary
-laws and checked proof scripts. Explicit proofs are never repaired for you.
+Plain `synth` writes source to stdout unless `-o` is given. The JSON
+summary, when present, goes to stderr alongside human diagnostics. With
+`--against`, read the JSON report on stdout, also saved as `evidence.json`
+on success. Use `stages[].plan` instead of `plan` in that report.
 
-Both features use a flat, nonempty record of Boolean fields. Either can be
-used alone. `--plan auto` first solves all 128 observations. `logged` never
-appears; `retry` changes which rule applies, but not the result. Both fields
-remain in the signature. A shared Boolean test can be selected when it
-reduces the decision and proof size. No split is guaranteed. Planning does
-not lift the row, assignment or proof limits and cannot be combined with
-explicit `stage`/`from` wiring.
+| Field | How to read it |
+| --- | --- |
+| `plan.shape`, `plan.cut`, `plan.rest` | `flat` or `cut`; for a cut, the fields used before and after the Boolean split. |
+| `plan.unused` | Fields omitted from the decision, not from the signature or comparison domain. |
+| `plan.table_sizes`, `plan.validated` | Internal table sizes versus the number of original inputs checked. Do not add the table sizes to infer coverage. |
+| `obligations[]` | Claim name, proof origin, number of inputs satisfying its guards (`premises`) and status. A confirmed violation includes `input`, `expected` and `actual`. |
 
-Plain synthesis keeps stdout for source. On stderr, inspect `plan` for the
-shape, cut fields, local table sizes and full row validation count, and
-`obligations` for each claim's proof origin, satisfying input count and
-status. With `--against`, see `stages[].plan` and `obligations` in the JSON
-report. A counterexample in `obligations` is a false policy claim; a `raw`
-counterexample is a difference between two Go implementations. Neither a
-timeout nor an inconclusive proof is a refutation.
+The full table must fit **before** planning: at most 16,384 inputs and
+65,536 defining assignments before guard filtering. Invariants have their
+own 65,536-assignment budget. `--limit` controls raw Go comparisons, not
+these budgets. An `obligations` counterexample refutes a requirement;
+a `raw` counterexample shows a difference between Go functions. An
+inconclusive proof is neither. See the [finite synthesis specification](../SPEC.md#finite-synthesis-inputs).
 
 ## Keep the original Go signature
 

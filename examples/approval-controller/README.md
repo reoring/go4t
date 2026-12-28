@@ -1,11 +1,10 @@
 # Approval controller extraction
 
-Standalone Go module `approvalctl`, package `storage`, extracted from
-`/workspace/platform/internal/controllers/storage/` at platform commit
-`0a9a5de52b47d70f5ad8f5174d1f98efbedef3c3`.
+Standalone Go module `approvalctl`, package `storage`. This example adapts
+a Kubernetes storage approval workflow. Its API group `storage.example.org`
+and resource labels are illustrative, not a live cluster configuration.
 
-`storage_approval_controller.go` started as a verbatim copy. Observation and
-projection now live in `decide/observe.gt`, the pure decision in
+Observation and projection live in `decide/observe.gt`, the pure decision in
 `decide/decide.gt`, and publication and application in `decide/apply.gt`.
 They emit into Go package `approvalctl/_decide_gen` (package name `decide`).
 The Go shell owns the native client, request lookup, deletion guard, optional
@@ -116,16 +115,8 @@ All migrated Go status, condition, numeric-projection, operation, and event
 helpers were deleted. The optional recorder consumes the events returned by
 go4t; event classification, wording, audit correlation, and order live in go4t.
 
-`helpers_test.go` contains `newStorageAutopilotPolicy`, `newAutopilotTestClient`,
-`hasConditionStatus`, `newStorageResizePlan`, `newOpenStorageMaintenanceWindow`,
-and the additionally required `newStorageResizeOperation` from
-`storage_workflow_retention_controller_test.go` (discovered by the first vet).
-
-The fixture client omits `withCurrentCephCommandEvidence` and the `corev1`,
-`appsv1`, `batchv1`, and `storagev1` scheme registrations: these approval tests
-use only unstructured workflow resources and need neither Ceph evidence
-injection nor typed resource registrations. Existing maintenance-window and
-host-pool registrations are retained. All six `TestApproval*` tests pass.
+`helpers_test.go` builds the fake client and unstructured workflow resources
+used by the six `TestApproval*` cases. No storage backend is required.
 
 ## Commands
 

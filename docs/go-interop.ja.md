@@ -9,7 +9,7 @@
 | 構成 | client と loop の担当 | go4t で書く部分 | 法則の対象 | 例 |
 | --- | --- | --- | --- | --- |
 | Go 側で I/O、go4t で決定 | Go | `decide` だけ | 純粋な決定。Go 側の観測や作用は対象外 | [go-shell](../examples/go-shell)、[node-drain-controller](../examples/node-drain-controller)、[attachment-repair-controller](../examples/attachment-repair-controller) |
-| Go 側で client と loop を保持 | Go。export した IO 関数に native の `*kubernetes.Clientset` や controller-runtime の `client.Client` handle を渡す | 観測、決定用データへの変換、決定、操作の適用 | 純粋な変換と決定。API の可用性や操作の成功は対象外 | [node-drain-shell](../examples/node-drain-shell) (kind で検証)、[approval-controller](../examples/approval-controller) (AppThrust の controller。Go reconciler は 271 → 88 行、元の 6 テストは無変更) |
+| Go 側で client と loop を保持 | Go。export した IO 関数に native の `*kubernetes.Clientset` や controller-runtime の `client.Client` handle を渡す | 観測、決定用データへの変換、決定、操作の適用 | 純粋な変換と決定。API の可用性や操作の成功は対象外 | [node-drain-shell](../examples/node-drain-shell) (kind で検証)、[approval-controller](../examples/approval-controller) (ストレージの承認処理。Go reconciler は 271 → 88 行、回帰テスト 6 本) |
 | controller 全体を go4t で記述 | `import "go:k8s.io/client-go/kubernetes"` を使う go4t | client の準備、観測、決定、操作の適用、entry | 純粋な変換と決定。API の可用性や操作の成功は対象外 | [node-drain-typed](../examples/node-drain-typed) ([3 時間の連続稼働](../examples/node-drain-typed/soak): 839/839 cycle) |
 
 ## 境界の規則

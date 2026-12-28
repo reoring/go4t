@@ -55,6 +55,12 @@ cannot supply a proof or establish a feasible execution of the original Go.
 ## 2. What is not trusted
 
 - **Proofs.** A proof script is checked, never believed; a wrong proof fails.
+- **Synthesis and planning.** Neither a solved table nor an automatic split
+  proves a law. `synth` checks the defining program before admitting independent
+  requirements. It excludes those requirements from the automatic lemma pool
+  and rejects explicit rewrites using them. The final ordinary program must
+  also pass the checker. Coverage, uniqueness and native Go comparison are
+  separate from proof of the [stated requirements](adr/0044-independent-obligations.md).
 - **`sample(N)` laws.** They are tested by `go4t test`, reported as *tested,
   not proved*, and cannot be used by `rewrite`.
 - **The counterexample search** ([ADR 0013](adr/0013-failed-proof-diagnostics.md)).

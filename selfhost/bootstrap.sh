@@ -32,7 +32,7 @@ declare -A NONDETERMINISTIC=(
 )
 
 # Heavy Go invocations are serialized on development VMs; CI can omit the runner.
-RUNNER=/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests
+RUNNER="$HOME/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests"
 run_go() {
   if [[ -x "$RUNNER" ]]; then "$RUNNER" --class short -- "$@"; else "$@"; fi
 }

@@ -48,8 +48,8 @@ The record, including the Go/`rapid` comparison that cut our own claims down, is
 
 **Two production Kubernetes controllers** (`examples/approval-controller`,
 `examples/attachment-repair-controller`) had their decision logic moved to
-go4t while the original Go test files stayed byte-identical as the oracle.
-All 6 + 22 original tests pass unchanged. The approval port surfaced a decision
+go4t with 6 approval and 22 repair tests as the behavioural oracle.
+The public fixtures use example API groups and resource names. The approval port surfaced a decision
 branch the original tests never exercised; the exhaustiveness checker refused
 to compile until it was handled. The attachment port moved a multi-step
 workflow (observe → authorize → compare-and-swap delete → publish) into a
@@ -355,8 +355,8 @@ The prefix-based 429 classification above describes the recorded soak; `evict` n
 ## Migrating a real controller one layer at a time (2026-11-04)
 
 Question: can an existing Go program adopt go4t gradually, or only be rewritten
-whole? The answer came from `examples/approval-controller`, an AppThrust
-platform controller extracted with its six Go tests kept as the oracle. In
+whole? The answer came from `examples/approval-controller`, a Kubernetes
+storage controller with six Go tests as the oracle. In
 three steps the Go side shrank from 271 to 88 lines (the reconcile loop,
 manager wiring, and the controller-runtime client) while `observe`, `decide`
 and `apply` moved into go4t, and the oracle never changed. That required the

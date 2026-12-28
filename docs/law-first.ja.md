@@ -79,6 +79,45 @@ go test "$out"
 その後、別のプロセスが実際にリリースを公開したかどうかまでは分かりません。
 [合成できる型と上限](cli.md#synthesize-a-decision)も参照してください。
 
+## 答えを決めずに要件を検査する
+
+前の例では Go のテストで別の観点から答えを確かめました。
+**まだ Go の実装がない段階**でも、独立した要件を書けます。
+[アクセス判定の例](../cmd/go4t/testdata/access/policy.gt)の要件は、許可の取り消し・障害・対象の入れ替わりがなく、
+準備ができていれば必ず公開することです。判定規則に何と書かれていても、`canPublish` がこの要件を検査します。
+
+この節だけでもリポジトリのルートから試せます。
+
+```sh
+work=$(mktemp -d)
+go build -o "$work/go4t" ./cmd/go4t
+policy=cmd/go4t/testdata/access/policy.gt
+"$work/go4t" synth "$policy" --plan auto -o "$work/access.gt" &&
+"$work/go4t" check "$work/access.gt"
+```
+
+標準エラーに出た JSON の `plan.cut` を見てください。`revoked`、`fault`、`replaced` をまとめて先に判定し、
+後段はその結果と `ready`、`connected` を使います。`logged` は規則に登場しません。
+`retry` は適用される規則を変えますが、答えは変えません。どちらも入力型には残ります。
+判定表が 8 行ずつの二つになっても、元の 128 通りすべてで一致を確認します（`plan.validated`）。
+
+では、なぜ `canPublish` の前提を満たす入力は **8 通り**なのでしょうか。
+四つの条件を固定しても `connected`、`retry`、`logged` は自由です。
+その 8 通りのどれでも公開できなければなりません。一時コピーの 1 行だけを変え、矛盾のない間違いを作ります。
+
+```sh
+sed '/publish: o.ready/s/=> Publish/=> Wait/' "$policy" > "$work/wrong.gt"
+"$work/go4t" synth "$work/wrong.gt" --plan auto -o "$work/rejected.gt"
+```
+
+終了コードは非ゼロです。`obligations` の `canPublish` に `status: COUNTEREXAMPLE`、
+`expected: Publish`、`actual: Wait` が出ます。`ready` だけが真の入力で、すでに要件違反です。
+`rejected.gt` は作られず、先ほどの `access.gt` は成功時の内容のまま残ります。
+
+一方、`publish` 行を**削除**すると `UNDERSPECIFIED` になります。`invariant` は答えを補いません。
+規則と要件に同じ思い違いがあれば、両方とも通り得ます。規則を写すのではなく、元の要件から独立して確認してください。
+[CLI のオプションと制限](cli.ja.md#判定を自動分割し独立した法則を検査する)
+
 ## 法則の間違いを見つける
 
 終了したブランチを再開するのは、新しいリビジョンが届いたときだけとします。

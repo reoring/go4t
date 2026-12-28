@@ -38,8 +38,8 @@ then sends:
 The JSON transcript below is the original pre-module formatting receipt;
 the test computes current positions after imports and canonical formatting.
 
-Observed responses from the command above are reproduced verbatim below (the
-absolute URI reflects the worktree where the test ran). Transport headers are
+The responses below use `file:///repo/go4t` for the checkout URI.
+Transport headers are
 removed by the test's framing reader, not part of these JSON payloads.
 
 ### Initialize
@@ -51,19 +51,19 @@ removed by the test's framing reader, not part of these JSON payloads.
 ### Open: no diagnostics
 
 ```json
-{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"file:///workspace/wip/go4t/.wt/lsp/examples/wc/main.gt","version":1,"diagnostics":[]}}
+{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"file:///repo/go4t/examples/wc/main.gt","version":1,"diagnostics":[]}}
 ```
 
 ### Injected error, including its exclusive source span
 
 ```json
-{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"file:///workspace/wip/go4t/.wt/lsp/examples/wc/main.gt","version":2,"diagnostics":[{"range":{"start":{"line":40,"character":17},"end":{"line":40,"character":28}},"severity":1,"source":"go4t","message":"unknown identifier missingFold"}]}}
+{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"file:///repo/go4t/examples/wc/main.gt","version":2,"diagnostics":[{"range":{"start":{"line":40,"character":17},"end":{"line":40,"character":28}},"severity":1,"source":"go4t","message":"unknown identifier missingFold"}]}}
 ```
 
 ### Restore: clear the diagnostic
 
 ```json
-{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"file:///workspace/wip/go4t/.wt/lsp/examples/wc/main.gt","version":3,"diagnostics":[]}}
+{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"file:///repo/go4t/examples/wc/main.gt","version":3,"diagnostics":[]}}
 ```
 
 ### Hover on `fold`
@@ -81,7 +81,7 @@ only its type. The `keep` and `greeting` playground declarations demonstrate doc
 ### Definition of the user's `increment` function
 
 ```json
-{"jsonrpc":"2.0","id":2,"result":{"uri":"file:///workspace/wip/go4t/.wt/lsp/examples/wc/main.gt","range":{"start":{"line":2,"character":5},"end":{"line":2,"character":14}}}}
+{"jsonrpc":"2.0","id":2,"result":{"uri":"file:///repo/go4t/examples/wc/main.gt","range":{"start":{"line":2,"character":5},"end":{"line":2,"character":14}}}}
 ```
 
 Observed test result: `PASS`, `ok go4t/lsp`. No edits were made to the word-count

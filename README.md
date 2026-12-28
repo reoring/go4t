@@ -54,10 +54,24 @@ Synthesis accepts Booleans, enums without payloads and flat records of those
 types. You still decide which facts matter and whether the laws express
 your intent. [Try a conflict and call the result from Go](docs/law-first.md).
 
-**New in v0.4.0:** [The access policy](docs/cli.md#plan-a-decision-and-check-independent-requirements)
-uses `--plan auto` to find a shared test across seven flags. Its `invariant`
-declarations check the result independently. They can reject a wrong answer
-but cannot supply a missing one.
+## What if the rules are complete but wrong?
+
+A service might keep waiting even when it should publish. In the
+[access policy](cmd/go4t/testdata/access/policy.gt), `rules` defines the
+answer. This separate requirement checks it **after** synthesis:
+
+```text
+invariant canPublish(o Seen)
+  requires !o.revoked && !o.fault && !o.replaced
+  requires o.ready
+{ decide(o) == Publish }
+```
+
+Change the `publish` row to return `Wait`. Every input still has exactly
+one answer, but `canPublish` now gives a counterexample. No new file is written.
+
+[Try the one-line change](docs/law-first.md#check-a-requirement-without-defining-the-answer)
+and see how `--plan auto` finds a shared test while checking all 128 inputs.
 
 ## Replace a Go decision without changing its types
 
@@ -168,6 +182,7 @@ prove anything yet.
 
 | What do you want to know? | Command | What you need |
 | --- | --- | --- |
+| Does my policy meet a separate requirement? | `go4t synth policy.gt --plan auto -o generated.gt` | [Defining rules and an independent invariant](docs/cli.md#plan-a-decision-and-check-independent-requirements) on a flat Boolean record. |
 | Did a refactor change the return value? | `go4t verify --base HEAD` | Changes between HEAD and your working tree. No annotations. |
 | Does a function follow a rule? | `go4t check ./...` | `//go4t:verify` on the Go function and a law in a separate file. |
 | Can a fact go stale while I wait for an API call? | `go4t freshness policy.gt --go . --func Reconcile` | A file describing what each call can change. |
@@ -266,8 +281,9 @@ operations, search limits and inconclusive results don't count as successes.
 
 ## Examples
 
-- **Generated replacements.** Three ChangePreview decisions matched the original Go on 27,677 inputs and passed 27 existing tests. None of the 16 measured paths allocated on the heap. [Measurements and limits](docs/adr/0041-native-go-synthesis.md#measured-consequences).
-- **Existing Go functions.** Of ten functions selected from AppThrust, go4t extracted nine automatically. The original and generated Go agreed on 13,390 inputs. Two functions needed extra comparison code. The tenth called an unsupported external method.
+- **Automatic planning.** An eleven-flag connection policy that previously needed a manual split now checks as one decision. The generated Go matched the previous model on 1,024 inputs. [Why the planner kept it flat](docs/adr/0043-observation-planning.md#measured-consequences).
+- **Generated replacements.** Three decisions in a preview environment controller matched the original Go on 27,677 inputs and passed 27 existing tests. None of the 16 measured paths allocated on the heap. [Measurements and limits](docs/adr/0041-native-go-synthesis.md#measured-consequences).
+- **Existing Go functions.** Of ten functions selected from a Kubernetes platform, go4t extracted nine automatically. The original and generated Go agreed on 13,390 inputs. Two functions needed extra comparison code. The tenth called an unsupported external method.
 - **Kubernetes.** One [controller keeps its client in Go](examples/approval-controller). Another [runs entirely in go4t](examples/node-drain-typed) and completed all 839 drain and recovery cycles in a three-hour test.
 - **Runtime cost.** In [our benchmarks](bench/PERF.md), updating a persistent `Map` in a loop took 19–24 times as long as the equivalent Go code. That figure doesn't apply to reads.
 

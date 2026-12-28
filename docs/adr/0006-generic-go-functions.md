@@ -58,11 +58,11 @@ An isolated module `genericsadr` at `/tmp/go4t-generics-adr-lhuI8y` requires bot
 Kubernetes modules at v0.34.0. Commands, from the repository root:
 
 ```sh
-/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests --class short -- go run ./cmd/go4t bind slices --shim /tmp/go4t-generics-adr-lhuI8y/slices
-/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests --class short -- go run ./cmd/go4t bind maps --shim /tmp/go4t-generics-adr-lhuI8y/maps
-/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests --class short -- go run ./cmd/go4t bind sync --shim /tmp/go4t-generics-adr-lhuI8y/sync
-/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests --class short -- env GOFLAGS=-mod=mod go run ./cmd/go4t bind k8s.io/apimachinery/pkg/util/sets --shim /tmp/go4t-generics-adr-lhuI8y/sets
-/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests --class short -- env GOFLAGS=-mod=mod go run ./cmd/go4t bind k8s.io/client-go/util/workqueue --shim /tmp/go4t-generics-adr-lhuI8y/workqueue
+go run ./cmd/go4t bind slices --shim /tmp/go4t-generics-adr-lhuI8y/slices
+go run ./cmd/go4t bind maps --shim /tmp/go4t-generics-adr-lhuI8y/maps
+go run ./cmd/go4t bind sync --shim /tmp/go4t-generics-adr-lhuI8y/sync
+env GOFLAGS=-mod=mod go run ./cmd/go4t bind k8s.io/apimachinery/pkg/util/sets --shim /tmp/go4t-generics-adr-lhuI8y/sets
+env GOFLAGS=-mod=mod go run ./cmd/go4t bind k8s.io/client-go/util/workqueue --shim /tmp/go4t-generics-adr-lhuI8y/workqueue
 ```
 
 All five commands exit 0. Counts use exact `// skipped: ... (generic function)`

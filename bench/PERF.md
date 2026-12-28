@@ -31,6 +31,9 @@ sizes in bytes, excluding the separate profiling build.
 The complete samples, output checksums, input/source hashes, compiler hash,
 commands, and profile text are retained in
 [`perf/results/2026-11-04.json`](perf/results/2026-11-04.json).
+The archived reports use `/repo/go4t` for the checkout and `serialize-vm-tests`
+for the runner. Unrelated lock-holder details are omitted. The measured values,
+input checksums and profile samples are unchanged.
 
 ### Environment and uncertainty
 
@@ -252,7 +255,10 @@ throughput-sensitive core, the 10–32x differences in four kernels are substant
 even though each finishes in roughly three seconds on this machine. No compiler
 optimization is attempted as part of this measurement.
 
-## Reproduction and exact commands
+## Reproduction and commands
+
+The examples below use paths relative to the checkout and assume the
+serializer is on `PATH`.
 
 From the repository root, a fresh complete run is:
 
@@ -278,7 +284,7 @@ It exited 0. Its compiler snapshot had been built by the harness with
 `GOMAXPROCS=1 GOGC=100` and this command (also exited 0):
 
 ```sh
-/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests --class short -- go build -o /workspace/go4t/bench/perf/.work/measured-20261104-current/go4t ./cmd/go4t
+serialize-vm-tests --class short -- go build -o ./bench/perf/.work/measured-20261104-current/go4t ./cmd/go4t
 ```
 
 The harness sets `GOMAXPROCS=1`, `GOGC=100`,
@@ -286,17 +292,17 @@ The harness sets `GOMAXPROCS=1`, `GOGC=100`,
 `SERIALIZE_VM_TESTS_TIMEOUT_SECONDS=180`. It generates the shared inputs with:
 
 ```sh
-/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests --class short -- go run ./bench/perf/gen /workspace/go4t/bench/perf/.work/results-20261104/input
+serialize-vm-tests --class short -- go run ./bench/perf/gen ./bench/perf/.work/results-20261104/input
 ```
 
 For each kernel it emits Go, builds the emitted package, and builds the plain-Go
-package. For example, the exact wordfreq build and first timing commands were:
+package. For example, the wordfreq build and first timing commands were:
 
 ```sh
-/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests --class short -- /workspace/go4t/bench/perf/.work/measured-20261104-current/go4t build --emit-go /workspace/go4t/bench/perf/.work/results-20261104/wordfreq/generated --package main /workspace/go4t/bench/perf/wordfreq/main.gt
-/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests --class short -- go build -o /workspace/go4t/bench/perf/.work/results-20261104/wordfreq/go4t-bin /workspace/go4t/bench/perf/.work/results-20261104/wordfreq/generated
-/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests --class short -- go build -o /workspace/go4t/bench/perf/.work/results-20261104/wordfreq/go-bin /workspace/go4t/bench/perf/wordfreq/go
-/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests --class short -- bash -c 'input=$1; shift; exec "$@" < "$input"' go4t-perf-input /workspace/go4t/bench/perf/.work/results-20261104/input/wordfreq.txt /usr/bin/time -f '%e %M' -o /workspace/go4t/bench/perf/.work/results-20261104/wordfreq/go4t-1.time timeout --kill-after=5s 175s /workspace/go4t/bench/perf/.work/results-20261104/wordfreq/go4t-bin
+serialize-vm-tests --class short -- ./bench/perf/.work/measured-20261104-current/go4t build --emit-go ./bench/perf/.work/results-20261104/wordfreq/generated --package main ./bench/perf/wordfreq/main.gt
+serialize-vm-tests --class short -- go build -o ./bench/perf/.work/results-20261104/wordfreq/go4t-bin ./bench/perf/.work/results-20261104/wordfreq/generated
+serialize-vm-tests --class short -- go build -o ./bench/perf/.work/results-20261104/wordfreq/go-bin ./bench/perf/wordfreq/go
+serialize-vm-tests --class short -- bash -c 'input=$1; shift; exec "$@" < "$input"' go4t-perf-input ./bench/perf/.work/results-20261104/input/wordfreq.txt /usr/bin/time -f '%e %M' -o ./bench/perf/.work/results-20261104/wordfreq/go4t-1.time timeout --kill-after=5s 175s ./bench/perf/.work/results-20261104/wordfreq/go4t-bin
 ```
 
 The serializer backgrounds its child. Opening stdin **inside** that reservation
@@ -304,12 +310,12 @@ is necessary; redirecting the serializer's stdin itself yielded EOF in an early
 harness attempt. That attempt is excluded. The final harness also rejects empty
 matching output, so an empty wordfreq result cannot masquerade as a valid run.
 
-Exact profiling commands after the harness creates `profile-generated`:
+Profiling commands after the harness creates `profile-generated`:
 
 ```sh
-/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests --class short -- go build -o /workspace/go4t/bench/perf/.work/results-20261104/wordfreq/profile-bin /workspace/go4t/bench/perf/.work/results-20261104/wordfreq/profile-generated
-GO4T_PERF_CPU_PROFILE=/workspace/go4t/bench/perf/.work/results-20261104/wordfreq/cpu.pprof /home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests --class short -- bash -c 'input=$1; shift; exec "$@" < "$input"' go4t-perf-input /workspace/go4t/bench/perf/.work/results-20261104/input/wordfreq.txt timeout --kill-after=5s 175s /workspace/go4t/bench/perf/.work/results-20261104/wordfreq/profile-bin
-/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests --class short -- go tool pprof -top -nodecount=10 /workspace/go4t/bench/perf/.work/results-20261104/wordfreq/profile-bin /workspace/go4t/bench/perf/.work/results-20261104/wordfreq/cpu.pprof
+serialize-vm-tests --class short -- go build -o ./bench/perf/.work/results-20261104/wordfreq/profile-bin ./bench/perf/.work/results-20261104/wordfreq/profile-generated
+GO4T_PERF_CPU_PROFILE=./bench/perf/.work/results-20261104/wordfreq/cpu.pprof serialize-vm-tests --class short -- bash -c 'input=$1; shift; exec "$@" < "$input"' go4t-perf-input ./bench/perf/.work/results-20261104/input/wordfreq.txt timeout --kill-after=5s 175s ./bench/perf/.work/results-20261104/wordfreq/profile-bin
+serialize-vm-tests --class short -- go tool pprof -top -nodecount=10 ./bench/perf/.work/results-20261104/wordfreq/profile-bin ./bench/perf/.work/results-20261104/wordfreq/cpu.pprof
 ```
 
 All three exited 0. `commands.log` records the expanded commands for every build

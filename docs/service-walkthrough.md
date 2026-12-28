@@ -332,8 +332,8 @@ examples/http-service/.tooling-go4t lsp
 A Python subprocess client sent UTF-8 JSON bodies with
 `Content-Length: <byte count>\r\n\r\n` framing, exactly as in the
 [sales-report session](lsp-verification.md). The CLI exited **0** after
-shutdown/exit, and stderr was empty. `$SERVICE` below replaces the absolute
-`file:///workspace/wip/go4t/.wt/http-service/examples/http-service` URI prefix.
+shutdown/exit, and stderr was empty. `$SERVICE` below stands for the
+absolute file URI of `examples/http-service` in the checkout.
 `<service_test.gt>` and `<service.gt>` mean the exact complete on-disk source
 texts, not literal placeholder text sent to the server. Positions and ranges
 are zero-based UTF-16 positions.
@@ -397,7 +397,7 @@ loading includes that file.
 ### Focused Go regression checks and cleanup
 
 ```sh
-/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests -- go test ./lsp ./docs
+go test ./lsp ./docs
 ```
 
 Observed test output, exit **0**:

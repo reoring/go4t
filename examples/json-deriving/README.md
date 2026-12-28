@@ -56,7 +56,4 @@ go test ./rt ./types ./std ./codegen
 go run ./cmd/go4t check examples/wc/main.gt
 ```
 
-Both passed. In the development environment, commands above were invoked through
-`/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests --` with
-`SERIALIZE_VM_TESTS_MODE=shared`; the runner selected exclusive mode when required
-by memory admission.
+Both checks passed.

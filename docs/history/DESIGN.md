@@ -1175,9 +1175,8 @@ parameterised user data types. Fully applied applications are mirrorable by mono
 
 Input: the approval controller proved read-only decisions; the reviewer asked how thick the Go
 "shell" becomes when the decision requires a write (or a further read) in the middle. Target:
-`examples/attachment-repair-controller` (verbatim copy of platform
-`storage_attachment_repair_operation_controller.go`; its 973 lines include a compare-and-swap
-`Delete` at the decision's centre and a dependent-read observation chain).
+`examples/attachment-repair-controller`, a 973-line Go controller with a compare-and-swap
+`Delete` at the decision's centre and a dependent-read observation chain.
 
 ### Boundary
 

@@ -11,7 +11,7 @@ go build -o /tmp/go4t-lsp-verify ./cmd/go4t
 
 A Python subprocess client sent UTF-8 JSON with `Content-Length: <byte count>\r\n\r\n` framing and read each framed response. The server exited 0 after shutdown/exit; stderr was empty. No LSP defect was encountered.
 
-The trimmed exchange below preserves response text and zero-based UTF-16 ranges. `$SALES` replaces the absolute `file:///workspace/wip/go4t/.wt/lsp-verify/examples/sales-report` URI prefix. Text payload placeholders are explicitly defined below; they are not literal wire values. Each arrow is one complete framed JSON body. `documentSymbol` is trimmed to `summarize`; its full top-level names were `fetchRate`, `fetchRates`, `Row`, `amountJpy`, `summarize`, `table`, `sampleCsv`, `loadCsv`, `main`.
+The trimmed exchange below preserves response text and zero-based UTF-16 ranges. `$SALES` stands for the absolute file URI of `examples/sales-report` in the checkout. Text payload placeholders are explicitly defined below; they are not literal wire values. Each arrow is one complete framed JSON body. `documentSymbol` is trimmed to `summarize`; its full top-level names were `fetchRate`, `fetchRates`, `Row`, `amountJpy`, `summarize`, `table`, `sampleCsv`, `loadCsv`, `main`.
 
 - `<main.gt>` / `<domain.gt>`: exact on-disk files in `examples/sales-report/`.
 - `<unused>`: original main source with `  let unused = 1\n` inserted immediately before the `do` in `main` (line 101, one-based).
@@ -53,7 +53,7 @@ The trimmed exchange below preserves response text and zero-based UTF-16 ranges.
 `lsp/sales_report_test.go` replays the exchange through the existing Content-Length-framed test client and `Serve` (the same entry point used by `go4t lsp`). It reads the real two-file example, asserts exact hover signatures and ranges, cross-file definition, declaration order and the summarize symbol range, both diagnostic severities/messages/ranges and document versions, clearing after restore, and absence of stale hover/definition after a type error. It changes overlays only; source files remain untouched.
 
 ```sh
-/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests -- go test ./lsp
+go test ./lsp
 ```
 
 Observed result: `ok go4t/lsp 0.247s` (exit 0).
@@ -88,5 +88,5 @@ The probe exited 1 and neither `command -v` returned a path. Neither launcher is
 
 An additional filename search found no VS Code/VSCodium installation under
 `/usr/bin/*code*`, `/usr/local/bin/*code*`, `/opt/*code*`, `/usr/share/code*/`,
-`/snap/bin/*code*`, or `/home/vagrant/.local/bin/*code*`; only unrelated utilities
+`/snap/bin/*code*`, or `~/.local/bin/*code*`; only unrelated utilities
 matched. No editor binary was available for the conditional host test.

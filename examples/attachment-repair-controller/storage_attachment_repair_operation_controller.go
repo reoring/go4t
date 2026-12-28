@@ -738,7 +738,7 @@ func (r *AttachmentRepairOperationReconciler) awaitingApprovalStatus(operation *
 	status["safety"] = obs.safety
 	status["execution"] = attachmentRepairExecutionStatus(operation, obs, nil, false, false)
 	status["result"] = "Attachment repair observation is awaiting exact approval"
-	status["nextAction"] = "Approve this operation observation through the trusted Platform API workflow."
+	status["nextAction"] = "Approve this operation observation through the trusted approval workflow."
 	conditions := existingConditions(operation)
 	setCondition(&conditions, condition(operation, "Ready", metav1.ConditionFalse, "AwaitingApproval", "Attachment repair observation is awaiting exact approval"))
 	status["conditions"] = conditionsToUnstructured(conditions)

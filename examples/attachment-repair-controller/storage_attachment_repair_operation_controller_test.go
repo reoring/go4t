@@ -95,7 +95,7 @@ func TestAttachmentRepairApprovalRejectsTargetBindingDrift(t *testing.T) {
 	approvalSpec := fixture.approval.Object["spec"].(map[string]any)
 	approvalSpec["targetBinding"] = map[string]any{
 		"productCluster": map[string]any{
-			"group": "runtime.appthrust.io", "kind": "ClusterDeployment", "namespace": "mgmt",
+			"group": "runtime.example.org", "kind": "ClusterDeployment", "namespace": "mgmt",
 			"name": "wlc-next", "uid": "replacement-deployment-uid", "generation": int64(1),
 		},
 	}
@@ -367,7 +367,7 @@ func TestAttachmentRepairConvergesWhenStaleNodeDisappearsAfterDelete(t *testing.
 
 func TestAttachmentRepairTreatsTerminatingPodAsUnsafe(t *testing.T) {
 	fixture := newAttachmentRepairFixture(false)
-	fixture.pod.Finalizers = []string{"test.appthrust.io/hold"}
+	fixture.pod.Finalizers = []string{"test.example.org/hold"}
 	fixture.pod.DeletionTimestamp = &metav1.Time{Time: attachmentRepairTestNow.Add(-time.Minute)}
 	cl := newAttachmentRepairTestClient(fixture.objects...)
 	reconcileAttachmentRepairOperation(t, fixture.operationReconciler(cl, true), fixture.operation)
@@ -520,7 +520,7 @@ func newAttachmentRepairFixture(dryRun bool) *attachmentRepairFixture {
 		"workflowChannel":          "W",
 		"targetBinding":            attachmentRepairTestControlPlaneTargetBinding(),
 		"storageCapabilityRef":     map[string]any{"name": "rook-ceph"},
-		"persistentVolumeClaimRef": map[string]any{"namespace": "appthrust-system", "name": "postgres-data-private"},
+		"persistentVolumeClaimRef": map[string]any{"namespace": "example-system", "name": "postgres-data-private"},
 		"dryRun":                   dryRun,
 	}
 	if !dryRun {
@@ -531,7 +531,7 @@ func newAttachmentRepairFixture(dryRun bool) *attachmentRepairFixture {
 	capability.SetUID("capability-uid")
 	capability.SetResourceVersion("1")
 	pvc := &corev1.PersistentVolumeClaim{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "appthrust-system", Name: "postgres-data-private", UID: "pvc-private-uid", ResourceVersion: "1"},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "example-system", Name: "postgres-data-private", UID: "pvc-private-uid", ResourceVersion: "1"},
 		Spec:       corev1.PersistentVolumeClaimSpec{StorageClassName: &storageClass, VolumeName: "pv-private"},
 		Status:     corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound},
 	}
@@ -595,7 +595,7 @@ func (f *attachmentRepairFixture) addExactApproval(t *testing.T) {
 func attachmentRepairTestControlPlaneTargetBinding() map[string]any {
 	return map[string]any{
 		"productCluster": map[string]any{
-			"group": "runtime.appthrust.io", "kind": "ClusterDeployment", "namespace": "mgmt",
+			"group": "runtime.example.org", "kind": "ClusterDeployment", "namespace": "mgmt",
 			"name": "wlc-next", "uid": "deployment-uid", "generation": int64(1),
 		},
 	}

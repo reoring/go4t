@@ -6,7 +6,7 @@ uses that mode.
 
 ## Context
 
-The ChangePreview trial needed eight eligibility laws and twelve lifecycle
+A preview environment controller needed eight eligibility laws and twelve lifecycle
 laws. The same signature, result equation and signed preconditions recurred
 throughout. The hard part is distinguishing a retired revision, a new revision
 and a missing creation receipt, not writing the same guard twelve times.
@@ -124,12 +124,10 @@ excerpt; the two stages each retain their own types, one signature and laws.
 ```text
 //go4t:stage eligible eligibility.gt
 //go4t:from next.keep = eligible.keep
-//go4t:fact eligible.branch = x.branchPresent
-//go4t:fact next.branch = x.branchPresent
-//go4t:fact next.retired = x.retiredHead != ""
-//go4t:fact next.hasHead = x.head != ""
-//go4t:fact next.sameHead = x.head == x.retiredHead
-//go4t:yield Rearm = plan{action: previewRearm}
+//go4t:fact next.retired = x.previous != ""
+//go4t:fact next.hasHead = x.revision != ""
+//go4t:fact next.sameHead = x.previous == x.revision
+//go4t:yield Rearm = plan{action: rearm}
 ```
 
 The entry file defines `next`; `eligible.keep` names the checked Bool result
@@ -166,7 +164,7 @@ retirement.
 `Delete` is a request, not evidence of disappearance. `Finalize` names a local
 bookkeeping action, not permission to release an external obligation. Never
 replace [the separate finalizer protocol](0039-controller-composition.md#cleanup-and-longer-workflows)
-with this table. Neither `ApplyFailed` semantics nor a particular CRD, TTL,
+with this table. Neither application-specific failure modes nor a particular CRD, TTL,
 credential, build system or queue belongs in a generic compiler.
 
 Promote a versioned, pure policy only when a second independently owned

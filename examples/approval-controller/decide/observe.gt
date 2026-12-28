@@ -37,7 +37,7 @@ func observeInputs(c client.Client, approval unstructured.Unstructured) IO[Obser
     observedWindow <- _projectFetchedWindow(window)
     let operations = unstructured.newUnstructuredList()
     _ <- unstructured.unstructuredListSetGroupVersionKind(operations, schema.GroupVersionKind{
-      group: "storage.appthrust.io", version: "v1alpha1", kind: "StorageResizeOperationList"
+      group: "storage.example.org", version: "v1alpha1", kind: "StorageResizeOperationList"
     })
     operationsRead <- io.tryIO(client.clientList(c, client.unstructuredListAsObjectList(operations), [client.inNamespaceAsListOption(namespace)]))
     let operationsReadError = match operationsRead { Ok(_) => false; Err(_) => true }
@@ -74,7 +74,7 @@ func _readObject(c client.Client, namespace String, name String, kind String) IO
     do {
       let obj = unstructured.newUnstructured()
       _ <- unstructured.unstructuredSetGroupVersionKind(obj, schema.GroupVersionKind{
-        group: "storage.appthrust.io", version: "v1alpha1", kind: kind
+        group: "storage.example.org", version: "v1alpha1", kind: kind
       })
       fetched <- io.tryIO(client.clientGet(c, types.NamespacedName{namespace: namespace, name: name}, client.unstructuredAsObject(obj), []))
       match fetched {

@@ -22,8 +22,8 @@ division=+Inf, -Inf; NaN=true ordered=true equal=false
 
 The sample is nonempty; its population variance divides by the sample count. Empty input consequently has an IEEE NaN mean rather than a division-by-zero panic. Float values and Int values are distinct types: use `toFloat` when converting a count.
 
-The verification invocation used the VM-wide serialization wrapper:
+Run from the repository root:
 
 ```sh
-SERIALIZE_VM_TESTS_MODE=shared /home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests -- go run ./cmd/go4t run examples/float-num/main.gt
+go run ./cmd/go4t run examples/float-num/main.gt
 ```

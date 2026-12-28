@@ -20,7 +20,7 @@ func newProviderRecoveryCapability(namespace, name string, ready bool) *unstruct
 			"namespace":                    "rook-ceph",
 			"clusterName":                  "rook-ceph",
 			"storageClassName":             defaultRookStorageClassName,
-			"objectStoreName":              "appthrust-object-store",
+			"objectStoreName":              "example-object-store",
 			"objectBucketStorageClassName": defaultRookObjectBucketStorage,
 		},
 	}

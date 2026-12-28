@@ -13,8 +13,8 @@
 | [verified-time](verified-time) | 期限到達と送信後の遅延を別に検査 | `go4t check examples/verified-time && go4t explore examples/verified-time` |
 | [go-decision-template](go-decision-template) | Go リポジトリに go4t を入れる最初の一歩。決定 1 つを `.gt` に書き、Go の API の後ろに置く。`//go:generate`、生成物のコミット、法則、Go のテストを含む、コピーして使える Go モジュール | `cd examples/go-decision-template && go generate ./... && go test ./...` |
 | [go-shell](go-shell) | 最小の Go 外側 + go4t 決定ロジックの雛形 | `go4t run examples/go-shell/core.gt` |
-| [approval-controller](approval-controller) | 実際の controller。元テスト 6 本無変更 | `cd examples/approval-controller && go generate ./... && go test ./...` |
-| [attachment-repair-controller](attachment-repair-controller) | 複数ステップのワークフローの決定ロジックを go4t 化。元テスト 22 本無変更 | `cd examples/attachment-repair-controller && go generate ./... && go test ./...` |
+| [approval-controller](approval-controller) | ストレージの承認処理。回帰テスト 6 本 | `cd examples/approval-controller && go generate ./... && go test ./...` |
+| [attachment-repair-controller](attachment-repair-controller) | 複数ステップのワークフローの決定ロジックを go4t 化。回帰テスト 22 本 | `cd examples/attachment-repair-controller && go generate ./... && go test ./...` |
 | [node-drain-controller](node-drain-controller) | 一から書いた controller。検証済み法則 10 本(cordon 先行、DaemonSet 透過、正確な timeout) | `go4t check examples/node-drain-controller/decide/decide.gt && cd examples/node-drain-controller && go generate ./... && go test ./...` |
 | [sql-service](sql-service) | `go:` import を使う SQLite + Prometheus HTTP サービス | README 参照 |
 | [go-import](go-import) | `go:net/http` / `go:strings` をビルド時に結合。タプル、ハンドルのフィールド、upcast、パッケージ変数(loopback) | `go4t run examples/go-import` |

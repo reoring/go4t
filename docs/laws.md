@@ -229,6 +229,20 @@ law restartKeepsCreate(s State) {
 }
 ```
 
+## Which statements choose the answer?
+
+In an ordinary program, `law` checks a function you wrote. In a `synth`
+input, `law` and named `rules` rows **define** the missing function.
+Use `invariant` for a requirement that must not influence that choice.
+Its proof cannot use another invariant as a lemma. A missing proof is
+generated; an explicit one must pass as written.
+
+For example, “never publish after revocation” would also hold for a service
+that never publishes. Pair it with a positive requirement stating when
+publication must be selected. [Try both kinds of check](law-first.md#check-a-requirement-without-defining-the-answer).
+This checks one decision, not whether a service eventually publishes.
+`explore --invariant` instead checks a property over reachable model states.
+
 ## What a law is
 
 A law can also compare two ways of computing the same result. Below, `Int`

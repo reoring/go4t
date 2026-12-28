@@ -18,7 +18,7 @@ PERF = ROOT / "bench/perf"
 KERNELS = ("wordfreq", "sortints", "nbody", "mapheavy", "mapheavy-mut", "treefold")
 RUNNER = Path(os.environ.get(
     "SERIALIZE_VM_TESTS_RUNNER",
-    "/home/vagrant/.codex/skills/serialize-vm-tests/scripts/serialize-vm-tests",
+    Path.home() / ".codex/skills/serialize-vm-tests/scripts/serialize-vm-tests",
 ))
 
 

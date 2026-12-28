@@ -13,12 +13,11 @@ failure means revocation or whether the last known connection may survive it.
 
 Two trials motivate this distinction:
 
-* The reported Neon Continuity experiment hit a 10,000-step limit on an
-  11-Bool decision. A hand split used five hazard flags for `veto` and six
-  other flags plus that Bool for `selectAction`. It still needed 32 lines
-  of input conversion. The report does not identify the exact exhausted
-  checker operation. Capture that diagnostic before attributing it to tree size.
-* [ChangePreview](0041-native-go-synthesis.md#measured-consequences) eliminated
+* A database connection model hit the 10,000-step proof limit on an
+  11-Bool decision. A manual split used five inputs for the first stage and
+  six other inputs plus that Boolean result for the second. It still needed
+  32 lines of input conversion.
+* A [preview environment controller](0041-native-go-synthesis.md#measured-consequences) eliminated
   the handwritten Go adapter but used 33 **directives**, including output
   mappings. These are not 33 redundant field copies. It also shares facts
   between [explicit stages](0042-grouped-laws-and-lifecycle.md#two-stages-one-package-local-function).
@@ -45,8 +44,7 @@ it. Reject unsupported opt-ins explicitly. Do not combine automatic planning
 with authored `stage`/`from` in this version: the explicit connection already
 owns the partition and its evidence. `fact` and `yield` remain available.
 
-Example policy, deliberately smaller than Neon. This is one complete input,
-not an inferred statement of the product's continuity rules:
+This smaller, self-contained example illustrates the planning problem:
 
 ```text
 package access
@@ -89,7 +87,7 @@ conflict-before-gap diagnostics and preflight accounting of [0037](0037-finite-l
 **Plan after solving, before proof construction.** This ordering can reduce
 proof work; it cannot make an over-budget source table legal. In particular
 20 laws over 13 flags still require 163,840 assignments and stop at 65,536.
-Keep ChangePreview's explicit 7,168-assignment plan, not a special exception.
+Keep the preview example's explicit 7,168-assignment plan, not a special exception.
 Replacing full enumeration with symbolic coverage would need another decision.
 
 ### Automatic projection
@@ -238,7 +236,7 @@ two tables of eight entries. Neither `logged` nor `retry` was needed by the
 decision. [CLI tests](../../cmd/go4t/planning_test.go) checked the entire
 128-row product at the planner, native core and original Go boundaries.
 
-The original eleven-bit Continuity input puts the hazards **first**. Of
+The eleven-bit database model puts the common conditions **first**. Of
 36 masks considered, an exact cut was available, but the flat body and its
 defining scripts cost no more. The planner kept the flat body. The benefit
 there came from splitting only unresolved projections in the proof, not

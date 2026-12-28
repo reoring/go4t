@@ -19,7 +19,7 @@ func newAutopilotTestClient(t *testing.T, objects ...client.Object) client.Clien
 	scheme.AddKnownTypeWithName(storageMaintenanceWindowResourceGVK, &unstructured.Unstructured{})
 	scheme.AddKnownTypeWithName(storageMaintenanceWindowResourceGVK.GroupVersion().WithKind("StorageMaintenanceWindowList"), &unstructured.UnstructuredList{})
 	for _, kind := range []string{"StaticHostPool", "BareMetalPool"} {
-		gvk := schema.GroupVersionKind{Group: "storage.appthrust.io", Version: "v1alpha1", Kind: kind}
+		gvk := schema.GroupVersionKind{Group: "storage.example.org", Version: "v1alpha1", Kind: kind}
 		scheme.AddKnownTypeWithName(gvk, &unstructured.Unstructured{})
 		scheme.AddKnownTypeWithName(gvk.GroupVersion().WithKind(kind+"List"), &unstructured.UnstructuredList{})
 	}
