@@ -1,6 +1,10 @@
 # go4t — Go for types
 
 [English](README.md)
++
++<p align="center">
++  <img src="docs/gopher-proof.svg" width="520" alt="黒板で「AならばB、BならばC。よってAならばC」の証明を仕上げるGopherくん">
++</p>
 
 go4t は、Go の検証ツールであり、通常の Go にコンパイルできる小さな言語です。
 **製品コードは Go のままでも使えます。** 変更前後の返り値を比較し、Go 関数が
@@ -427,3 +431,5 @@ func main() IO[Unit] { ioPure(unit()) }
 ## ライセンス
 
 Apache License 2.0。[LICENSE](LICENSE) を参照。
++
++イラストは Renée French 作の [Go Gopher](https://go.dev/blog/gopher)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）をもとに描きました。

@@ -1,6 +1,10 @@
 # go4t — Go for types
 
 [日本語](README.ja.md)
++
++<p align="center">
++  <img src="docs/gopher-proof.svg" width="520" alt="The Go Gopher finishing a proof on a blackboard: if A implies B and B implies C, then A implies C.">
++</p>
 
 go4t is a verification tool for Go and a small language that compiles to Go.
 **You can keep your production code in Go.** Compare two revisions, check a
@@ -430,3 +434,6 @@ exact `>=`/`>` boundaries on deadlines, "a full zone is never chosen",
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).
++
++The illustration adapts Renée French’s [Go Gopher](https://go.dev/blog/gopher)
++([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
