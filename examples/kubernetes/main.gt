@@ -1,0 +1,25 @@
+package main
+
+import "deletion"
+import "finalizer"
+import "replacement"
+import "generation"
+import "drain"
+
+// go4t check examples/kubernetes       proves the laws in the five modules.
+// go4t explore examples/kubernetes/... checks reachable states in the four machines.
+// go4t run examples/kubernetes         prints concrete outcomes, not proofs.
+func main() IO[Unit] {
+  let deleting = deletion.step(deletion.opened(), deletion.DeleteRequested)
+  let observed = finalizer.step(finalizer.removed(), finalizer.Observe)
+  let released = finalizer.step(observed, finalizer.Reconcile)
+  let fresh = generation.step(generation.updated(), generation.ProbeSucceeded)
+  let published = generation.step(fresh, generation.PublishReady)
+  do {
+    println("Deletion: admitted late request = ${deletion.delayedAccept().admitted}, existing connection still open = ${deleting.connected}")
+    println("Finalizer: held after child removal = ${finalizer.removed().finalizer}, held after confirmation and reconcile = ${released.finalizer}")
+    println("Delayed delete: surviving Pod = ${debug(replacement.delayedDelete().pod)}")
+    println("Ready after spec update: before fresh probe = ${generation.ready(generation.updated())}, after publication = ${generation.ready(published)}")
+    println("Drain complete with terminating Pod = ${drain.drained([drain.Mirror, drain.Terminating, drain.DaemonSet])}")
+  }
+}

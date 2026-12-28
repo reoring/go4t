@@ -1,0 +1,74 @@
+package generation
+
+// One object and one spec update. A successful probe is tied to the
+// generation it checked. Publishing must not relabel it with a newer one.
+type Revision = Unchecked | V1 | V2 deriving Eq, Debug
+
+type State = State{generation: Revision, checked: Revision, readyFor: Revision} deriving Debug
+
+type Event = ProbeSucceeded | UpdateSpec | PublishReady deriving Debug
+
+func initial() State {
+  State(V1, Unchecked, Unchecked)
+}
+
+func step(s State, e Event) State {
+  match e {
+    ProbeSucceeded => s{checked: s.generation}
+    UpdateSpec => s{generation: V2}
+    | PublishReady => if s.checked == s.generation {
+      s{readyFor: s.checked}
+    } else {
+      s
+    }
+  }
+}
+
+// A reader must compare the condition's observedGeneration with metadata.generation.
+func ready(s State) Bool {
+  s.readyFor != Unchecked && s.readyFor == s.generation
+}
+
+func safe(s State) Bool {
+  (s.checked != V2 || s.generation == V2) && (s.readyFor != V2 || s.checked == V2)
+}
+
+law initialIsSafe() {
+  safe(initial())
+}
+
+law preservesSafety(s State, e Event) requires safe(s) {
+  safe(step(s, e))
+} proof {
+  match s {
+    | State(generation, checked, readyFor) => match checked {
+      | V2 => match generation {
+        Unchecked | V1 => absurd
+        V2 => match e
+      }
+      | Unchecked | V1 => match readyFor {
+        V2 => absurd
+        | Unchecked | V1 => match generation {
+          Unchecked | V1 | V2 => match e
+        }
+      }
+    }
+  }
+}
+
+func updated() State {
+  let readyV1 = step(step(initial(), ProbeSucceeded), PublishReady)
+  step(readyV1, UpdateSpec)
+}
+
+law oldConditionIsNotCurrent() {
+  (updated().readyFor == V1) && !ready(updated())
+}
+
+law delayedPublishCannotPromoteOldProbe() {
+  step(step(step(initial(), ProbeSucceeded), UpdateSpec), PublishReady).readyFor == Unchecked
+}
+
+law freshProbeCanPublish() {
+  ready(step(step(updated(), ProbeSucceeded), PublishReady))
+}

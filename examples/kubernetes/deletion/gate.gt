@@ -1,0 +1,81 @@
+package deletion
+
+// One resource and one outstanding request. Admission checks the current
+// deletion flag at the receiver, not just when Reconcile sends the request.
+type State = State{deleting: Bool, inFlight: Bool, connected: Bool, admitted: Bool} deriving Debug
+
+type Event = Reconcile | DeleteRequested | Accept | Restart deriving Debug
+
+func initial() State {
+  State(false, false, false, false)
+}
+
+func step(s State, e Event) State {
+  // admitted records a new connection on this transition only.
+  let next = s{admitted: false}
+  match e {
+    | Reconcile => if s.deleting {
+      next{connected: false}
+    } else {
+      next{inFlight: true}
+    }
+    DeleteRequested => next{deleting: true}
+    | Accept => if s.inFlight && !s.deleting {
+      next{inFlight: false, connected: true, admitted: true}
+    } else {
+      next{inFlight: false}
+    }
+    // A restart does not recall a request already sent.
+    Restart => next
+  }
+}
+
+func safe(s State) Bool {
+  !s.admitted || !s.deleting
+}
+
+law initialIsSafe() {
+  safe(initial())
+}
+
+law preservesSafety(s State, e Event) requires safe(s) {
+  safe(step(s, e))
+} proof {
+  match e {
+    Reconcile => match s.deleting
+    DeleteRequested => refl
+    | Accept => if s.inFlight && !s.deleting {
+      refl
+    } else {
+      refl
+    }
+    Restart => refl
+  }
+}
+
+func opened() State {
+  step(step(initial(), Reconcile), Accept)
+}
+
+law normalRequestOpens() {
+  opened().admitted && opened().connected
+}
+
+func delayedAccept() State {
+  let pending = step(initial(), Reconcile)
+  let deleting = step(step(pending, DeleteRequested), Restart)
+  step(deleting, Accept)
+}
+
+law delayedRequestIsRejected() {
+  !delayedAccept().connected
+}
+
+// Deliberately too strong: try explore --invariant closedImmediately.
+func closedImmediately(s State) Bool {
+  !s.deleting || !s.connected
+}
+
+law nextReconcileCloses() {
+  !step(step(opened(), DeleteRequested), Reconcile).connected
+}

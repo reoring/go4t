@@ -1,0 +1,78 @@
+package finalizer
+
+// The parent is deleting. Its only child cannot be recreated during cleanup.
+// A successful DELETE is not evidence that the child has disappeared.
+type Child = Present | Terminating | Gone deriving Eq, Debug
+
+type State = State{child: Child, confirmedGone: Bool, finalizer: Bool} deriving Debug
+
+type Event = Reconcile | ChildRemoved | Observe | ReadFailed | Restart deriving Debug
+
+func initial() State {
+  State(Present, false, true)
+}
+
+func step(s State, e Event) State {
+  match e {
+    | Reconcile => if s.confirmedGone {
+      s{finalizer: false}
+    } else if s.child == Present {
+      s{child: Terminating}
+    } else {
+      s
+    }
+    | ChildRemoved => if s.child == Terminating {
+      s{child: Gone}
+    } else {
+      s
+    }
+    // Only an authoritative NotFound for this child counts.
+    Observe => s{confirmedGone: s.child == Gone}
+    ReadFailed => s{confirmedGone: false}
+    Restart => s{confirmedGone: false}
+  }
+}
+
+func safe(s State) Bool {
+  // The first clause is the induction hypothesis needed to justify release.
+  (!s.confirmedGone || s.child == Gone) && (s.finalizer || s.child == Gone)
+}
+
+law initialIsSafe() {
+  safe(initial())
+}
+
+law preservesSafety(s State, e Event) requires safe(s) {
+  safe(step(s, e))
+} proof {
+  match s {
+    | State(child, confirmed, held) => match child {
+      | Present | Terminating => match confirmed {
+        true => absurd
+        | false => match held {
+          false => absurd
+          true => match e
+        }
+      }
+      | Gone => match confirmed {
+        true | false => match e
+      }
+    }
+  }
+}
+
+func removed() State {
+  step(step(initial(), Reconcile), ChildRemoved)
+}
+
+law failedReadKeepsFinalizer() {
+  step(step(step(initial(), Reconcile), ReadFailed), Reconcile).finalizer
+}
+
+law restartRequiresFreshEvidence() {
+  step(step(step(removed(), Observe), Restart), Reconcile).finalizer
+}
+
+law cleanupCanFinish() {
+  !step(step(removed(), Observe), Reconcile).finalizer
+}

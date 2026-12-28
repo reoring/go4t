@@ -1,0 +1,73 @@
+package replacement
+
+// One name, two distinct UIDs. Cleanup owns only the original Pod.
+type Pod = Original | Absent | Replacement deriving Eq, Debug
+
+type State = State{pod: Pod, pending: Bool, replaced: Bool} deriving Debug
+
+type Event = Reconcile | Recreate | ApplyDelete | Restart deriving Debug
+
+func initial() State {
+  State(Original, false, false)
+}
+
+func step(s State, e Event) State {
+  match e {
+    // The request carries the original UID, even if delivery is delayed.
+    | Reconcile => if s.pod == Original {
+      s{pending: true}
+    } else {
+      s
+    }
+    Recreate => s{pod: Replacement, replaced: true}
+    // The API server checks DeleteOptions.Preconditions.UID at deletion.
+    | ApplyDelete => if s.pod == Original && s.pending {
+      s{pod: Absent, pending: false}
+    } else {
+      s{pending: false}
+    }
+    Restart => s
+  }
+}
+
+// No other actor deletes the replacement in this model.
+func safe(s State) Bool {
+  !s.replaced || s.pod == Replacement
+}
+
+law initialIsSafe() {
+  safe(initial())
+}
+
+law preservesSafety(s State, e Event) requires safe(s) {
+  safe(step(s, e))
+} proof {
+  match s {
+    | State(pod, pending, replaced) => match replaced {
+      | true => match pod {
+        Original | Absent => absurd
+        Replacement => match e
+      }
+      | false => match e {
+        Reconcile => match pod
+        Recreate => refl
+        ApplyDelete => match pod == Original && pending
+        Restart => refl
+      }
+    }
+  }
+}
+
+law originalCanBeDeleted() {
+  step(step(initial(), Reconcile), ApplyDelete).pod == Absent
+}
+
+func delayedDelete() State {
+  let sent = step(initial(), Reconcile)
+  let replaced = step(sent, Recreate)
+  step(step(replaced, Restart), ApplyDelete)
+}
+
+law replacementSurvives() {
+  delayedDelete().pod == Replacement
+}

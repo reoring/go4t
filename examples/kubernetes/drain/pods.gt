@@ -1,0 +1,40 @@
+package drain
+
+// A simplified node-drain policy: ignore mirror and DaemonSet Pods.
+// An ordinary Pod still blocks completion while it is terminating.
+type Pod = Mirror | DaemonSet | Workload | Terminating deriving Debug
+
+func drained(pods List[Pod]) Bool {
+  match pods {
+    Nil => true
+    | Cons(p, rest) => match p {
+      Mirror => drained(rest)
+      DaemonSet => drained(rest)
+      Workload => false
+      Terminating => false
+    }
+  }
+}
+
+// The blocker can appear anywhere, not just at the head of the API result.
+law workloadBlocks(prefix List[Pod], suffix List[Pod]) {
+  drained(append(prefix, Cons(Workload, suffix))) == false
+} proof {
+  induction prefix {
+    Nil => refl
+    Cons(p, rest) => match p
+  }
+}
+
+law terminatingBlocks(prefix List[Pod], suffix List[Pod]) {
+  drained(append(prefix, Cons(Terminating, suffix))) == false
+} proof {
+  induction prefix {
+    Nil => refl
+    Cons(p, rest) => match p
+  }
+}
+
+law ignoredPodsDoNotBlock() {
+  drained([Mirror, DaemonSet])
+}

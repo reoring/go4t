@@ -8,6 +8,7 @@
 | 例 | 内容 | 実行 |
 | --- | --- | --- |
 | [freshness](freshness/deadline.gt) | 時計を読む順序を変えた Go 関数の比較 | `cd examples/freshness && go4t freshness deadline.gt --go after --func Reconcile --against before` |
+| [kubernetes](kubernetes/main.gt) | クラスタ不要。Reconcile の不変条件4例と Pod リストの帰納法。`go4t run examples/kubernetes` で各シナリオを実行 | `go4t check examples/kubernetes && go4t explore examples/kubernetes/...` |
 | [verified-time](verified-time) | 期限到達と送信後の遅延を別に検査 | `go4t check examples/verified-time && go4t explore examples/verified-time` |
 | [go-decision-template](go-decision-template) | Go リポジトリに go4t を入れる最初の一歩。決定 1 つを `.gt` に書き、Go の API の後ろに置く。`//go:generate`、生成物のコミット、法則、Go のテストを含む、コピーして使える Go モジュール | `cd examples/go-decision-template && go generate ./... && go test ./...` |
 | [go-shell](go-shell) | 最小の Go 外側 + go4t 決定ロジックの雛形 | `go4t run examples/go-shell/core.gt` |
