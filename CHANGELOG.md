@@ -6,6 +6,29 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
+### Added
+
+- **Plan a decision automatically.** `go4t synth FILE.gt --plan auto`
+  identifies fields that affect the answer and considers factoring the
+  decision through one Boolean result. It keeps the original record type
+  and checks the chosen implementation on the full input domain. A flat
+  decision can still win. [Try the access policy](docs/cli.md#plan-a-decision-and-check-independent-requirements).
+- **Check independent requirements.** In synthesis inputs, `invariant`
+  checks the completed function without filling missing cases or choosing
+  a result. The compiler generates missing proofs and preserves authored
+  ones. A confirmed violation reports a concrete input and blocks output.
+- **Inspect the evidence.** Plain synthesis reports the plan and independent
+  checks on stderr. Native comparison includes `stages[].plan` and
+  `obligations` in JSON. A failed requirement is distinct from a mismatch
+  with the original Go function.
+
+Both features work separately or together on a single nonempty flat record
+of Boolean fields. Automatic planning cannot be combined with explicit
+`stage` or `from` wiring. Existing row, assignment and proof limits still
+apply. The `invariant` declaration does not change `go4t explore`.
+
 ## [0.3.0] - 2026-12-28
 
 ### Added
@@ -191,7 +214,8 @@ First tagged release: the language, standard library, `go:` imports,
 `--emit-go`, equational laws, LSP server and self-hosted compiler as described
 in `SPEC.md` at that tag.
 
-[Unreleased]: https://github.com/reoring/go4t/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/reoring/go4t/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/reoring/go4t/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/reoring/go4t/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/reoring/go4t/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/reoring/go4t/releases/tag/v0.1.0
