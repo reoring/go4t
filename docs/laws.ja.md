@@ -2,6 +2,204 @@
 
 [English](laws.md)
 
+## はじめての法則の読み方
+
+クライアントがサーバーに作成要求を送った直後に再起動しました。
+**クライアントが再起動すると、送った要求まで取り消されるのでしょうか。**
+ここでは、取り消されないものとします。まず Go のテストで、次に go4t の法則で表してみましょう。
+
+### 1. Go のテストから始める
+
+クライアントが何をしているかを `Stage`、通信中の要求や応答を `Wire` で表します。
+次のコードを `restart_test.go` に保存すると、`go test restart_test.go` で試せます。
+
+```go
+package restart
+
+import "testing"
+
+func TestRestartKeepsCreate(t *testing.T) {
+	before := State{Stage: "Waiting", Wire: "Creating"}
+	after := restart(before)
+	if got, want := after.Wire, "Creating"; got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+type State struct{ Stage, Wire string }
+
+func restart(s State) State {
+	s.Stage = "Idle"
+	if s.Wire != "Creating" && s.Wire != "Updating" {
+		s.Wire = "Quiet"
+	}
+	return s
+}
+```
+
+返事を待っている `Waiting` の状態ではテストが通ります。では、すでに `Idle` だったら？
+最初の `Stage` を一つに決めずに、同じことを確かめたいところです。
+
+### 2. 同じことを法則で書く
+
+まずはこの 3 行だけ読んでみてください。コードの全文は手順 9 にあります。
+
+```text
+law restartKeepsCreate(s State) {
+  step(s{wire: Creating}, Restart).wire == Creating
+}
+```
+
+`restartKeepsCreate` は法則につけた名前です。`(s State)` は「`State` 型の値を
+**どれでも一つ**選んで `s` とする」と読みます。法則の意味は「作成要求の送信中に
+クライアントが再起動しても、再起動の直後にはまだその要求が通信中である」です。
+
+### 3. `==` は何と何を比べているのか
+
+Go のテストに出てきた `got` と `want` に対応させると、こうなります。
+
+```text
+step(s{wire: Creating}, Restart).wire == Creating
+└─────────────────┬─────────────────┘    └───┬──┘
+           計算結果 (got)              期待値 (want)
+```
+
+左辺の `step` は再起動後の状態を返します。そこから `.wire` で一つの値だけを取り出し、
+右辺の期待値と比べています。再起動の前後で**状態全体が同じ**かどうかを比べているわけではありません。
+
+### 4. `Creating` はどこで定義されているのか
+
+`Creating` は予約語ではありません。この例の中で、次のように定義した値です。
+
+```text
+type Wire = Quiet | Creating | Updating | AcceptedReply deriving Eq
+type Stage = Idle | Waiting
+type State = {stage: Stage, wire: Wire}
+type Event = Restart
+```
+
+`|` は選択肢の区切りです。`Wire` の値は、通信なし（`Quiet`）、作成要求（`Creating`）、
+更新要求（`Updating`）、書き込みを受理したという応答（`AcceptedReply`）のいずれかです。
+`deriving Eq` を付けると、後で出てくる `_request` の中でこれらの値を比較できます。
+この例で使うイベントは `Restart` だけです。
+
+### 5. なぜ `Creating` が 2 回出てくるのか
+
+最初の `Creating` は**入力の指定**、後の `Creating` は**期待する結果**です。
+`s{wire: Creating}` は、`s` の `stage` を引き継ぎ、`wire` だけを `Creating` にした新しい値です。
+元の `s` は書き換えません。Go で構造体をコピーするのと同じです。
+
+```go
+before := s
+before.Wire = "Creating"
+```
+
+### 6. 一度、手で計算してみる
+
+例として `s = State(Waiting, Quiet)` を選びます。括弧の中は `stage`、`wire` の順です。
+左辺を内側から順に計算してみましょう。
+
+```text
+s{wire: Creating}                     → State(Waiting, Creating)
+step(s{wire: Creating}, Restart)      → State(Idle, Creating)
+step(s{wire: Creating}, Restart).wire → Creating
+```
+
+なぜ `stage` だけが変わったのでしょうか。`step` は `Restart` を受け取ると `_restart` を呼びます。
+`_restart` が最初に調べるのは、送信中の要求があるかどうかです。
+
+```text
+func _request(w Wire) Bool {
+  w == Creating || w == Updating
+}
+```
+
+`||` は「または」です。`w` に `Creating` を入れると、最初の比較だけで `true` になります。
+そこで `_restart` は `s{stage: Idle}` を返します。
+クライアントは返事を待つのをやめました。でも、送った要求はまだ通信中です。
+
+### 7. なぜすべての入力について証明できるのか
+
+最初の状態を変えて、もう何通りか試してみましょう。
+真ん中の列は、`wire` を `Creating` に変えた**後**、実際に `step` に渡す値です。
+
+| 元の `s` | `step` に渡す状態 | 再起動後の `wire` |
+| --- | --- | --- |
+| `State(Idle, Quiet)` | `State(Idle, Creating)` | `Creating` |
+| `State(Idle, Updating)` | `State(Idle, Creating)` | `Creating` |
+| `State(Waiting, Creating)` | `State(Waiting, Creating)` | `Creating` |
+| `State(Waiting, AcceptedReply)` | `State(Waiting, Creating)` | `Creating` |
+
+表で試したのは 4 通りです。`stage` は 2 種類、`wire` は 4 種類あるので、
+**全件テスト**なら、元の `s` を 2 × 4 = 8 通りすべて試します。
+
+**この証明では、8 通りを一つずつ試す必要がありません。** `s` の値を決めずに考えてみましょう。
+元の `wire` が何であっても、法則の中で `Creating` に置き換えます。
+もう一つの `stage` は、`_request` がそもそも調べていません。
+`Idle` か `Waiting` かを決めなくても、どんな `s` でも同じ計算でここまで進めます。
+
+```text
+Creating == Creating
+```
+
+左右が同じになりました。これで証明は終わりです。go4t では、この証明方法を `refl` と呼びます。
+証明の書き方を指定しなければ、go4t はまず `refl` を試します。
+証明したのはモデルの性質であって、実際のサーバーが要求を受理するかどうかではありません。
+
+### 8. わざと間違えて反例を見てみる
+
+手順 9 のコードをコピーして、`_restart` の最初の分岐を `s{stage: Idle}` から
+`s{stage: Idle, wire: Quiet}` に変えてみてください。もう一度 `go4t check restart.gt` を
+実行すると、次のように左右の違いが表示されます。
+
+```text
+LHS: Quiet
+RHS: Creating
+```
+
+`LHS` が計算結果、`RHS` が期待値です。反例として `s = State(Idle, Quiet)` が表示されることがあります。
+「最初から `Quiet` なの？」と思ったら、手順 5 を思い出してください。これは元の `s` です。
+法則の中で `wire` を `Creating` に変えてから `step` を呼んだのに、再起動処理がそれを消してしまったのです。
+
+### 9. コード全文を試す
+
+次のコードを `restart.gt` に保存して、`go4t check restart.gt` を実行してください。
+このままなら証明が通ります。次に、手順 8 の変更を試してみましょう。
+
+```go4t
+package restart
+
+type Wire = Quiet | Creating | Updating | AcceptedReply deriving Eq
+
+type Stage = Idle | Waiting
+
+type State = {stage: Stage, wire: Wire}
+
+type Event = Restart
+
+func _request(w Wire) Bool {
+  w == Creating || w == Updating
+}
+
+func _restart(s State) State {
+  if _request(s.wire) {
+    s{stage: Idle}
+  } else {
+    s{stage: Idle, wire: Quiet}
+  }
+}
+
+func step(s State, e Event) State {
+  match e {
+    Restart => _restart(s)
+  }
+}
+
+law restartKeepsCreate(s State) {
+  step(s{wire: Creating}, Restart).wire == Creating
+}
+```
+
 ## 法則とは
 
 `law` に等式を書き、`go4t check` で選んだテスト入力だけでなく全入力について検証できます。
@@ -19,7 +217,7 @@ func main() IO[Unit] { ioPure(unit()) }
 Float 型の式は除外されますが、`dyn.Value` のように Float を含むだけのデータ型は量化変数に使えます。
 `Map` は記号的にモデル化され、`mapLookup(mapInsert(m, k, v), k2)` は
 キーが等しいかどうかのケース分けに簡約されます。法則の実行時コードは生成されません。
-[チュートリアル §13](tutorial.md#13-laws) に cancel の冪等性、
+[チュートリアル §14](tutorial.md#14-laws) に cancel の冪等性、
 `freshness` の `staleIff`、リストの帰納法の例があり、`laws/testdata/placement.gt` と
 `refactor_v2.gt` に Map を持つ決定ロジックとリファクタ同値の証明があります。
 

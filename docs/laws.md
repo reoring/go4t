@@ -2,6 +2,208 @@
 
 [日本語](laws.ja.md)
 
+## Reading your first law
+
+A client sends a request to create an object, then restarts. **Does restarting
+the client cancel the request it already sent?** In our model, no. Let's
+write that down, first as a Go test and then as a go4t law.
+
+### 1. Start with a Go test
+
+We keep track of two things: what the client is doing (`Stage`) and what's
+in transit (`Wire`). Save this as `restart_test.go` and run
+`go test restart_test.go`.
+
+```go
+package restart
+
+import "testing"
+
+func TestRestartKeepsCreate(t *testing.T) {
+	before := State{Stage: "Waiting", Wire: "Creating"}
+	after := restart(before)
+	if got, want := after.Wire, "Creating"; got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+type State struct{ Stage, Wire string }
+
+func restart(s State) State {
+	s.Stage = "Idle"
+	if s.Wire != "Creating" && s.Wire != "Updating" {
+		s.Wire = "Quiet"
+	}
+	return s
+}
+```
+
+The test passes for a client that was `Waiting`. What if the client was
+already `Idle`? We'd like to make the same claim without choosing a stage.
+
+### 2. Say it as a law
+
+Here's the part to read first. The complete go4t file is in step 9.
+
+```text
+law restartKeepsCreate(s State) {
+  step(s{wire: Creating}, Restart).wire == Creating
+}
+```
+
+`restartKeepsCreate` is the name we gave the claim. Read `(s State)` as
+“pick **any** value `s` of type `State`.” The law says that if a create
+request is in flight, it's still in flight immediately after a restart.
+
+### 3. What does `==` compare?
+
+It's the same question as `got` versus `want` in the Go test:
+
+```text
+step(s{wire: Creating}, Restart).wire == Creating
+└─────────────────┬─────────────────┘    └───┬──┘
+                 got                        want
+```
+
+On the left, `step` computes the state after the restart. `.wire` picks out
+one field. On the right is the value we expect for that field. We're **not**
+asking whether the whole state stayed the same.
+
+### 4. Where does `Creating` come from?
+
+It's a name we chose, not a keyword. Here are the types from the example:
+
+```text
+type Wire = Quiet | Creating | Updating | AcceptedReply deriving Eq
+type Stage = Idle | Waiting
+type State = {stage: Stage, wire: Wire}
+type Event = Restart
+```
+
+The `|` separates alternatives. A `Wire` can hold no message (`Quiet`),
+a create or update request (`Creating` or `Updating`), or a reply to an
+accepted write (`AcceptedReply`). `deriving Eq` lets `_request` compare
+these values. `Restart` is the only event we need for this example.
+
+### 5. Why does `Creating` appear twice?
+
+The first `Creating` **sets up the input**. The second is **the expected
+result**. `s{wire: Creating}` makes a new state, keeping `s.stage` and
+replacing just `wire`. It doesn't change `s`. In Go, think of a value copy:
+
+```go
+before := s
+before.Wire = "Creating"
+```
+
+### 6. Work through one example by hand
+
+Take `s = State(Waiting, Quiet)` as a starting value. The fields are
+`stage` first, `wire` second. Read the left side from the inside out:
+
+```text
+s{wire: Creating}                     → State(Waiting, Creating)
+step(s{wire: Creating}, Restart)      → State(Idle, Creating)
+step(s{wire: Creating}, Restart).wire → Creating
+```
+
+Why did only `stage` change? For a `Restart` event, `step` calls `_restart`.
+The first thing `_restart` asks is whether a request is in flight:
+
+```text
+func _request(w Wire) Bool {
+  w == Creating || w == Updating
+}
+```
+
+`||` means “or.” Substitute `Creating` for `w` and the first comparison
+is already true. So `_restart` returns `s{stage: Idle}`. The client stops
+waiting, but the request is still in flight.
+
+### 7. Why does this hold for every input?
+
+Try a few different starting states. The middle column shows what we
+actually pass to `step`, **after** setting `wire` to `Creating`.
+
+| Original `s` | Input to `step` | `wire` after restart |
+| --- | --- | --- |
+| `State(Idle, Quiet)` | `State(Idle, Creating)` | `Creating` |
+| `State(Idle, Updating)` | `State(Idle, Creating)` | `Creating` |
+| `State(Waiting, Creating)` | `State(Waiting, Creating)` | `Creating` |
+| `State(Waiting, AcceptedReply)` | `State(Waiting, Creating)` | `Creating` |
+
+These four examples leave four inputs untested. With two stages and four
+wire values, **exhaustive testing** would check all eight starting states.
+
+**The proof doesn't need to enumerate them.** Leave `s` unspecified.
+The law replaces `s.wire` with `Creating`, so the original `wire` can't
+affect the result. And `_request` never reads `s.stage`, so we don't have
+to choose between `Idle` and `Waiting` either. The same calculation works
+for every `s`:
+
+```text
+Creating == Creating
+```
+
+Both sides are the same. That's the whole proof. go4t calls this `refl`
+and tries it when you leave out the proof. It proves a property of the model,
+not that a real server will accept the request.
+
+### 8. Break the rule and see a counterexample
+
+In a copy of the file below, change the first branch of `_restart` from
+`s{stage: Idle}` to `s{stage: Idle, wire: Quiet}`. Run `go4t check restart.gt`
+again. Look for these lines:
+
+```text
+LHS: Quiet
+RHS: Creating
+```
+
+`LHS` is what we got; `RHS` is what we wanted. The checker can show
+`s = State(Idle, Quiet)` as a counterexample. Why `Quiet`? That's the
+original `s`. The law sets `wire` to `Creating` **before** calling `step`,
+and the broken restart rule clears it.
+
+### 9. Try the complete example
+
+Save this as `restart.gt` and run `go4t check restart.gt`. It should pass
+as written. Then try the change in step 8.
+
+```go4t
+package restart
+
+type Wire = Quiet | Creating | Updating | AcceptedReply deriving Eq
+
+type Stage = Idle | Waiting
+
+type State = {stage: Stage, wire: Wire}
+
+type Event = Restart
+
+func _request(w Wire) Bool {
+  w == Creating || w == Updating
+}
+
+func _restart(s State) State {
+  if _request(s.wire) {
+    s{stage: Idle}
+  } else {
+    s{stage: Idle, wire: Quiet}
+  }
+}
+
+func step(s State, e Event) State {
+  match e {
+    Restart => _restart(s)
+  }
+}
+
+law restartKeepsCreate(s State) {
+  step(s{wire: Creating}, Restart).wire == Creating
+}
+```
+
 ## What a law is
 
 State an equation once and have `go4t check` verify it for every input, rather
@@ -28,7 +230,7 @@ with later writes winning and fields ordered by declaration index, so
 `r{f: a}{f: b}` and `r{f: b}`, and `r{g: c, f: b}` and `r{f: b, g: c}`, share
 normal forms; multi-constructor record updates are not merged.
 Proved laws generate no runtime code. See
-[tutorial §13](tutorial.md#13-laws) for cancellation, the `freshness`
+[tutorial §14](tutorial.md#14-laws) for cancellation, the `freshness`
 `staleIff` guard law and list induction, and `laws/testdata/placement.gt`,
 `refactor_v2.gt` for a Map-based core and a refactoring-equivalence proof.
 

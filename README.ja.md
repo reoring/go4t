@@ -414,7 +414,7 @@ func main() IO[Unit] { ioPure(unit()) }
 | --- | --- |
 | [Go 開発者向けチュートリアル](docs/tutorial.md) | 18 の短い章。すべての go4t スニペットを CI で型検査。 |
 | [言語仕様](SPEC.md) | 文法、型と作用の規則、deriving、公開する Go API、境界表。 |
-| [法則](docs/laws.md) | 法則で扱えること、扱えないこと、証明の書き方。 |
+| [法則](docs/laws.ja.md) | 法則で扱えること、扱えないこと、証明の書き方。 |
 | [「証明済み」が依拠するもの](docs/laws-trust.md) | 法則検査器が信頼している部分と、それぞれの検査方法。 |
 | [Go 連携](docs/go-interop.md) | 3 つの移行構成、境界の規則、`--emit-go`、`go:` import と依存。 |
 | [CLI リファレンス](docs/cli.md) | 全コマンドと終了コード。 |
