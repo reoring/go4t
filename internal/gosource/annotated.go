@@ -1,10 +1,12 @@
 package gosource
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,15 +18,25 @@ const VerifyDirective = "//go4t:verify"
 // Syntax keeps discovery and type checking on the same nodes and positions.
 type Syntax struct {
 	Package
-	Fset  *token.FileSet
-	Files []*ast.File
+	Fset       *token.FileSet
+	Files      []*ast.File
+	FileHashes [][sha256.Size]byte // exact parser inputs, in GoFiles order
 }
 
 // Parse includes comments for generated-file and directive discovery.
 func (p Package) Parse() (*Syntax, error) {
-	s := &Syntax{Package: p, Fset: token.NewFileSet(), Files: make([]*ast.File, len(p.GoFiles))}
+	s := &Syntax{
+		Package: p, Fset: token.NewFileSet(), Files: make([]*ast.File, len(p.GoFiles)),
+		FileHashes: make([][sha256.Size]byte, len(p.GoFiles)),
+	}
 	for i, name := range p.GoFiles {
-		file, err := parser.ParseFile(s.Fset, filepath.Join(p.Dir, name), nil, parser.ParseComments|parser.SkipObjectResolution)
+		path := filepath.Join(p.Dir, name)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		s.FileHashes[i] = sha256.Sum256(data)
+		file, err := parser.ParseFile(s.Fset, path, data, parser.ParseComments|parser.SkipObjectResolution)
 		if err != nil {
 			return nil, err
 		}

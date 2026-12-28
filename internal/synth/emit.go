@@ -12,6 +12,12 @@ import (
 // caller will publish. Keep the source tree intact as the independent contract.
 func Emit(t *Table) ([]byte, error) {
 	e := emitter{Table: t, remaining: maxNodes - 1} // the new function block
+	if t.rules != nil {
+		e.remaining -= t.rules.nodes
+		if e.remaining < 1 {
+			return nil, nodeLimit(t.Target)
+		}
+	}
 	body, err := e.decision(t.Axes, t.Results)
 	if err != nil {
 		return nil, err
@@ -22,6 +28,7 @@ func Emit(t *Table) ([]byte, error) {
 	// Retain File.Source and the original spans for the formatter's comment
 	// anchors. In particular the signature span includes the contextual synth.
 	file := *t.File
+	t.rules.anchorComments(&file)
 	missing := missingProofs(t.File)
 	file.Decls = make([]ast.Decl, 0, len(t.File.Decls)+len(missing))
 	for _, decl := range t.File.Decls {
@@ -32,13 +39,13 @@ func Emit(t *Table) ([]byte, error) {
 		if law, ok := decl.(*ast.LawDecl); ok && missing[law.Name] {
 			proof, err := e.proof(law, body)
 			if err != nil {
-				return nil, err
+				return nil, t.rules.explain(t.File, err, law)
 			}
 			file.Decls = append(file.Decls, proof)
 		}
 	}
 	out := format.File(&file)
-	if err := checkCandidate(t.File, out); err != nil {
+	if err := checkCandidate(t.File, out, t.rules); err != nil {
 		return nil, err
 	}
 	return out, nil

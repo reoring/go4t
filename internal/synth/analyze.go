@@ -51,8 +51,16 @@ func resolveContract(source string) (*analysis, error) {
 	if len(file.Imports) != 0 {
 		return nil, analysisError(&file.Imports[0], "UNSUPPORTED: synthesis does not allow imports")
 	}
+	rules, err := expandRules(file)
+	if err != nil {
+		return nil, err
+	}
+	return resolveExpanded(file, rules)
+}
+
+func resolveExpanded(file *ast.File, rules *ruleExpansion) (*analysis, error) {
 	a := &analysis{
-		Table:        &Table{File: file, Domains: map[string][]string{"Bool": {"false", "true"}}},
+		Table:        &Table{File: file, Domains: map[string][]string{"Bool": {"false", "true"}}, rules: rules},
 		constructors: make(map[string]operand),
 		local:        make(map[string]*ast.TypeDecl),
 	}
@@ -86,13 +94,13 @@ func resolveContract(source string) (*analysis, error) {
 				return nil, analysisError(d, "UNSUPPORTED: synthesis laws must be monomorphic")
 			}
 			if reserved(d.Name) {
-				return nil, analysisError(d, "identifier %q uses reserved prefix", d.Name)
+				return nil, rules.explain(file, analysisError(d, "identifier %q uses reserved prefix", d.Name), d)
 			}
-			if laws[d.Name] != nil {
-				return nil, analysisError(d, "duplicate law %s", d.Name)
+			if prior := laws[d.Name]; prior != nil {
+				return nil, rules.explain(file, analysisError(d, "duplicate law %s", d.Name), prior, d)
 			}
 			if a.Target != nil && d.Name == a.Target.Name || a.constructors[d.Name].typ != "" {
-				return nil, analysisError(d, "duplicate declaration %s", d.Name)
+				return nil, rules.explain(file, analysisError(d, "duplicate declaration %s", d.Name), d)
 			}
 			laws[d.Name] = d
 		case *ast.ProofDecl:
@@ -117,9 +125,13 @@ func resolveContract(source string) (*analysis, error) {
 			record = a.local[t.Name]
 		}
 	}
+	var err error
 	a.input, a.rows, err = a.parameters(params, record, maxRows, "input row")
 	if err != nil {
 		return nil, err
+	}
+	if rules != nil && record == nil {
+		return nil, analysisError(rules.source, "UNSUPPORTED: rules require a single finite record target")
 	}
 	a.Axes = a.input.axes
 	resultType, err := a.finiteType(a.Target.Ret)
@@ -131,11 +143,11 @@ func resolveContract(source string) (*analysis, error) {
 		switch d := decl.(type) {
 		case *ast.LawDecl:
 			if err := a.equation(d, resultType); err != nil {
-				return nil, err
+				return nil, rules.explain(file, err, d)
 			}
 		case *ast.ProofDecl:
 			if err := resolveProof(d, laws[d.Name]); err != nil {
-				return nil, err
+				return nil, rules.explain(file, err, laws[d.Name])
 			}
 		}
 	}

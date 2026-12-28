@@ -1,0 +1,10 @@
+package eligibility
+
+type Observation = { enabled: Bool, deleting: Bool }
+synth func keep(o Observation) Bool
+
+rules keep(o Observation) {
+  removed: o.deleting => false
+  disabled: !o.enabled => false
+  active: o.enabled && !o.deleting => true
+}

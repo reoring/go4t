@@ -23,6 +23,11 @@ func (eq *equation) applies(n int) bool {
 }
 
 func (a *analysis) solve() error {
+	if a.rules != nil {
+		if err := a.checkRules(); err != nil {
+			return err
+		}
+	}
 	first := make([]witness, a.rows)
 	a.Results = make([]string, a.rows)
 	conflict := a.rows
@@ -56,10 +61,11 @@ func (a *analysis) solve() error {
 	if conflict != a.rows {
 		w := first[conflict]
 		call := a.Target.Name + a.tuple(a.Target.Params, conflict, false)
-		return analysisError(w.law, "CONFLICT: law %s%s requires %s == %s; %s: law %s%s requires %s == %s; input %s",
+		err := analysisError(w.law, "CONFLICT: law %s%s requires %s == %s; %s: law %s%s requires %s == %s; input %s",
 			w.law.Name, a.tuple(w.law.Params, w.assignment, true), call, a.Results[conflict],
 			other.law.Pos, other.law.Name, a.tuple(other.law.Params, other.assignment, true), call, disagreement,
 			a.tuple(a.Target.Params, conflict, true))
+		return a.rules.explain(a.File, err, w.law, other.law)
 	}
 	for row, w := range first {
 		if w.law == nil {

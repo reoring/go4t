@@ -8,10 +8,7 @@ import (
 	"go/types"
 	"io"
 	"os"
-	"os/exec"
-	"strings"
 
-	"github.com/reoring/go4t/extern"
 	"github.com/reoring/go4t/internal/gosource"
 )
 
@@ -24,6 +21,7 @@ type Package struct {
 	info    types.Info
 	decls   map[*types.Func]*ast.FuncDecl
 	intBits int64
+	build   map[string]string
 }
 
 // Load selects and type-checks the active Go package containing path.
@@ -36,13 +34,12 @@ func typeCheck(path string, listed *gosource.Syntax) (*Package, error) {
 	s := &Package{path: path, fset: listed.Fset, files: listed.Files, decls: make(map[*types.Func]*ast.FuncDecl)}
 	// Ask the toolchain that selected the files. build.Default snapshots the
 	// process environment at startup and may disagree with go env -w or GOARCH.
-	cmd := exec.Command("go", "env", "GOARCH")
-	cmd.Dir = listed.Dir
-	out, err := cmd.Output()
+	build, err := goEnvironment(listed.Dir)
 	if err != nil {
-		return nil, fmt.Errorf("go env GOARCH: %w", err)
+		return nil, err
 	}
-	arch := strings.TrimSpace(string(out))
+	s.build = build
+	arch := build["GOARCH"]
 	sizes := types.SizesFor("gc", arch)
 	if sizes == nil {
 		return nil, fmt.Errorf("unsupported Go target architecture %q", arch)
@@ -55,8 +52,8 @@ func typeCheck(path string, listed *gosource.Syntax) (*Package, error) {
 	if len(listed.Imports) != 0 {
 		// Only dependencies need export data. The target itself must be
 		// checked from syntax so Uses, Defs and Selections refer to its bodies.
-		loader := extern.Loader{Dir: listed.Dir}
-		if err := loader.Preload(listed.Imports); err != nil {
+		loader, err := loadImports(listed.Package, build)
+		if err != nil {
 			return nil, err
 		}
 		cfg.Importer = importer.ForCompiler(s.fset, "gc", func(path string) (io.ReadCloser, error) {
@@ -67,6 +64,7 @@ func typeCheck(path string, listed *gosource.Syntax) (*Package, error) {
 		Types:      make(map[ast.Expr]types.TypeAndValue),
 		Defs:       make(map[*ast.Ident]types.Object),
 		Uses:       make(map[*ast.Ident]types.Object),
+		Implicits:  make(map[ast.Node]types.Object),
 		Selections: make(map[*ast.SelectorExpr]*types.Selection),
 	}
 	s.pkg, err = cfg.Check(listed.ImportPath, s.fset, s.files, &s.info)

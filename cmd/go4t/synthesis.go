@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/reoring/go4t/internal/recipe"
 	"github.com/reoring/go4t/internal/synth"
@@ -14,6 +15,10 @@ import (
 
 func runSynthesis(flags *flag.FlagSet, args []string) error {
 	out := flags.String("o", "", "output path")
+	var options nativeOptions
+	if flags.Name() == "synth" {
+		options.register(flags)
+	}
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("%s: %w", flags.Name(), err)
 	}
@@ -22,6 +27,9 @@ func runSynthesis(flags *flag.FlagSet, args []string) error {
 		return errors.New(usage)
 	}
 	input := flags.Arg(0)
+	if !controller && options.selected(flags) {
+		return options.run(input, *out)
+	}
 	source, err := os.ReadFile(input)
 	if err != nil {
 		return err
@@ -36,6 +44,11 @@ func runSynthesis(flags *flag.FlagSet, args []string) error {
 	table, err := synth.Analyze(string(source))
 	if err != nil {
 		return diagnostic(input, err)
+	}
+	for _, c := range table.File.Comments {
+		if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(c.Text, "//")), "go4t:") {
+			return diagnostic(input, fmt.Errorf("%s: native directives require --against, --func and --emit-go", c.Pos))
+		}
 	}
 	output, err := synth.Emit(table)
 	if err != nil {

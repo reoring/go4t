@@ -49,8 +49,8 @@ ADRs written in Japanese carry an English summary.
 | [0038](0038-controller-recipes.md) | Generate a reconciler from a reusable controller recipe and local laws | Accepted |
 | [0039](0039-controller-composition.md) | Compose checked controller libraries into one WebApplication reconciler | Accepted |
 | [0040](0040-finite-record-synthesis.md) | Synthesize a decision over a finite observation record without changing the Go ABI | Accepted |
-| [0041](0041-native-go-synthesis.md) | Generate a decision with the original Go signature and compare both executable bodies before publication | Proposed |
-| [0042](0042-grouped-laws-and-lifecycle.md) | Group finite laws without precedence and compose a reusable retirement decision | Proposed |
+| [0041](0041-native-go-synthesis.md) | Generate a decision with the original Go signature and compare both executable bodies before publication | Accepted |
+| [0042](0042-grouped-laws-and-lifecycle.md) | Group finite laws without precedence and compose a reusable retirement decision | Accepted |
 
 The [standard-library law reach report](../laws-std-reach.md) is a generated
 snapshot maintained by `laws/taint_reach_test.go`, not a decision record.

@@ -16,7 +16,7 @@ import (
 // checkCandidate deliberately has no access to the finite domains or rows.
 // A bad decision must fail a proof, and a bad statement must not change what
 // the checker is asked to prove. Never check a tree different from the output.
-func checkCandidate(original *ast.File, source []byte) error {
+func checkCandidate(original *ast.File, source []byte, rules *ruleExpansion) error {
 	file, err := parser.Parse(string(source))
 	if err != nil {
 		return fmt.Errorf("UNKNOWN: parsing emitted source: %w", err)
@@ -30,10 +30,10 @@ func checkCandidate(original *ast.File, source []byte) error {
 	}
 	program, err := types.Check(mods)
 	if err != nil {
-		return fmt.Errorf("UNKNOWN: type checking emitted source: %w", err)
+		return rules.checkedError(original, file, fmt.Errorf("UNKNOWN: type checking emitted source: %w", err))
 	}
 	if failures := laws.CheckProgram(program); len(failures) != 0 {
-		return fmt.Errorf("UNKNOWN: checking emitted proofs: %w", failures[0])
+		return rules.checkedError(original, file, fmt.Errorf("UNKNOWN: checking emitted proofs: %w", failures[0]))
 	}
 	return nil
 }

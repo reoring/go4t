@@ -16,6 +16,9 @@
 //	NamedType := Ident ':' Type // records need at least one field; no positional/named mixing
 //	Func     := 'func' Ident [ TParams ] '(' Params ')' Type Block
 //	Synth    := 'synth' 'func' Ident [ TParams ] '(' Params ')' Type  // ParseSynth only
+//	Rules    := 'rules' Ident '(' Param ')' RuleBlock                // ParseSynth only
+//	RuleBlock := '{' Rule { ';' Rule } [ ';' ] '}'
+//	Rule     := 'when' Expr RuleBlock | Ident ':' Expr '=>' Expr
 //	Extern   := 'extern' 'func' Ident [ TParams ] '(' Params ')' Type '=' String '.' Ident
 //	Law      := 'law' Ident '(' Params ')' '{' Expr '==' Expr '}'
 //	          // parse a single expression with a top-level ==, then retain its operands;
@@ -81,18 +84,19 @@ import (
 )
 
 type Parser struct {
-	toks   []lexer.Token
-	i      int
-	source string // retained for capture-free placeholder names, including interpolation source
+	toks      []lexer.Token
+	i         int
+	source    string // retained for capture-free placeholder names, including interpolation source
+	whenGuard bool   // a following "{ name:" opens a rule block, not a record update
 }
 
 func Parse(src string) (*ast.File, error) {
 	return parseFile(src, false)
 }
 
-// ParseSynth additionally accepts top-level synth func signatures. Only this
-// mode can return a FuncDecl with neither Body nor Extern; the result is input
-// to synthesis, not to ordinary type checking or code generation.
+// ParseSynth additionally accepts top-level synth func signatures and a
+// RulesDecl. The unresolved file is input to synthesis, not to ordinary type
+// checking or code generation. Source and Comments include the entire input.
 func ParseSynth(src string) (*ast.File, error) {
 	return parseFile(src, true)
 }
@@ -252,7 +256,17 @@ func (p *Parser) file(allowSynth bool) *ast.File {
 		f.Imports = append(f.Imports, i)
 		p.skipSemis()
 	}
+	seenRules := false
 	for p.tok().Kind != lexer.EOF {
+		if allowSynth && p.is(lexer.Ident, "rules") {
+			if seenRules {
+				p.fail(p.pos(), "expected at most one rules group")
+			}
+			seenRules = true
+			f.Decls = append(f.Decls, p.rulesDecl())
+			p.skipSemis()
+			continue
+		}
 		decl := p.decl(allowSynth)
 		f.Decls = append(f.Decls, decl)
 		p.skipSemis()
@@ -1515,7 +1529,7 @@ func (p *Parser) projection(e ast.Expr) ast.Expr {
 // recordAhead reports `{ Ident :` on the same line as the preceding token;
 // a newline directly after `{` (inserted `;`) is skipped for the lookahead.
 func (p *Parser) recordAhead() bool {
-	if !p.isP("{") || p.i == 0 || p.toks[p.i-1].Pos.Line != p.pos().Line {
+	if p.whenGuard || !p.isP("{") || p.i == 0 || p.toks[p.i-1].Pos.Line != p.pos().Line {
 		return false
 	}
 	j := p.i + 1

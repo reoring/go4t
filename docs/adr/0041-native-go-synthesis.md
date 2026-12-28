@@ -1,7 +1,7 @@
 # ADR 0041: Synthesize a checked decision with its existing Go signature
 
-Status: Proposed. No command or flag below is available yet. The existing
-`synth`, `build --emit-go`, `verify` and controller recipes keep their contracts.
+Status: Accepted (design). Existing plain `synth`, `build --emit-go`,
+`verify` and controller recipes keep their contracts.
 
 ## Problem and evidence
 
@@ -25,7 +25,7 @@ Remove handwritten **Go glue**, not evidence about what fields mean. Generate
 one reviewable package-local function, not an alternative controller. Existing
 observation, identity checks, effects, ordering and retries remain in Go.
 
-## Proposed interface
+## Interface
 
 Given a Go package with these existing declarations and a reference body for
 `decide`, the caller keeps the same name, input and result types:
@@ -241,6 +241,43 @@ identify the allocating expression or measure reconcile latency.
   the same complexity moves into bindings. Prefer the existing Go with
   [sidecar checks](0034-direct-go.md) if maintenance or runtime cost loses.
 
+## Measured consequences
+
+The same ChangePreview source and domains were exercised again on Go 1.27.5,
+linux/amd64. Both bodies passed the 24 existing unit tests and three existing
+envtests. The five measured reconcile scenarios had identical client read
+counts, ordered write targets and requeues. These were overlays, not an
+application migration. The comparison covers declared inputs, not arbitrary
+strings or all event interleavings.
+
+| Decision | Raw Go inputs | Finite core rows checked | Rows reached by the raw inputs |
+| --- | ---: | ---: | ---: |
+| Preview eligibility → lifecycle | 27,648 | 128 → 512 | 96 → 320 |
+| Build | 24 | 16 | 16 |
+| Source | 5 | 4 | 3 |
+
+All four deliberately faulty candidates (same-head rearm, swapped projections,
+swapped action constants, dropped failure reason) passed synthesis but failed
+raw comparison. No review directory was published for those runs.
+
+Native `decidePreview` took 10.60 ns/op versus 8.77 ns/op for the original in
+the same measurement (median of three 200,000-call runs; eight paths). The
+old adapter in a separate run took 49.29 ns/op versus its 8.159 ns/op control.
+Of the individually measured old projection, eligibility, lifecycle and
+result mapping, only the lifecycle call allocated (16 B/op, one allocation).
+`AllocsPerRun` reported zero for each of eight native preview actions, five
+build paths and three source paths. These are not whole-controller timings.
+
+The three generated replacements totalled 5,024 bytes. The four checked
+stages totalled 11,518 bytes including declarations, directives and proofs.
+Generation, comparison and rechecking took approximately 10–11 seconds per
+target on this build host. Handwritten Go adapters fell from 47 lines to
+zero, but the four new inputs used 92 nonblank lines (59 policy/type/layout
+lines and 33 binding directives), plus three one-line JSON domains. The
+old laws and adapter had 86 nonblank lines combined; the original Go
+functions had 51. This result supports eliminating the runtime boundary,
+not a claim of fewer handwritten lines.
+
 ## Ownership and implementation order
 
 The shared types live in `internal/native/contract.go`. The first native
@@ -272,16 +309,6 @@ is an internal label, never a user-facing Go enum conversion.
   owner assembles stages, calls both gates, publishes evidence, exercises
   the CLI, and repeats the original package trial. No new external dependency.
 
-First freeze `BindingPlan` (typed Go identities, source spans, fact and
-result expressions), `CheckedStage` (axes, decision tree, checked source and
-constructor identities) and a composite evidence envelope. No runtime ABI or
-proof-rule change. Then implement independent slices: `extract` owns typed
-signature and purity resolution; `internal/synth` owns checked stages;
-`codegen` owns native lowering; `internal/verification` and `internal/gobridge`
-own raw execution and replay; `cmd/go4t` owns coordination and publication.
-Do not share an expression evaluator between the candidate and the reference.
-
-Start with the single-stage build decision and failure-payload mutation.
-Then add grouped authoring and stage composition, re-run the complete trial,
-and only then evaluate a reusable lifecycle library. No controller migration
-or release is authorized by this proposal.
+`internal/nativesynth` assembles the plan and validates the evidence.
+`cmd/go4t` owns the review directory and final snapshot check. No runtime ABI
+or proof rule changes. No automatic controller migration or release.

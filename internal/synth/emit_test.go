@@ -164,7 +164,7 @@ law authored(b Bool) { active(Off) == false } proof { match b }
 				t.Fatal(err)
 			}
 			tc.change(file)
-			err = checkCandidate(table.File, format.File(file))
+			err = checkCandidate(table.File, format.File(file), table.rules)
 			if err == nil || !strings.Contains(err.Error(), "UNKNOWN") || !strings.Contains(err.Error(), tc.diagnostic) {
 				t.Fatalf("got %v, want UNKNOWN with %q", err, tc.diagnostic)
 			}

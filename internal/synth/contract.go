@@ -3,7 +3,8 @@ package synth
 
 import "github.com/reoring/go4t/ast"
 
-// Table is a complete, consistent contract. File is the original syntax tree:
+// Table is a complete, consistent contract. File retains the original source
+// and comments with grouped rows expanded to ordinary law declarations.
 // Target occurs in File.Decls, starts at 'synth', ends just after the return
 // type, and has no body. It must never reach the ordinary compiler unresolved.
 type Table struct {
@@ -16,6 +17,7 @@ type Table struct {
 	// in declaration order. Results uses the last parameter as fastest axis.
 	Domains map[string][]string
 	Results []string
+	rules   *ruleExpansion
 }
 
 type Axis struct {

@@ -1,8 +1,8 @@
 # ADR 0042: Group finite laws and reuse a retirement decision
 
-Status: Proposed. The syntax below is illustrative, not accepted by today's
-parser. Grouping can ship without [native Go synthesis](0041-native-go-synthesis.md);
-the two-stage binding depends on it.
+Status: Accepted (design). Grouping works independently of
+[native Go synthesis](0041-native-go-synthesis.md); the two-stage binding
+uses that mode.
 
 ## Context
 
@@ -14,7 +14,7 @@ A first-match decision table would be shorter, but changing row order could
 then silently grant permission. Keep the [0037](0037-finite-law-synthesis.md)
 contract: **all applicable laws must agree; each row must have one result**.
 
-## Proposed authoring surface
+## Authoring surface
 
 Allow one `rules` group for a [finite record](0040-finite-record-synthesis.md)
 target. Its argument is the law binder, not a new runtime variable. In this
@@ -102,8 +102,10 @@ A document-level enumeration matched the named applicable rows and results
 on all 512 inputs, including 16 with two agreeing laws. Removing
 `identicalHead` leaves 16 gaps. Adding its opposite creates 16 conflicts.
 Replacing it instead changes 16 unique answers without a conflict. This is
-an equivalence check of the examples, not a compiler test. Nesting costs
-lines and indentation; it does not halve total source size or proof work.
+an equivalence check of the examples. The [compiler tests](../../internal/synth/rules_lifecycle_test.go)
+also compare each applicable named law and result against the twelve
+ungrouped laws, in both orders, and exercise the three mutations. Nesting
+costs lines and indentation; it does not halve total source size or proof work.
 
 ## Two stages, one package-local function
 
@@ -150,9 +152,10 @@ was correct.
 
 ## What to reuse, and what not to reuse
 
-Treat `next` above as the first reference implementation of a pure retirement
-policy. Do not install a new controller recipe or a standard library import
-for one consumer. Start with a source fixture, not a hidden compiler rule.
+The [retirement fixture](../../cmd/go4t/testdata/retirement/retirement.gt)
+uses `next` above as a pure retirement policy. It is neither a new controller
+recipe nor a standard library import. The compiler knows nothing about
+retirement.
 
 | Owner | Must supply |
 | --- | --- |

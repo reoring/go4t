@@ -224,7 +224,7 @@ func TestEmitRecordMutants(t *testing.T) {
 				t.Fatal(err)
 			}
 			tc.change(f)
-			err = checkCandidate(table.File, format.File(f))
+			err = checkCandidate(table.File, format.File(f), table.rules)
 			if err == nil || !strings.Contains(err.Error(), "UNKNOWN") || !strings.Contains(err.Error(), tc.diagnostic) {
 				t.Fatalf("got %v, want UNKNOWN with %q", err, tc.diagnostic)
 			}
