@@ -6,7 +6,28 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-28
+
 ### Added
+
+- **Verify existing Go decisions.** `go4t analyze ./...` lists extraction
+  candidates. Mark a function `//go4t:verify` and use a relative `go:` import
+  to check [sidecar laws](examples/direct-go) without replacing production Go.
+  `go4t extract` writes a standalone go4t candidate.
+- **Compare implementations.** `go4t verify --base REV` compares changed
+  Go functions; `--against DIR` compares Go with a generated go4t export.
+  Exhaust a declared finite domain or use optional Z3 for supported Bool
+  and wrapping int64 operations. Solver witnesses must reproduce in Go.
+- **Explore state machines.** `go4t explore` finds a shortest safety violation
+  and can replay the trace or save it as a Go regression test. Reaching a
+  search limit is not a proof.
+- **Check observation freshness.** `go4t freshness` checks whether a guard
+  survives intervening calls under a declared policy. Compare two versions
+  or replay a pair of Worlds. See the [one-nanosecond example](examples/freshness).
+- **`proof { auto }`** tries checked lemmas and case splits, with an optional
+  Z3 fallback for whole scalar laws. See [proof assumptions](docs/laws-trust.md).
+- `codegen.GeneratePackage` returns Go sources and the resolved mirror ABI.
+  `extract.Session` reuses the active Go package within a fixed build.
 
 - **Agent skill** (`skills/go4t-dev/SKILL.md`). Instructions for coding agents
   that write go4t: keep `decide` and its laws in go4t and the I/O in Go, how to
@@ -75,6 +96,13 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ### Changed
 
+- **Go API:** `verify/smt.Solve` returns `smt.Result`, not `verify.Report`.
+  Use `Status` and `Model` for solver evidence, not a verification verdict.
+- Revision comparisons check purity independently of go4t emission, so
+  finite comparison also works for pure Go shifts. `--candidate` accepts
+  the original function name or its Go export, including an `Fn` suffix.
+- Freshness checks share compilation across obligations and versions.
+  Each claim is proved independently; a finite search miss stays `UNKNOWN`.
 - Checking and emitting an importable library no longer require a go4t `main`.
   Executable builds still require it; libraries export `Main()` only when declared.
 - Generated Go now includes only dependencies reachable from the entry module,
@@ -131,5 +159,6 @@ First tagged release: the language, standard library, `go:` imports,
 `--emit-go`, equational laws, LSP server and self-hosted compiler as described
 in `SPEC.md` at that tag.
 
-[Unreleased]: https://github.com/reoring/go4t/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/reoring/go4t/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/reoring/go4t/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/reoring/go4t/releases/tag/v0.1.0

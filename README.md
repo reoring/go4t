@@ -32,8 +32,8 @@ reads the clock **before** checking for a wake request. If that lookup starts
 allows `Open`. The [revised code](examples/freshness/after/gate.go) reads the
 clock **after** the lookup and chooses `Drain`.
 
-Run these examples from this checkout with Go 1.22+ on PATH. `@latest`
-installs the latest tag, which may not include these commands.
+Run these examples from this checkout with Go 1.22+ on PATH. The verification
+commands are available starting with go4t v0.2.0.
 
 ```sh
 go build -o ./go4t ./cmd/go4t
@@ -394,8 +394,8 @@ exact `>=`/`>` boundaries on deadlines, "a full zone is never chosen",
 ## Status and what go4t is not
 
 - **Not 1.0.** The current release is
-  [v0.1.0](https://github.com/reoring/go4t/releases/tag/v0.1.0); `@latest`
-  follows the newest tag, `@v0.1.0` pins it. The grammar, standard library
+  [v0.2.0](https://github.com/reoring/go4t/releases/tag/v0.2.0); `@latest`
+  follows the newest tag, `@v0.2.0` pins it. The grammar, standard library
   and Go ABI are stable enough for the ports above and are written down in
   [SPEC.md](SPEC.md), but they can still change between releases. Known
   limits: [SPEC §9](SPEC.md#9-known-limitations).

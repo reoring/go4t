@@ -31,7 +31,7 @@ Z3 連携、移植時の `extract` と `verify --against` は [CLI リファレ�
 問い合わせの**後**に時計を読み、`Drain` を選びます。
 
 Go 1.22 以上を PATH に入れ、このリポジトリのルートで実行します。
-`@latest` は最新のタグを選ぶため、開発版のコマンドが含まれないことがあります。
+以下の検証コマンドは go4t v0.2.0 から使えます。
 
 ```sh
 go build -o ./go4t ./cmd/go4t
@@ -391,8 +391,8 @@ func main() IO[Unit] { ioPure(unit()) }
 ## 現状と go4t でないもの
 
 - **1.0 ではありません。** 現在のリリースは
-  [v0.1.0](https://github.com/reoring/go4t/releases/tag/v0.1.0) です。
-  `@latest` は最新のタグを、`@v0.1.0` はそのバージョンを固定します。
+  [v0.2.0](https://github.com/reoring/go4t/releases/tag/v0.2.0) です。
+  `@latest` は最新のタグを、`@v0.2.0` はそのバージョンを固定します。
   文法、標準ライブラリ、Go ABI は、上記の移植に使える程度に安定しており、
   [SPEC.md](SPEC.md) に記述しています。ただし、リリース間で変わる可能性があります。
   既知の制限は [SPEC §9](SPEC.md#9-known-limitations) にあります。
