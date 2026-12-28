@@ -54,6 +54,7 @@ ADRs written in Japanese carry an English summary.
 | [0043](0043-observation-planning.md) | Derive field projections and an optional Boolean split from one complete decision | Accepted |
 | [0044](0044-independent-obligations.md) | Check independent safety and positive requirements without hand-maintained case splits | Accepted |
 | [0045](0045-guarded-relational-invariants.md) | Project guarded inputs and check permissions and multiple calls on one observation | Accepted |
+| [0046](0046-verification-contracts.md) | Check projection fidelity, track external assumptions and replay failures against Go | Accepted |
 
 The [standard-library law reach report](../laws-std-reach.md) is a generated
 snapshot maintained by `laws/taint_reach_test.go`, not a decision record.

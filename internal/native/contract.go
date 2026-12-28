@@ -9,6 +9,7 @@ import (
 	"go/types"
 
 	gt "github.com/reoring/go4t/ast"
+	"github.com/reoring/go4t/internal/contract"
 	"github.com/reoring/go4t/verify"
 )
 
@@ -66,6 +67,8 @@ type Plan struct {
 	InputType, OutputType string
 	Unused                []string
 	Comparisons           []Comparison
+	Projection            []contract.Projection
+	ProbeImports          map[string]string
 }
 
 // Axis describes the raw Go domain, not a stage's projected Boolean values.
@@ -90,6 +93,7 @@ type Candidate struct {
 // On a mismatch Facts includes every stage's projected named inputs.
 type RawEvidence struct {
 	verify.Report
-	Covered map[string]uint64          `json:"covered,omitempty"`
-	Facts   map[string]map[string]bool `json:"facts,omitempty"`
+	Covered    map[string]uint64           `json:"covered,omitempty"`
+	Facts      map[string]map[string]bool  `json:"facts,omitempty"`
+	Projection []contract.ProjectionResult `json:"projection,omitempty"`
 }
