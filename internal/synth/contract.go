@@ -20,6 +20,7 @@ type Table struct {
 	rules   *ruleExpansion
 	// Invariants are ordinary laws in File, but never defining equations.
 	obligations map[string]bool
+	claims      map[string]claimPlan
 }
 
 type Axis struct {
@@ -64,6 +65,7 @@ type PlanReport struct {
 type ObligationReport struct {
 	Name         string          `json:"name"`
 	Premises     int             `json:"premises"`
+	Examined     int             `json:"examined"`
 	Proof        string          `json:"proof"`
 	Status       string          `json:"status"`
 	Dependencies []string        `json:"dependencies,omitempty"`

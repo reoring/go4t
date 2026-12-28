@@ -228,24 +228,6 @@ func (d *decisionReader) tree(expr ast.Expr, before int, typ string, reads *int)
 
 // Only called after tree has checked the complete expression and arm order.
 func (d *decisionReader) value(expr ast.Expr, row int) string {
-	for {
-		switch x := expr.(type) {
-		case *ast.Match:
-			var test bool
-			if f, ok := x.Scrut.(*ast.Field); ok {
-				test = row&d.stride[f.Name] != 0
-			} else {
-				test = d.value(x.Scrut, row) == "true"
-			}
-			if test {
-				expr = x.Arms[1].Body
-			} else {
-				expr = x.Arms[0].Body
-			}
-		case *ast.BoolLit:
-			return strconv.FormatBool(x.Value)
-		case *ast.Ident:
-			return x.Name
-		}
-	}
+	value, _ := d.residual(expr, cube{fixed: -1, positive: row})
+	return value
 }
