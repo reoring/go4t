@@ -6,6 +6,8 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
 ### Added
 
 - **Generate a decision from laws.** `go4t synth` derives a function and
@@ -27,9 +29,14 @@ the grammar, standard library and Go ABI may change between minor versions.
   and a receiver that rejects stale operations. The application still
   supplies its API types, manager and permissions.
 
-Use a checkout of `main` for these commands. Native comparison executes Go
-code, including package initialization. Use trusted packages only.
-`EXHAUSTIVE` covers the declared input domain, not every possible Go value.
+Native comparison executes Go code, including package initialization.
+Use trusted packages only. `EXHAUSTIVE` covers the declared input domain,
+not every possible Go value.
+
+### Fixed
+
+- `go4t fmt` preserves the distinction between a numeric selector on an
+  integer literal, such as `(0).1`, and a floating-point literal (`0.1`).
 
 ## [0.2.0] - 2026-12-28
 
@@ -184,6 +191,7 @@ First tagged release: the language, standard library, `go:` imports,
 `--emit-go`, equational laws, LSP server and self-hosted compiler as described
 in `SPEC.md` at that tag.
 
-[Unreleased]: https://github.com/reoring/go4t/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/reoring/go4t/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/reoring/go4t/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/reoring/go4t/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/reoring/go4t/releases/tag/v0.1.0

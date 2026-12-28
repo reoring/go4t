@@ -1,6 +1,6 @@
 ---
 name: go4t-dev
-description: Write, check and embed go4t (.gt) programs. Use for laws and proofs, go4t synth (finite decisions and flat records), go4t controller (OwnedConfigMap and WebApplication), Go exports, and check diagnostics. For compiler changes follow CONTRIBUTING.md.
+description: Write, check and embed go4t (.gt) programs. Use for laws and proofs, synth with grouped rules, native Go replacements and comparison, controller generation, Go exports and check diagnostics. For compiler changes follow CONTRIBUTING.md.
 ---
 
 # go4t development
@@ -24,6 +24,7 @@ and `SPEC.md` differ, `SPEC.md` wins.
 | --- | --- |
 | An existing Go function | `go4t analyze ./...` then `go4t check` with a verified Go import and laws. Extraction alone is not proof. |
 | A missing finite decision | Write one `synth func` signature and equations. Let `synth` derive the body and missing proofs. |
+| A proposed replacement for a pure Go function | Use `synth --against` to keep private types and compare both functions. Do not replace code just to verify it. |
 | A supported Kubernetes profile | Use `controller` with the existing Go API fields and local intent laws. Do not add a `synth func` signature. |
 | Other decisions, recursive data or arithmetic | Write an ordinary pure function and laws, as below. |
 
@@ -56,6 +57,47 @@ go4t build --emit-go core --package gate generated/gate.gt
   are not contradictions or proof. Do not weaken guards to force success.
 - Exercise the exported Go function against independent expected results.
   Remove one law in a scratch copy and require the specific gap or conflict.
+
+### Grouped laws and native Go (v0.3.0)
+
+Use `rules` to share a record binder and `when` to add a precondition
+to every nested row. Each named row becomes a law, not an ordered branch.
+Overlaps must agree; no default fills a gap. For the gate above, replace
+the two laws with:
+
+```text
+rules allow(o Facts) {
+  disabled: !o.enabled => false
+  when o.enabled {
+    pending: !o.approved => false
+    accepted: o.approved => true
+  }
+}
+```
+
+Native mode targets a pure package function with one argument and one
+result. Each stage takes a flat Boolean record. Use `//go4t:fact` for
+projections from `x`, `//go4t:yield` for results by name, and optionally
+`//go4t:stage` and `//go4t:from` for one upstream Boolean decision.
+Run only on trusted code in the invoking Go module: initialization runs
+too. From this checkout with the matching CLI:
+
+```sh
+fixture=cmd/go4t/testdata/retirement
+out=$(mktemp -d)
+go4t synth "$fixture/retirement.gt" --against "$fixture" --func decide \
+  --domain "$fixture/domain.json" --emit-go "$out/review" &&
+go4t check "$out/review/stage0.gt" &&
+go4t check "$out/review/stage1.gt"
+```
+
+Review `candidate.go` and `evidence.json` before any replacement. Require
+`EXHAUSTIVE` for the declared inputs. Report each finite core separately
+from the Go comparisons, including `uncovered` rows. The example checks
+4 and 512 core rows and 1,152 snapshots, not arbitrary strings. Follow
+[the negative example](../../docs/law-first.md#catch-a-wrong-law) to verify
+that consistent but wrong rules produce `COUNTEREXAMPLE` and no output
+directory. Keep the original tests and measure allocations per path.
 
 ### Controller generation
 
