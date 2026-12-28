@@ -44,7 +44,8 @@ check it against the real precondition; otherwise keep bounded diagnostics.
 
 ## Integration contracts
 
-* Analysis owns `Table.claims` and scope checks. `claimPlan.guard` is the
+* Analysis keys `Table.claims` by original declaration identity, not spelling,
+  so an unrelated law cannot borrow a premise. `claimPlan.guard` is the
   resolved cube, including a guard helper if present. For existing simple
   claims `updates` is nil. For a relation, `predicate` points to the original
   helper, `updates` contains one empty cube, `expected` is nil. For a tuple,
@@ -53,10 +54,11 @@ check it against the real precondition; otherwise keep bounded diagnostics.
 * Projection owns `inspectClaim` for simple claims. Use `decisionReader` on
   the frozen tree. The common `residual` stops at a free original stride.
   Proof generation still follows actual eliminators, not a compressed verdict.
-* Relational refinement owns `(*emitter).relationProof(t *Table, root ast.Expr,
+* Relational refinement owns `(*emitter).relationProof(t *Table, d *decisionReader,
   law *ast.LawDecl, plan claimPlan, r *ObligationReport, generate bool)
   (*ast.ProofDecl, error)`. Populate counts and diagnose even for authored
-  proofs. Call `confirmClaim(t, root, law, input, actual, rhs)` for violations,
+  proofs. Share one validated reader across claims. Call
+  `confirmClaim(t, d.root, law, input, actual, rhs)` for violations,
   using `false`/`true` for predicates or `(A, B)` strings for tuples. Bound
   both search and emission. Never draw proof assumptions from another claim.
 * The checker owns exact premise diagnostics, not acceptance. Integration owns
@@ -72,3 +74,26 @@ seventeen-claim model directly, compare all four alternatives and recovery
 triples to an independent model, and retain gap, conflict and incorrect-output
 mutations. A later, separate decision would be needed for nested observations,
 semantic equivalence of arbitrary helpers, or symbolic defining coverage.
+
+## Measured consequences
+
+On Go 1.27.5 linux/amd64 without Z3, all three twelve-flag model variants
+passed `synth --plan auto` and standalone `check` with generated proofs and
+no warnings. Each validated the frozen decision on all 4,096 rows. The
+capacity flag remained in the contract but was not read by the decision.
+
+| Claims | Satisfying assignments charged | Diagnostic representatives |
+| --- | ---: | ---: |
+| Sixteen control claims | 14,542 | 31 |
+| Control plus one more single-flag requirement | 16,590 | 32 |
+| Fifteen focused claims, one permission predicate and one recovery tuple | 18,639 | 54 |
+
+In the last variant, the permission predicate covered 4,096 inputs in 23
+classes; the recovery tuple covered two capacities in one class. These
+counts do not measure normalization steps or predict execution speed.
+The compiled candidate agreed with the previous model on 1,024 observations;
+the other 3,072 flag combinations used an explicit extension of that oracle.
+The permission sets matched on 1,024 × 4 alternatives and the recovery
+conditions on 2 × 4³ triples. A gap, a conflict, two wrong decisions, a
+changed permission arm and a reordered recovery result were all rejected.
+This is model evidence, not equivalence to a deployed Go implementation.

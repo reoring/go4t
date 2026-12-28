@@ -240,7 +240,9 @@ generated; an explicit one must pass as written.
 For example, “never publish after revocation” would also hold for a service
 that never publishes. Pair it with a positive requirement stating when
 publication must be selected. [Try both kinds of check](law-first.md#check-a-requirement-without-defining-the-answer).
-This checks one decision, not whether a service eventually publishes.
+A [permission predicate or tuple of calls](cli.md#plan-a-decision-and-check-independent-requirements)
+can also relate decisions under different observations. Neither form proves
+that a service eventually publishes.
 `explore --invariant` instead checks a property over reachable model states.
 
 ## What a law is
@@ -427,6 +429,11 @@ A proof that succeeds instead reports:
 ```text
 warning: law <name>: no arguments satisfying requires were found in 128 candidates; the law may say nothing
 ```
+
+For a flat Boolean record, a conjunction of fields or negated fields gives
+a binding directly: set the required bits and try the remaining fields as
+false. The checker evaluates the original guard on this binding, including
+guards named by synthesis helpers. A witness is not a proof of the law.
 
 The warning does not change the exit status: a bounded search can miss a narrow
 but satisfiable range. An unsupported parameter type means zero candidates

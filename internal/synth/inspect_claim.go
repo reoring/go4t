@@ -13,25 +13,20 @@ import (
 
 // inspectClaim is diagnostic only. Even exhaustive agreement here must be
 // followed by a checked proof. A failure needs a second, ordinary evaluation.
-func inspectClaim(t *Table, root ast.Expr, law *ast.LawDecl, report *ObligationReport) error {
-	report.Premises, report.Input, report.Expected, report.Actual = 0, nil, "", ""
-	d, err := readDecision(t, root)
-	if err != nil {
-		return err
-	}
-	claim, err := d.claim(law, t.Target.Name)
+func (d *decisionReader) inspectClaim(t *Table, law *ast.LawDecl, report *ObligationReport) error {
+	report.Premises, report.Examined = 0, 0
+	report.Input, report.Expected, report.Actual = nil, "", ""
+	claim, err := d.claim(law, t)
 	if err != nil {
 		return analysisError(law, "invariant %s: %v", law.Name, err)
 	}
+	report.Premises = claim.guard.count(len(t.Results))
+	reduced := d.cofactor(d.root, claim.guard)
 	first := -1
 	var expected, actual string
-	for row, solved := range t.Results {
-		if row&claim.fixed != claim.positive {
-			continue
-		}
-		report.Premises++
-		got := d.value(root, row)
-		if got != solved {
+	err = d.representatives(reduced, claim.guard, claim.field, func(row int, got string) error {
+		report.Examined++
+		if got != t.Results[row] {
 			return analysisError(law, "invariant %s: frozen decision disagrees with solved row %d", law.Name, row)
 		}
 		want := claim.constant
@@ -40,26 +35,20 @@ func inspectClaim(t *Table, root ast.Expr, law *ast.LawDecl, report *ObligationR
 		}
 		if claim.accepted != nil {
 			if claim.accepted[got] {
-				continue
+				return nil
 			}
 		} else if got == want {
-			continue
+			return nil
 		}
-		if first < 0 {
+		// A cut or a field used only by the property can visit a more
+		// significant input after a less significant one.
+		if first < 0 || row < first {
 			first, expected, actual = row, want, got
 		}
-	}
-	if report.Premises == 0 {
-		return analysisError(law, "invariant %s: requires can never hold", law.Name)
-	}
-	if first < 0 {
 		return nil
-	}
-	input := make(map[string]bool, len(t.Axes))
-	bindings := make([]string, len(t.Axes))
-	for i, axis := range t.Axes {
-		input[axis.Field] = first&axis.Stride != 0
-		bindings[i] = fmt.Sprintf("%s.%s = %t", law.Params[0].Name, axis.Field, input[axis.Field])
+	})
+	if err != nil || first < 0 {
+		return err
 	}
 	if claim.accepted != nil {
 		var allowed []string
@@ -72,6 +61,18 @@ func inspectClaim(t *Table, root ast.Expr, law *ast.LawDecl, report *ObligationR
 		if expected == "" {
 			expected = "match result true (no accepted constructor)"
 		}
+	}
+	return reportCounterexample(t, d.root, law, report, first, expected, actual)
+}
+
+// Replay a simple or relational failure on the complete original input.
+// A diagnostic projection alone never establishes a counterexample.
+func reportCounterexample(t *Table, root ast.Expr, law *ast.LawDecl, report *ObligationReport, first int, expected, actual string) error {
+	input := make(map[string]bool, len(t.Axes))
+	bindings := make([]string, len(t.Axes))
+	for i, axis := range t.Axes {
+		input[axis.Field] = first&axis.Stride != 0
+		bindings[i] = fmt.Sprintf("%s.%s = %t", law.Params[0].Name, axis.Field, input[axis.Field])
 	}
 	rhs := expected
 	if law.Predicate {
@@ -86,14 +87,15 @@ func inspectClaim(t *Table, root ast.Expr, law *ast.LawDecl, report *ObligationR
 }
 
 type groundClaim struct {
-	fixed, positive int // guard masks, including fields absent from the decision
-	constant        string
-	field           int
-	accepted        map[string]bool // exhaustive enum predicate, including false arms
+	guard    cube // includes fields absent from the decision
+	constant string
+	field    int
+	accepted map[string]bool // exhaustive enum predicate, including false arms
 }
 
-func (d *decisionReader) claim(law *ast.LawDecl, target string) (groundClaim, error) {
+func (d *decisionReader) claim(law *ast.LawDecl, t *Table) (groundClaim, error) {
 	var c groundClaim
+	target := t.Target.Name
 	if len(law.Params) != 1 || len(law.TParams) != 0 {
 		return c, fmt.Errorf("expected one record binder")
 	}
@@ -102,16 +104,24 @@ func (d *decisionReader) claim(law *ast.LawDecl, target string) (groundClaim, er
 		return c, fmt.Errorf("invalid record binder %s", binder)
 	}
 	if err := guards(law.Requires, func(expr ast.Expr, want bool) error {
+		if _, call := expr.(*ast.Call); call && want {
+			// Only the original analyzed statement can borrow a resolved
+			// helper guard. Its cube already includes all direct conjuncts.
+			if plan, ok := t.claims[law]; ok && len(plan.updates) == 0 {
+				c.guard = plan.guard
+				return nil
+			}
+		}
 		bit := d.field(expr, binder)
 		if bit == 0 {
 			return fmt.Errorf("expected a signed Boolean field guard")
 		}
-		if c.fixed&bit != 0 && (c.positive&bit != 0) != want {
+		if c.guard.fixed&bit != 0 && (c.guard.positive&bit != 0) != want {
 			return fmt.Errorf("requires can never hold")
 		}
-		c.fixed |= bit
+		c.guard.fixed |= bit
 		if want {
-			c.positive |= bit
+			c.guard.positive |= bit
 		}
 		return nil
 	}); err != nil {
@@ -175,11 +185,15 @@ func confirmClaim(t *Table, root ast.Expr, law *ast.LawDecl, input map[string]bo
 	fn.Body = &ast.Block{Result: root}
 	file.Decls = nil
 	for _, decl := range t.File.Decls {
-		if _, ok := decl.(*ast.TypeDecl); ok {
+		switch decl.(type) {
+		case *ast.TypeDecl, *ast.FuncDecl:
+			if decl == t.Target {
+				decl = &fn
+			}
 			file.Decls = append(file.Decls, decl)
 		}
 	}
-	file.Decls = append(file.Decls, &fn, law)
+	file.Decls = append(file.Decls, law)
 	mods, err := modules.LoadStandalone(&file)
 	if err != nil {
 		return err

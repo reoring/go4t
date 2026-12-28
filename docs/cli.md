@@ -150,10 +150,36 @@ flat record of Boolean fields. The result is a Bool or a nullary enum.
   Boolean result. It may keep the flat form. It cannot be combined with
   explicit `stage` or `from` wiring. `fact` and `yield` still apply.
 - `invariant` uses the [law syntax](laws.md#what-a-law-is) in a synthesis
-  input, with a single call on the whole record. Use a result equation, a
-  Boolean call or its negation, or an exhaustive Boolean-valued `match` on
-  the enum result. Join Boolean fields or their negations with `&&` in guards.
-  Run `check` on the **output**, where each invariant is an ordinary law.
+  input. Use a result equation, a Boolean call or its negation, or an
+  exhaustive Boolean-valued `match` on an enum result. Join Boolean fields
+  or their negations with `&&` in guards. A local guard function can name
+  such a conjunction. Run `check` on the **output**, where each invariant is
+  an ordinary law.
+
+To check a permission relation or several decisions together, append these
+declarations to the [access policy](../cmd/go4t/testdata/access/policy.gt):
+
+```text
+func permitted(o Seen, a Action) Bool {
+  match a {
+    Withdraw => o.revoked || o.fault || o.replaced
+    Publish => o.ready && !o.revoked && !o.fault && !o.replaced
+    Preserve => o.connected && !o.ready
+    Wait => !o.connected && !o.ready
+  }
+}
+func healthy(o Seen) Bool { !o.revoked && !o.fault && !o.replaced }
+invariant allowed(o Seen) { permitted(o, decide(o)) }
+invariant recovery(o Seen) requires healthy(o) {
+  (decide(o{ready: false, connected: true}),
+   decide(o{ready: false, connected: false}),
+   decide(o{ready: true})) == (Preserve, Wait, Publish)
+}
+```
+
+The first claim checks the chosen action, not every possible action. Each
+call in the second starts from the same `o`. This checks the three decisions
+under stated conditions, not whether recovery eventually occurs.
 
 Plain `synth` writes source to stdout unless `-o` is given. The JSON
 summary, when present, goes to stderr alongside human diagnostics. With
@@ -165,11 +191,13 @@ on success. Use `stages[].plan` instead of `plan` in that report.
 | `plan.shape`, `plan.cut`, `plan.rest` | `flat` or `cut`; for a cut, the fields used before and after the Boolean split. |
 | `plan.unused` | Fields omitted from the decision, not from the signature or comparison domain. |
 | `plan.table_sizes`, `plan.validated` | Internal table sizes versus the number of original inputs checked. Do not add the table sizes to infer coverage. |
-| `obligations[]` | Claim name, proof origin, number of inputs satisfying its guards (`premises`) and status. A confirmed violation includes `input`, `expected` and `actual`. |
+| `obligations[]` | Claim name, proof origin, number of satisfying inputs (`premises`), representative cases inspected for diagnostics (`examined`) and status. A confirmed violation includes `input`, `expected` and `actual`. |
 
 The full table must fit **before** planning: at most 16,384 inputs and
 65,536 defining assignments before guard filtering. Invariants have their
-own 65,536-assignment budget. `--limit` controls raw Go comparisons, not
+own 65,536-assignment budget **after** guard filtering and **before**
+projection. Pinning one of twelve flags costs 2,048 assignments, even
+when the residual decision is constant. `--limit` controls raw Go comparisons, not
 these budgets. An `obligations` counterexample refutes a requirement;
 a `raw` counterexample shows a difference between Go functions. An
 inconclusive proof is neither. See the [finite synthesis specification](../SPEC.md#finite-synthesis-inputs).

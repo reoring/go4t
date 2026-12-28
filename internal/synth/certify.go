@@ -38,7 +38,7 @@ func definitionsOnly(t *Table) *Table {
 	}
 	// Comments are anchored against the complete input on the final render.
 	file.Comments = nil
-	def.File, def.obligations = &file, nil
+	def.File, def.obligations, def.claims = &file, nil, nil
 	return &def
 }
 
@@ -168,13 +168,18 @@ func EmitWithPlan(t *Table, auto bool) ([]byte, Evidence, error) {
 			if err != nil {
 				return nil, evidence, failedPhase("proof", err)
 			}
-			if auto {
-				if err := validateDecision(defs, root, &a.Report); err != nil {
-					return nil, evidence, failedPhase("planning", err)
+			// Validate the whole frozen tree once, even without planning.
+			// All claims use this reader, never a planner's abbreviated table.
+			reader, err := checkedDecision(defs, root, evidence.Plan)
+			if err != nil {
+				phase := "proof"
+				if auto {
+					phase = "planning"
 				}
+				return nil, evidence, failedPhase(phase, err)
 			}
 			if len(t.obligations) != 0 {
-				out, err := a.checkObligations(t, root, frozen, &evidence)
+				out, err := a.checkObligations(t, reader, frozen, &evidence)
 				if err != nil {
 					failure := failedPhase("obligations", err)
 					failure.Defined = true
@@ -188,7 +193,7 @@ func EmitWithPlan(t *Table, auto bool) ([]byte, Evidence, error) {
 	panic("unreachable: last proof attempt cannot retry")
 }
 
-func (a *attempt) checkObligations(t *Table, root ast.Expr, frozen []byte, evidence *Evidence) ([]byte, error) {
+func (a *attempt) checkObligations(t *Table, reader *decisionReader, frozen []byte, evidence *Evidence) ([]byte, error) {
 	authored := make(map[string]*ast.ProofDecl)
 	for _, d := range t.File.Decls {
 		if p, ok := d.(*ast.ProofDecl); ok && t.obligations[p.Name] {
@@ -212,18 +217,32 @@ func (a *attempt) checkObligations(t *Table, root ast.Expr, frozen []byte, evide
 				}
 			})
 		}
-		if err := inspectClaim(t, root, law, r); err != nil {
+		plan := t.claims[law]
+		var proof *ast.ProofDecl
+		var err error
+		if len(plan.updates) != 0 {
+			proof, err = a.relationProof(t, reader, law, plan, r, p == nil)
+		} else {
+			err = reader.inspectClaim(t, law, r)
+			if err == nil && p == nil {
+				pinned := make(map[string]bool)
+				for _, axis := range t.Axes {
+					if plan.guard.fixed&axis.Stride != 0 {
+						pinned[axis.Field] = plan.guard.positive&axis.Stride != 0
+					}
+				}
+				proof, err = a.proofWithPins(law, reader.root, pinned)
+			}
+		}
+		if err != nil {
 			var failure *Failure
 			if errors.As(err, &failure) {
 				r.Status = failure.Outcome
+				return nil, err
 			}
-			return nil, err
+			return nil, fmt.Errorf("invariant %s: %w", law.Name, err)
 		}
 		if p == nil {
-			proof, err := a.proof(law, a.Root)
-			if err != nil {
-				return nil, fmt.Errorf("invariant %s: %w", law.Name, err)
-			}
 			a.generated[law.Name] = proof
 		}
 	}

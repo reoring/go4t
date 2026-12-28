@@ -17,7 +17,7 @@ func (a *analysis) statementError(name string, err error) error {
 
 // Resolve an independent claim without constructing an equation or evaluating
 // the target. Only the frozen, checked implementation can refute a claim.
-func (a *analysis) invariant(law *ast.LawDecl, resultType string) error {
+func (a *analysis) invariant(law *ast.LawDecl, resultType string, plan *claimPlan) error {
 	if a.input.record == nil || len(a.Axes) == 0 {
 		return analysisError(law, "UNSUPPORTED: invariants require one nonempty flat Bool record")
 	}
@@ -30,19 +30,30 @@ func (a *analysis) invariant(law *ast.LawDecl, resultType string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := a.resolveGuards(law, scope); err != nil {
+	plan.guard, err = a.claimGuard(law.Requires, scope, true)
+	if err != nil {
 		return err
 	}
+	if tuple, ok := law.LHS.(*ast.TupleLit); ok && !law.Predicate {
+		return a.tupleInvariant(law, scope, tuple, resultType, plan)
+	}
 
-	// Peel only the permitted predicate forms. Equations always require the
-	// direct call on the left, even when their right side is literal true.
+	// Peel only the permitted predicate forms. A simple equation always
+	// requires a direct call, even when its right side is literal true.
 	subject := law.LHS
 	if law.Predicate {
-		if m, ok := subject.(*ast.Match); ok {
+		if call, h := a.helperCall(subject); h != nil {
+			if err := a.useHelper(call, h, scope, resultType); err != nil {
+				return err
+			}
+			plan.predicate = h.decl
+			plan.updates = []cube{{}}
+			subject = call.Args[1]
+		} else if m, ok := subject.(*ast.Match); ok {
 			if resultType == "Bool" {
 				return analysisError(m, "UNSUPPORTED: invariant match requires an enum result")
 			}
-			if err := a.invariantArms(m, resultType); err != nil {
+			if err := a.invariantArms(m, resultType, nil); err != nil {
 				return err
 			}
 			subject = m.Scrut
@@ -68,7 +79,8 @@ func (a *analysis) invariant(law *ast.LawDecl, resultType string) error {
 	return err
 }
 
-func (a *analysis) invariantArms(m *ast.Match, resultType string) error {
+// Only a permission helper can read fields in the arms of the match.
+func (a *analysis) invariantArms(m *ast.Match, resultType string, fields *layout) error {
 	seen := make([]bool, len(a.result))
 	for i := range m.Arms {
 		arm := &m.Arms[i]
@@ -90,7 +102,11 @@ func (a *analysis) invariantArms(m *ast.Match, resultType string) error {
 		if arm.Guard != nil {
 			return analysisError(arm.Guard, "UNSUPPORTED: invariant match arms cannot have guards")
 		}
-		if _, ok := arm.Body.(*ast.BoolLit); !ok {
+		if fields != nil {
+			if err := a.permissionExpr(arm.Body, *fields); err != nil {
+				return err
+			}
+		} else if _, ok := arm.Body.(*ast.BoolLit); !ok {
 			return analysisError(arm.Body, "UNSUPPORTED: expected a Bool literal in invariant match arm for %s", pat.Name)
 		}
 	}

@@ -3,6 +3,7 @@ package laws
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/reoring/go4t/ast"
 	"github.com/reoring/go4t/types"
@@ -10,8 +11,8 @@ import (
 
 // ConfirmGroundCounterexample replays one diagnostic for a checked, single
 // Bool-record law. It never searches, assumes a premise, or proves a law.
-// actual is the decision result (before an enclosing ! or match); rhs is the
-// equation's right side, true for a predicate. Both use source scalar names.
+// Use the decision result before an enclosing ! or match, the truth value
+// of a permission predicate, or the complete tuple for a multi-call law.
 func ConfirmGroundCounterexample(p *types.Program, name string, input map[string]bool, actual, rhs string) error {
 	e := newEvaluator(p)
 	goal, err := e.extractLaw(name)
@@ -75,12 +76,31 @@ func ConfirmGroundCounterexample(p *types.Program, name string, input map[string
 			return err
 		}
 	}
-	matches := func(value *term, want string) bool {
-		return value.kind == "bool" && strconv.FormatBool(value.flag) == want ||
-			value.kind == "ctor" && len(value.args) == 0 && sourceName(p, value.ctor.Name) == want
-	}
-	if !matches(left, actual) || !matches(right, rhs) {
+	if actual == "" || rhs == "" || groundValue(p, left) != actual || groundValue(p, right) != rhs {
 		return fmt.Errorf("ground values disagree with the reported counterexample")
 	}
 	return nil
+}
+
+// Ground diagnostics use source constructor names, not qualified internal
+// names or a pretty-printer that may abbreviate large terms.
+func groundValue(p *types.Program, value *term) string {
+	switch value.kind {
+	case "bool":
+		return strconv.FormatBool(value.flag)
+	case "ctor":
+		if len(value.args) == 0 {
+			return sourceName(p, value.ctor.Name)
+		}
+	case "tuple":
+		parts := make([]string, len(value.args))
+		for i, arg := range value.args {
+			parts[i] = groundValue(p, arg)
+			if parts[i] == "" {
+				return ""
+			}
+		}
+		return "(" + strings.Join(parts, ", ") + ")"
+	}
+	return ""
 }

@@ -20,7 +20,7 @@ type Table struct {
 	rules   *ruleExpansion
 	// Invariants are ordinary laws in File, but never defining equations.
 	obligations map[string]bool
-	claims      map[string]claimPlan
+	claims      map[*ast.LawDecl]claimPlan
 }
 
 type Axis struct {

@@ -30,6 +30,7 @@ type analysis struct {
 	*Table
 	constructors map[string]operand
 	local        map[string]*ast.TypeDecl
+	helpers      map[string]*claimHelper
 	input        layout
 	result       []string
 	rows         int
@@ -83,10 +84,10 @@ func resolveExpanded(file *ast.File, rules *ruleExpansion) (*analysis, error) {
 				return nil, err
 			}
 		case *ast.FuncDecl:
-			if d.Body != nil || d.Extern != nil {
-				return nil, analysisError(d, "UNSUPPORTED: other functions are not allowed in synthesis")
+			if d.Extern != nil {
+				return nil, analysisError(d, "UNSUPPORTED: extern functions are not allowed in synthesis")
 			}
-			if a.Target != nil || len(d.TParams) != 0 {
+			if d.Body == nil && (a.Target != nil || len(d.TParams) != 0) {
 				return nil, analysisError(d, "UNSUPPORTED: expected exactly one monomorphic synth func")
 			}
 			if err := valueName(d, d.Name); err != nil {
@@ -95,10 +96,17 @@ func resolveExpanded(file *ast.File, rules *ruleExpansion) (*analysis, error) {
 			if d.Name == "main" {
 				return nil, analysisError(d, "main must have type func() IO[Unit]")
 			}
-			if laws[d.Name] != nil || a.constructors[d.Name].typ != "" {
-				return nil, a.statementError(d.Name, analysisError(d, "duplicate declaration %s", d.Name))
+			if laws[d.Name] != nil || a.constructors[d.Name].typ != "" || a.hasFunction(d.Name) {
+				return nil, a.statementError(d.Name, rules.explain(file, analysisError(d, "duplicate declaration %s", d.Name), laws[d.Name]))
 			}
-			a.Target = d
+			if d.Body == nil {
+				a.Target = d
+			} else {
+				if a.helpers == nil {
+					a.helpers = make(map[string]*claimHelper)
+				}
+				a.helpers[d.Name] = &claimHelper{decl: d}
+			}
 		case *ast.LawDecl:
 			if len(d.TParams) != 0 {
 				return nil, a.statementError(d.Name, analysisError(d, "UNSUPPORTED: synthesis laws must be monomorphic"))
@@ -109,7 +117,7 @@ func resolveExpanded(file *ast.File, rules *ruleExpansion) (*analysis, error) {
 			if prior := laws[d.Name]; prior != nil {
 				return nil, a.statementError(d.Name, rules.explain(file, analysisError(d, "duplicate law %s", d.Name), prior, d))
 			}
-			if a.Target != nil && d.Name == a.Target.Name || a.constructors[d.Name].typ != "" {
+			if a.hasFunction(d.Name) || a.constructors[d.Name].typ != "" {
 				return nil, a.statementError(d.Name, rules.explain(file, analysisError(d, "duplicate declaration %s", d.Name), d))
 			}
 			laws[d.Name] = d
@@ -152,20 +160,27 @@ func resolveExpanded(file *ast.File, rules *ruleExpansion) (*analysis, error) {
 		return nil, err
 	}
 	a.result = a.Domains[resultType]
+	if len(a.obligations) != 0 {
+		a.claims = make(map[*ast.LawDecl]claimPlan, len(a.obligations))
+	}
 	claimInstances := 0
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
 		case *ast.LawDecl:
 			if a.obligations[d.Name] {
-				// Charge a separate full input product before filtering guards.
-				if a.rows > maxInstances-claimInstances {
+				var claim claimPlan
+				if err := a.invariant(d, resultType, &claim); err != nil {
+					return nil, a.statementError(d.Name, err)
+				}
+				// Charge original inputs satisfying this guard, not projected
+				// leaves or individual calls within a tuple.
+				count := claim.guard.count(a.rows)
+				if count > maxInstances-claimInstances {
 					return nil, &Failure{Phase: "obligations", Outcome: "UNKNOWN",
 						Err: analysisError(d, "UNKNOWN: obligation assignment limit exceeded (%d) at invariant %s", maxInstances, d.Name)}
 				}
-				claimInstances += a.rows
-				if err := a.invariant(d, resultType); err != nil {
-					return nil, a.statementError(d.Name, err)
-				}
+				claimInstances += count
+				a.claims[d] = claim
 			} else if err := a.equation(d, resultType); err != nil {
 				return nil, rules.explain(file, err, d)
 			}
@@ -181,8 +196,15 @@ func resolveExpanded(file *ast.File, rules *ruleExpansion) (*analysis, error) {
 		if d, ok := decl.(*ast.TypeDecl); ok && a.Domains[d.Name] == nil && d != record {
 			return nil, analysisError(d, "UNSUPPORTED: record %s must be the sole synthesis input", d.Name)
 		}
+		if d, ok := decl.(*ast.FuncDecl); ok && d != a.Target && !a.helpers[d.Name].used {
+			return nil, analysisError(d, "UNSUPPORTED: function %s is not used as an invariant helper", d.Name)
+		}
 	}
 	return a, nil
+}
+
+func (a *analysis) hasFunction(name string) bool {
+	return a.Target != nil && a.Target.Name == name || a.helpers[name] != nil
 }
 
 // Explicit proofs are preserved for checking against the completed body.
@@ -279,7 +301,7 @@ func (a *analysis) declareType(d *ast.TypeDecl, laws map[string]*ast.LawDecl) er
 		if !unicode.IsUpper(first) {
 			return analysisError(c, "constructor name must be capitalised")
 		}
-		if a.constructors[c.Name].typ != "" || laws[c.Name] != nil || a.Target != nil && c.Name == a.Target.Name {
+		if a.constructors[c.Name].typ != "" || laws[c.Name] != nil || a.hasFunction(c.Name) {
 			return a.statementError(c.Name, analysisError(c, "duplicate declaration %s", c.Name))
 		}
 		if values != nil {

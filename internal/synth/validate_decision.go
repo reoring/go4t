@@ -11,6 +11,7 @@ import (
 // decisionReader interprets the actual expression on original record values.
 // Its only bit positions are the full-table strides, never projected indices.
 type decisionReader struct {
+	root                   ast.Expr
 	binder, record, result string
 	stride                 map[string]int
 	enum                   map[string]bool
@@ -18,11 +19,31 @@ type decisionReader struct {
 }
 
 func validateDecision(t *Table, root ast.Expr, report *PlanReport) error {
-	report.Validated = 0
+	_, err := checkedDecision(t, root, report)
+	return err
+}
+
+// A plan report is optional, agreement with every original row is not.
+func checkedDecision(t *Table, root ast.Expr, report *PlanReport) (*decisionReader, error) {
+	if report != nil {
+		report.Validated = 0
+	}
 	d, err := readDecision(t, root)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	if report != nil {
+		err = d.validatePlan(t, report)
+	} else {
+		_, err = d.checkRows(t)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+func (d *decisionReader) validatePlan(t *Table, report *PlanReport) error {
 	if err := d.declarations(t); err != nil {
 		return err
 	}
@@ -65,13 +86,18 @@ func validateDecision(t *Table, root ast.Expr, report *PlanReport) error {
 	} else if report.Shape != "cut" || report.Polarity != cutPolarity || !slices.Equal(report.TableSizes, []int{1 << len(cut), 2 << len(rest)}) {
 		return fmt.Errorf("invalid cut decision metadata")
 	}
+	validated, err := d.checkRows(t)
+	report.Validated = validated
+	return err
+}
+
+func (d *decisionReader) checkRows(t *Table) (int, error) {
 	for row, want := range t.Results {
-		if got := d.value(root, row); got != want {
-			return fmt.Errorf("decision row %d: expected %s, got %s", row, want, got)
+		if got := d.value(d.root, row); got != want {
+			return row, fmt.Errorf("decision row %d: expected %s, got %s", row, want, got)
 		}
-		report.Validated++
 	}
-	return nil
+	return len(t.Results), nil
 }
 
 // Compare the resolved layout with the original declaration, including fields
@@ -121,7 +147,7 @@ func readDecision(t *Table, root ast.Expr) (*decisionReader, error) {
 	if !inputOK || !outputOK || len(record.Args) != 0 || len(result.Args) != 0 || len(t.Domains[result.Name]) == 0 {
 		return nil, fmt.Errorf("invalid decision signature")
 	}
-	d := &decisionReader{binder: param.Name, record: record.Name, result: result.Name, stride: make(map[string]int)}
+	d := &decisionReader{root: root, binder: param.Name, record: record.Name, result: result.Name, stride: make(map[string]int, len(t.Axes))}
 	rows := 1
 	for i := len(t.Axes) - 1; i >= 0; i-- {
 		a := t.Axes[i]

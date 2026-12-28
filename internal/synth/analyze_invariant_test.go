@@ -88,13 +88,43 @@ func TestAnalyzeInvariantCannotDefine(t *testing.T) {
 	analyzeTable(t, groupedBits+claim+"law all(z Bits) { choose(z) == true }", "true", "true", "true", "true")
 }
 
+func TestAnalyzeInvariantPrefixBudget(t *testing.T) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "package p\ntype R = {%s}\nsynth func f(r R) Bool\nlaw all(x R) { f(x) == true }\n", recordFields(14, "Bool"))
+	for i := range 3 {
+		fmt.Fprintf(&b, "invariant free%d(y R) { f(y) }\n", i)
+	}
+	full := b.String() + "invariant free3(y R) { f(y) }\n"
+	// 3 full cubes plus 8,192 + 4,096 + ... + 1 = 65,535.
+	var pins strings.Builder
+	for i := range 14 {
+		fmt.Fprintf(&pins, " requires y.x%d && y.x%d", i, i)
+		fmt.Fprintf(&b, "invariant prefix%d(y R)%s { f(y) }\n", i, pins.String())
+	}
+	if _, err := resolveContract(b.String()); err != nil {
+		t.Fatal(err)
+	}
+	point := "(y R)" + pins.String() + " { f(y) }\n"
+	for _, exact := range []string{full, b.String() + "invariant last" + point} {
+		if _, err := resolveContract(exact); err != nil {
+			t.Fatal(err)
+		}
+		rejectInvariant(t, exact+"invariant over"+point, "UNKNOWN", "obligation assignment limit exceeded (65536)", "at invariant over")
+	}
+}
+
 func TestAnalyzeInvariantAssignments(t *testing.T) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "package p\ntype R = {%s}\nsynth func f(r R) Bool\n", recordFields(14, "Bool"))
 	for i := range 4 {
-		fmt.Fprintf(&b, "law d%d(x R) { f(x) == x.x13 }\ninvariant c%d(y R) requires y.x0 { f(y) == y.x13 }\n", i, i)
+		fmt.Fprintf(&b, "law d%d(x R) { f(x) == x.x13 }\ninvariant c%d(y R) requires ready(y) requires ready(y) { f(y) == y.x13 }\n", i, i)
 	}
-	// Each role independently fills its budget, irrespective of guards.
+	// Four 8,192-input guards and two unguarded claims cost exactly
+	// 65,536. Repeated pins, including across clauses, buy no extra space.
+	b.WriteString(`func ready(x R) Bool { !x.x0 && !x.x0 }
+invariant all(y R) { f(y) == y.x13 }
+invariant both(y R) { (f(y), f(y{x0: true})) == (true, true) }
+`)
 	source := b.String()
 	table, err := Analyze(source)
 	if err != nil {
@@ -103,8 +133,13 @@ func TestAnalyzeInvariantAssignments(t *testing.T) {
 	if len(table.Results) != maxRows || table.Results[0] != "false" || table.Results[maxRows-1] != "true" {
 		t.Fatal("wrong full-domain result at the assignment limit")
 	}
-	const extra = "invariant extra(y R) requires !y.x0 { f(y) == y.x13 }"
-	rejectInvariant(t, source+extra, "UNKNOWN", "12:1:", "obligation assignment limit exceeded (65536)", "extra")
+	// One extra assignment, even if the decision reads only one bit.
+	const extra = `invariant extra(y R) requires y.x0 && y.x1 && y.x2 && y.x3 && y.x4 && y.x5 && y.x6
+  requires y.x7 && y.x8 && y.x9 && y.x10 && y.x11 && y.x12 && y.x13 { f(y) == true }`
+	rejectInvariant(t, source+extra, "UNKNOWN", "15:1:", "obligation assignment limit exceeded (65536)", "extra")
+	rejectInvariant(t, source+"invariant unguarded(y R) { f(y) }", "UNKNOWN", "obligation assignment limit")
+	rejectInvariant(t, source+"invariant bad(y R) requires ready(y) && y.x0 { f(y) }", "UNSUPPORTED", "contradictory guard on y.x0")
+	rejectInvariant(t, source+"invariant bad(y R) { f(y.missing) }", "UNSUPPORTED", "unknown field missing")
 	// Preflight also precedes solving conflicting definitions.
 	rejectInvariant(t, strings.Replace(source, "== x.x13", "== true", 1)+extra, "UNKNOWN", "obligation assignment limit")
 	rejectAnalysis(t, source+"law more(x R) { f(x) == true }", "UNKNOWN: ground assignment limit exceeded (65536)")

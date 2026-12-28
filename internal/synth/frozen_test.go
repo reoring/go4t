@@ -80,6 +80,52 @@ law denied(o Seen) { decide(o) == Deny } proof {
 	}
 }
 
+func TestFrozenSpecificationHelper(t *testing.T) {
+	const input = `package gate
+type Seen = { ready: Bool, revoked: Bool, logged: Bool }
+type Action = Grant | Deny
+synth func decide(o Seen) Action
+rules decide(o Seen) {
+  disabled: o.revoked => Deny
+  pending: !o.ready => Deny
+  grant: !o.revoked && o.ready => Grant
+}
+func active(x Seen) Bool { x.ready && !x.revoked }
+invariant enabled(v Seen) requires active(v) requires v.ready { decide(v) == Grant }
+`
+	table, err := Analyze(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, evidence, err := EmitWithPlan(table, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(evidence.Obligations) != 1 || evidence.Obligations[0].Premises != 2 || evidence.Obligations[0].Examined != 1 {
+		t.Fatalf("guard did not pin the decision: %+v", evidence)
+	}
+	// A stronger precondition still proves the law, but cannot be substituted
+	// for the helper the author supplied.
+	changed := strings.Replace(string(out), "x.ready && !x.revoked", "x.ready && !x.revoked && x.logged", 1)
+	if err := checkCandidate(table.File, []byte(changed), table.rules); err == nil || !strings.Contains(err.Error(), "statement preservation") {
+		t.Fatalf("helper changed without detection: %v", err)
+	}
+
+	bad, err := Analyze(strings.Replace(input, "== Grant", "== Deny", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejected, evidence, err := EmitWithPlan(bad, false)
+	var failure *Failure
+	if rejected != nil || !errors.As(err, &failure) || failure.Outcome != "COUNTEREXAMPLE" {
+		t.Fatalf("expected replay against the named guard: %v", err)
+	}
+	r := evidence.Obligations[0]
+	if !r.Input["ready"] || r.Input["revoked"] || r.Input["logged"] || r.Actual != "Grant" {
+		t.Fatalf("unexpected witness: %+v", r)
+	}
+}
+
 func TestFrozenNestedRewrite(t *testing.T) {
 	const base = `package gate
 type Seen = { a: Bool }

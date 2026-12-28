@@ -35,18 +35,24 @@ func (e *evaluator) searchCandidates(law lawGoal, witnessOnly bool) candidateSea
 	e.fuel, e.nextID = StepLimit, 0
 	e.assumptions, e.currentGoal, e.renormalizing = nil, nil, false
 	e.solutions = make(map[int]*term)
-	seeds := e.candidateLiterals(law)
 	result := candidateSearch{}
 	generators := make([]*candidateGenerator, len(law.Params))
 	cache := make(map[candidateKey]*candidateGenerator)
 	var sub map[*types.TVar]types.Type
 	var typeBindings []string
+	var pins []*candidateGenerator
 	if info := e.p.Laws[law.Name]; info != nil && len(info.TParams) != 0 {
 		sub = make(map[*types.TVar]types.Type, len(info.TParams))
 		for _, param := range info.TParams {
 			sub[param] = types.Int
 			typeBindings = append(typeBindings, param.Name+" = Int")
 		}
+	} else if law.Requires != nil && len(law.Params) == 1 {
+		pins = e.premiseFields(law)
+	}
+	var seeds map[string][]*term
+	if pins == nil {
+		seeds = e.candidateLiterals(law)
 	}
 	for i, param := range law.Params {
 		typ := param.Type
@@ -60,6 +66,9 @@ func (e *evaluator) searchCandidates(law lawGoal, witnessOnly bool) candidateSea
 			result.message = "counterexample search skipped: no candidates for " + e.sourceName(types.TypeString(param.Type))
 			return result
 		}
+	}
+	if pins != nil {
+		generators[0].pinFields(pins)
 	}
 	random := rand.New(rand.NewPCG(1, 0))
 	bindings := child(nil)

@@ -88,9 +88,33 @@ law proceed() { allow(true, true) == true }
 
 - `--plan auto` は、分割しない判定と、途中で一つの Bool を渡す二段の判定を比較します。
   分割しない場合もあります。手動の `stage`・`from` とは併用できません。`fact`・`yield` は使えます。
-- `invariant` は合成入力で[法則](laws.ja.md#法則とは)と同じ書式を使い、レコード全体を渡す呼び出しを一つだけ書きます。
-  本体は結果の等式、Bool を返す呼び出しかその否定、または列挙型の結果を網羅して Bool を返す `match` です。
-  前提は Bool フィールドかその否定を `&&` でつなぎます。`check` は各要件が通常の `law` になった**出力側**に実行します。
+- `invariant` は合成入力で[法則](laws.ja.md#法則とは)と同じ書式を使います。
+  結果の等式、Bool を返す呼び出しかその否定、列挙型の結果を網羅して Bool を返す `match` を書けます。
+  前提は Bool フィールドかその否定を `&&` でつなぎます。その連言に関数で名前を付けることもできます。
+  `check` は各要件が通常の `law` になった**出力側**に実行します。
+
+[アクセス判定の例](../cmd/go4t/testdata/access/policy.gt)に、選んだ操作が許されることと、条件を変えた三つの判断を追加できます。
+
+```text
+func permitted(o Seen, a Action) Bool {
+  match a {
+    Withdraw => o.revoked || o.fault || o.replaced
+    Publish => o.ready && !o.revoked && !o.fault && !o.replaced
+    Preserve => o.connected && !o.ready
+    Wait => !o.connected && !o.ready
+  }
+}
+func healthy(o Seen) Bool { !o.revoked && !o.fault && !o.replaced }
+invariant allowed(o Seen) { permitted(o, decide(o)) }
+invariant recovery(o Seen) requires healthy(o) {
+  (decide(o{ready: false, connected: true}),
+   decide(o{ready: false, connected: false}),
+   decide(o{ready: true})) == (Preserve, Wait, Publish)
+}
+```
+
+前者が検査するのは実際に選ぶ操作です。後者の各呼び出しは同じ `o` を元にし、直前の変更を引き継ぎません。
+条件ごとの判断を保証するもので、いつか復旧することまでは保証しません。
 
 通常の `synth` は `-o` を省くと標準出力にソースを出し、JSON の要約は診断とともに標準エラーに出します。
 `--against` では標準出力の JSON を読みます。成功時は同じ内容が `evidence.json` に保存されます。
@@ -101,10 +125,12 @@ law proceed() { allow(true, true) == true }
 | `plan.shape`、`plan.cut`、`plan.rest` | `flat` は分割なし、`cut` は分割あり。分割時は前段・後段の入力フィールドも示す。 |
 | `plan.unused` | 判定に不要なフィールド。関数の型と比較範囲には残る。 |
 | `plan.table_sizes`、`plan.validated` | 内部の判定表の大きさと、元の入力で検査した件数。表の行数の合計は検査件数ではない。 |
-| `obligations[]` | 要件名、証明の由来、前提を満たす入力数（`premises`）、判定結果。反例には `input`・`expected`・`actual` が付く。 |
+| `obligations[]` | 要件名、証明の由来、前提を満たす入力数（`premises`）、診断で調べた代表例の数（`examined`）、判定結果。反例には `input`・`expected`・`actual` が付く。 |
 
 分割**前**の上限は入力 16,384 通り、前提で絞る前の定義用の法則への割り当てが延べ 65,536 件です。
-`invariant` の割り当てには別枠で 65,536 件の上限があります。`--limit` は元の Go との比較件数に対する指定です。
+`invariant` は前提で絞った**後**、射影の**前**に別枠で延べ 65,536 件までです。
+12 フィールド中 1 個を固定すると判断結果が定数になっても、予算は 2,048 件を使います。
+`--limit` は元の Go との比較件数に対する指定です。
 `obligations` の反例は要件違反、`raw` の反例は Go 関数間の不一致です。証明が終わらなかっただけでは反例とは言えません。
 [有限型合成の仕様](../SPEC.md#finite-synthesis-inputs)
 

@@ -1035,14 +1035,38 @@ a split or an optimal program.
 For the same input profile, with or without `--plan auto`, contextual
 `invariant` in place of `law` states an independent requirement
 ([ADR 0044](docs/adr/0044-independent-obligations.md)). It binds one whole
-record, allows the same signed field guards and requires one direct call
-on that binder. The body may equate the call to a compatible literal,
-constructor or direct field; assert or negate a Bool call; or assert a
-Bool-valued `match` on an enum call with one unguarded arm per constructor
-and literal Bool results. The names of laws, grouped rows and invariants
-must be distinct. The combined invariant assignment limit is 65,536 before
-filtering. Empty premises, sampled proofs and references to another
-invariant in a proof are not allowed.
+record. The body may equate a direct target call on that binder to a
+compatible literal, constructor or direct field; assert or negate a Bool
+call; or assert a Bool-valued `match` on an enum call with one unguarded
+arm per constructor and literal Bool results.
+
+[Guarded relational invariants](docs/adr/0045-guarded-relational-invariants.md)
+also admit the following forms, with the original record binder `o`:
+
+- A permission predicate `permitted(o, decide(o))`. The local function takes
+  the record and the target's enum result and returns Bool by exhaustively
+  matching its second parameter. Each constructor has one explicit unguarded
+  arm. Its body combines direct fields of the first parameter and Bool
+  literals with `!`, `&&` and `||`.
+- An equation between a tuple of at least two target calls and a tuple of
+  corresponding result literals or nullary constructors. Each call takes
+  `o` or a direct record update of `o` setting distinct fields to Bool
+  literals. Every update starts from the same `o`, not the previous call.
+- A positive call to a local guard function on `o` as a conjunct of
+  `requires`. Like the existing guards, its body conjoins direct Bool
+  fields or their negations. The two kinds of specification functions are
+  monomorphic, single-expression `func` declarations used by invariants;
+  neither may call another function. They remain in the emitted source.
+
+The names of functions, laws, grouped rows and invariants must be distinct.
+The combined invariant limit is 65,536 **satisfying** assignments: fixing
+`k` distinct fields of an `n`-field record charges `2^(n-k)` per invariant,
+regardless of repeated conditions or the number of calls. This preflight
+does not discount later projection. `premises` counts these assignments;
+`examined` counts representative cases visited for diagnostics. A projected
+case may represent multiple inputs, but never replaces an ordinary proof.
+Empty premises, sampled proofs and references to another invariant in a
+proof are not allowed.
 
 Only defining laws and grouped rows determine the decision. Check them
 without the invariants, then check each invariant on the same decision.
@@ -1286,8 +1310,13 @@ both law operands, and their transitive function dependencies. Bool and Unit
 already enumerate all values. Only candidates satisfying the precondition
 are admitted. If none is admitted, a failed `refl` instead ends with
 `no arguments satisfying requires were found in 128 candidates: no counterexample could be tried`.
-A successful proof with `requires` runs the same enumeration until it finds
-one satisfying binding, without evaluating the equation. If none is found it
+For a single flat Bool record with a conjunction of signed field conditions,
+the checker can construct a satisfying binding directly. It checks the
+binding against the original precondition without proof assumptions. This
+also applies to guards expressed through the single-expression helpers above.
+Outside this fragment the bounded search remains diagnostic only.
+A successful proof with `requires` looks for one satisfying binding without
+evaluating the equation. If none is found it
 emits a non-fatal warning at `requires`; an unsupported parameter type yields
 zero attempted candidates. Laws without `requires` do not run this witness
 search after a successful proof. Bounded witness search never changes acceptance.

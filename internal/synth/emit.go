@@ -146,6 +146,10 @@ func (e *emitter) proof(law *ast.LawDecl, decision ast.Expr) (*ast.ProofDecl, er
 	}); err != nil {
 		return nil, err
 	}
+	return e.proofWithPins(law, decision, pinned)
+}
+
+func (e *emitter) proofWithPins(law *ast.LawDecl, decision ast.Expr, pinned map[string]bool) (*ast.ProofDecl, error) {
 	// Inline proofs acquire the law's binders when reparsed. Charge these,
 	// the proof declaration and the final refl even for a parameterless law.
 	if len(law.Params)+2 > e.remaining {

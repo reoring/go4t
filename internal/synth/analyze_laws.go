@@ -105,9 +105,19 @@ func (a *analysis) equation(law *ast.LawDecl, resultType string) error {
 	return nil
 }
 
-// Both roles call the same unshadowed target. A record call must pass the
-// actual bound parameter; only scalar defining laws may remap arguments.
+// Outside tuples a record call must pass the actual bound parameter.
+// Only scalar defining laws may remap arguments.
 func (a *analysis) resolveTargetCall(law *ast.LawDecl, scope layout, call *ast.Call) error {
+	if err := a.targetCallee(law, scope, call); err != nil {
+		return err
+	}
+	if scope.record != nil {
+		return a.recordArgument(call.Args[0], scope)
+	}
+	return nil
+}
+
+func (a *analysis) targetCallee(law *ast.LawDecl, scope layout, call *ast.Call) error {
 	fn, ok := call.Fn.(*ast.Ident)
 	if !ok || fn.Name != a.Target.Name {
 		return analysisError(call.Fn, "UNSUPPORTED: law %s must call %s directly", law.Name, a.Target.Name)
@@ -118,19 +128,20 @@ func (a *analysis) resolveTargetCall(law *ast.LawDecl, scope layout, call *ast.C
 	if len(call.Args) != len(a.Target.Params) {
 		return analysisError(call, "arity mismatch: want %d arguments, got %d", len(a.Target.Params), len(call.Args))
 	}
-	if scope.record != nil {
-		arg := call.Args[0]
-		if id, ok := arg.(*ast.Ident); !ok || id.Name != scope.binder {
-			switch arg.(type) {
-			case *ast.Ident, *ast.BoolLit, *ast.Field:
-				if _, err := a.operand(arg, scope, scope.record.Name); err != nil {
-					return err
-				}
-			}
-			return analysisError(arg, "UNSUPPORTED: expected the whole record parameter %s", scope.binder)
+	return nil
+}
+
+func (a *analysis) recordArgument(arg ast.Expr, scope layout) error {
+	if id, ok := arg.(*ast.Ident); ok && id.Name == scope.binder {
+		return nil
+	}
+	switch arg.(type) {
+	case *ast.Ident, *ast.BoolLit, *ast.Field:
+		if _, err := a.operand(arg, scope, scope.record.Name); err != nil {
+			return err
 		}
 	}
-	return nil
+	return analysisError(arg, "UNSUPPORTED: expected the whole record parameter %s", scope.binder)
 }
 
 func (a *analysis) projection(e *ast.Field, scope layout) (operand, error) {
