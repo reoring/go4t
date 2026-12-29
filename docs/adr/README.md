@@ -55,6 +55,7 @@ ADRs written in Japanese carry an English summary.
 | [0044](0044-independent-obligations.md) | Check independent safety and positive requirements without hand-maintained case splits | Accepted |
 | [0045](0045-guarded-relational-invariants.md) | Project guarded inputs and check permissions and multiple calls on one observation | Accepted |
 | [0046](0046-verification-contracts.md) | Check projection fidelity, track external assumptions and replay failures against Go | Accepted |
+| [0047](0047-inductive-invariant-verification.md) | Prove transition safety by induction and separate one-step witnesses from reachable failures · [Roadmap (日本語)](../roadmap-v0.7.0.ja.md) | Accepted |
 
 The [standard-library law reach report](../laws-std-reach.md) is a generated
 snapshot maintained by `laws/taint_reach_test.go`, not a decision record.

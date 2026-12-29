@@ -64,6 +64,22 @@ var errReport = errors.New("expected a single verification report; check that th
 // Run executes the compiled driver with a fresh timeout and reads exactly one
 // report. The engine and the interpretation of the evidence belong to the caller.
 func (m *Module) Run(ctx context.Context, timeout time.Duration, stdin []byte, args ...string) (verify.Report, error) {
+	var report verify.Report
+	if err := m.RunJSON(ctx, timeout, stdin, &report, args...); err != nil {
+		if err == context.DeadlineExceeded {
+			return verify.Report{Verdict: verify.Bounded, Reason: "execution timeout"}, nil
+		}
+		return verify.Report{}, err
+	}
+	if report.Verdict == "" {
+		return verify.Report{}, errReport
+	}
+	return report, nil
+}
+
+// RunJSON transports one typed result for engines with their own evidence.
+// The caller validates completeness; timeouts are never successful results.
+func (m *Module) RunJSON(ctx context.Context, timeout time.Duration, stdin []byte, result any, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, m.binary(), args...)
@@ -73,26 +89,22 @@ func (m *Module) Run(ctx context.Context, timeout time.Duration, stdin []byte, a
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
 	out, err := cmd.Output()
-	if ctx.Err() == context.DeadlineExceeded {
-		return verify.Report{Verdict: verify.Bounded, Reason: "execution timeout"}, nil
-	}
 	if ctx.Err() != nil {
-		return verify.Report{}, ctx.Err()
+		return ctx.Err()
 	}
 	if err != nil {
-		return verify.Report{}, fmt.Errorf("run verification driver: %w", err)
+		return fmt.Errorf("run verification driver: %w", err)
 	}
-	var report verify.Report
 	dec := json.NewDecoder(bytes.NewReader(out))
 	dec.UseNumber() // witness int64 values must survive the process boundary
-	if err := dec.Decode(&report); err != nil {
+	if err := dec.Decode(result); err != nil {
 		if !json.Valid(out) {
-			return verify.Report{}, errReport
+			return errReport
 		}
-		return verify.Report{}, err
+		return err
 	}
-	if report.Verdict == "" || len(bytes.Trim(out[dec.InputOffset():], " \t\r\n")) != 0 {
-		return verify.Report{}, errReport
+	if len(bytes.Trim(out[dec.InputOffset():], " \t\r\n")) != 0 {
+		return errReport
 	}
-	return report, nil
+	return nil
 }
