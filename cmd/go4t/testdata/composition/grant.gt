@@ -1,0 +1,92 @@
+package grant
+
+// One resource, old grant already fenced, at most one reopening.
+// Observe can refresh the cache even after opening, so keep its value at the effect.
+type State = {
+  unused: Bool,
+  cleaned: Bool,
+  done: Bool,
+  cachedDone: Bool,
+  reopened: Bool,
+  approvedAtOpen: Bool,
+  violation: Bool
+}
+
+type Event = ConfirmCleanup | ConfirmUnused | Recheck | LoseEvidence | Observe | Regrant deriving Debug
+
+func initial() State {
+  State(false, false, false, false, false, false, false)
+}
+
+func opened(before State, after State) Bool {
+  !before.reopened && after.reopened
+}
+
+func step(s State, e Event) State {
+  let next = match e {
+    ConfirmCleanup => s{cleaned: true}
+    ConfirmUnused => s{unused: true}
+    Recheck => s{done: s.unused || s.cleaned}
+    LoseEvidence => s{unused: false, cleaned: false, done: false}
+    Observe => s{cachedDone: s.done}
+    Regrant => s{reopened: s.reopened || (s.cachedDone && s.done)}
+  }
+  // Monitor the actual edge, independently of the guard and its derived done bit.
+  let opening = opened(s, next)
+  next{
+    approvedAtOpen: if opening { s.cachedDone } else { s.approvedAtOpen },
+    violation: s.violation || (opening && !(s.unused || s.cleaned))
+  }
+}
+
+// Direct transition requirement, independent of the violation monitor.
+func safeStep(s State, e Event) Bool {
+  !opened(s, step(s, e)) || s.unused || s.cleaned
+}
+
+func sourceSafe(s State) Bool {
+  !s.done || s.unused || s.cleaned
+}
+
+func grantSafe(s State) Bool {
+  !s.reopened || s.approvedAtOpen
+}
+
+func safe(s State) Bool {
+  !s.violation
+}
+
+func region(s State) Bool {
+  sourceSafe(s) && grantSafe(s) && safe(s)
+}
+
+func _observed(s State, confirmation Event) State {
+  step(step(step(s, confirmation), Recheck), Observe)
+}
+
+func testCleanupAndUnused() Bool {
+  let cleaned = step(_observed(initial(), ConfirmCleanup), Regrant)
+  let unused = step(_observed(initial(), ConfirmUnused), Regrant)
+  cleaned.reopened && region(cleaned) && unused.reopened && region(unused)
+}
+
+func testStaleRejection() Bool {
+  let lost = step(_observed(initial(), ConfirmCleanup), LoseEvidence)
+  let rejected = step(lost, Regrant)
+  lost.cachedDone && !lost.done && !lost.cleaned && !lost.unused && !rejected.reopened && region(rejected)
+}
+
+func testLossAfterOpening() Bool {
+  let granted = step(_observed(initial(), ConfirmUnused), Regrant)
+  let refreshed = step(step(granted, LoseEvidence), Observe)
+  let retried = step(refreshed, Regrant)
+  granted.reopened && !refreshed.cachedDone && retried.reopened && region(retried)
+}
+
+func testRecovery() Bool {
+  let lost = step(_observed(initial(), ConfirmCleanup), LoseEvidence)
+  let rejected = step(lost, Regrant)
+  let ready = step(step(step(rejected, Observe), ConfirmUnused), Recheck)
+  let granted = step(step(ready, Observe), Regrant)
+  !rejected.reopened && !step(ready, Regrant).reopened && granted.reopened && region(granted)
+}

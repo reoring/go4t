@@ -16,8 +16,9 @@ import (
 type Request struct {
 	Files      map[string][]byte
 	Tool       string
-	Target     string
-	Candidates []string
+	Target      string
+	Composition string
+	Candidates  []string
 	Automatic  bool
 	Limits     Limits
 }

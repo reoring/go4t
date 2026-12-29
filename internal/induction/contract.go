@@ -65,5 +65,6 @@ type Report struct {
 	ExecutionLength string             `json:"execution_length,omitempty"`
 	ProofFile       string             `json:"proof_file,omitempty"`
 	Artifacts       map[string]string  `json:"sha256,omitempty"`
+	Composition     *compositionEvidence `json:"composition,omitempty"`
 	*engine.Observation
 }

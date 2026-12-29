@@ -1,0 +1,152 @@
+package delivery
+
+// Three independent receivers, each with at most one pending write.
+// Every predicate is checked against the same state and all twelve events.
+type State = {
+  closedA: Bool,
+  pendingA: Bool,
+  invalidatedA: Bool,
+  visibleA: Bool,
+  closedB: Bool,
+  pendingB: Bool,
+  invalidatedB: Bool,
+  visibleB: Bool,
+  closedC: Bool,
+  pendingC: Bool,
+  invalidatedC: Bool,
+  visibleC: Bool
+}
+
+type Event = SendA | FenceA | ArriveA | ReopenA | SendB | FenceB | ArriveB | ReopenB | SendC | FenceC | ArriveC | ReopenC deriving Debug
+
+func initial() State {
+  State(false, false, false, false, false, false, false, false, false, false, false, false)
+}
+
+func step(s State, e Event) State {
+  match e {
+    | SendA => if s.closedA {
+      s
+    } else {
+      s{pendingA: true, invalidatedA: false}
+    }
+    FenceA => s{closedA: true, invalidatedA: s.pendingA, visibleA: false}
+    | ArriveA => if s.pendingA {
+      s{pendingA: false, invalidatedA: false, visibleA: !s.invalidatedA}
+    } else {
+      s
+    }
+    | ReopenA => if s.pendingA {
+      s
+    } else {
+      s{closedA: false}
+    }
+    | SendB => if s.closedB {
+      s
+    } else {
+      s{pendingB: true, invalidatedB: false}
+    }
+    FenceB => s{closedB: true, invalidatedB: s.pendingB, visibleB: false}
+    | ArriveB => if s.pendingB {
+      s{pendingB: false, invalidatedB: false, visibleB: !s.invalidatedB}
+    } else {
+      s
+    }
+    | ReopenB => if s.pendingB {
+      s
+    } else {
+      s{closedB: false}
+    }
+    | SendC => if s.closedC {
+      s
+    } else {
+      s{pendingC: true, invalidatedC: false}
+    }
+    FenceC => s{closedC: true, invalidatedC: s.pendingC, visibleC: false}
+    | ArriveC => if s.pendingC {
+      s{pendingC: false, invalidatedC: false, visibleC: !s.invalidatedC}
+    } else {
+      s
+    }
+    | ReopenC => if s.pendingC {
+      s
+    } else {
+      s{closedC: false}
+    }
+  }
+}
+
+func safeA(s State) Bool {
+  !s.closedA || !s.visibleA
+}
+
+func fencedA(s State) Bool {
+  !s.closedA || !s.pendingA || s.invalidatedA
+}
+
+func regionA(s State) Bool {
+  safeA(s) && fencedA(s)
+}
+
+func safeB(s State) Bool {
+  !s.closedB || !s.visibleB
+}
+
+func fencedB(s State) Bool {
+  !s.closedB || !s.pendingB || s.invalidatedB
+}
+
+func regionB(s State) Bool {
+  safeB(s) && fencedB(s)
+}
+
+func safeC(s State) Bool {
+  !s.closedC || !s.visibleC
+}
+
+func fencedC(s State) Bool {
+  !s.closedC || !s.pendingC || s.invalidatedC
+}
+
+func regionC(s State) Bool {
+  safeC(s) && fencedC(s)
+}
+
+func safe(s State) Bool {
+  safeA(s) && safeB(s) && safeC(s)
+}
+
+func region(s State) Bool {
+  regionA(s) && regionB(s) && regionC(s)
+}
+
+func testInterleavedDelivery() Bool {
+  let queued = step(step(step(initial(), SendA), SendB), SendC)
+  let first = step(queued, ArriveB)
+  let delivered = step(step(first, ArriveC), ArriveA)
+  let closed = step(delivered, FenceB)
+  let isolated = first.pendingA && first.visibleB && first.pendingC
+  let published = delivered.visibleA && delivered.visibleB && delivered.visibleC
+  isolated && published && closed.visibleA && !closed.visibleB && closed.visibleC
+}
+
+func testDelayedDeliveryAndReopen() Bool {
+  let queued = step(step(step(initial(), SendA), SendB), SendC)
+  let closed = step(step(step(queued, FenceA), FenceB), FenceC)
+  let blocked = step(step(step(closed, ReopenA), ReopenB), ReopenC)
+  let late = step(step(step(blocked, ArriveA), ArriveB), ArriveC)
+  let open = step(step(step(late, ReopenA), ReopenB), ReopenC)
+  let a = step(step(open, SendA), ArriveA)
+  let b = step(step(a, SendB), ArriveB)
+  let fresh = step(step(b, SendC), ArriveC)
+  let waiting = blocked.closedA && blocked.closedB && blocked.closedC && blocked.pendingA && blocked.pendingB && blocked.pendingC
+  let refused = !late.visibleA && !late.visibleB && !late.visibleC
+  waiting && refused && fresh.visibleA && fresh.visibleB && fresh.visibleC
+}
+
+func testIndependentFences() Bool {
+  let b = step(step(initial(), SendB), FenceB)
+  let both = step(b, FenceA)
+  let late = step(both, ArriveB)
+  both.invalidatedB && late.closedB && !late.pendingB && !late.visibleB
+}

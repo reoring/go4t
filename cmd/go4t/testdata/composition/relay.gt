@@ -1,0 +1,29 @@
+package relay
+
+// Two replicas. Each writer either changes its local pair or imports the
+// peer's pair. Copying is safe only if the peer was safe BEFORE this step.
+type State = {grantA: Bool, openA: Bool, grantB: Bool, openB: Bool}
+type Event = OpenA | CloseA | ImportA | OpenB | CloseB | ImportB deriving Debug
+
+func initial() State { State(false, false, false, false) }
+
+func step(s State, e Event) State {
+  match e {
+    OpenA => s{grantA: true, openA: true}
+    CloseA => s{grantA: false, openA: false}
+    ImportA => s{grantA: s.grantB, openA: s.openB}
+    OpenB => s{grantB: true, openB: true}
+    CloseB => s{grantB: false, openB: false}
+    ImportB => s{grantB: s.grantA, openB: s.openA}
+  }
+}
+
+func safeA(s State) Bool { !s.openA || s.grantA }
+func safeB(s State) Bool { !s.openB || s.grantB }
+func safe(s State) Bool { safeA(s) && safeB(s) }
+
+func testImport() Bool {
+  let imported = step(step(initial(), OpenA), ImportB)
+  let closed = step(step(imported, CloseB), ImportA)
+  imported.openB && imported.grantB && !closed.openA && !closed.grantA
+}
