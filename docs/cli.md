@@ -11,6 +11,7 @@
 | `go4t extract DIR --func NAME [-o NEW_FILE.gt]` | Extract a pure Go function and its local helpers. |
 | `go4t verify --against DIR FILE.gt\|DIR` | Compare executable return values on a finite domain or validate scalar Go via Z3. |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | Check reachable states, reporting a shortest violating event path. |
+| `go4t explore FILE.gt\|DIR --progress NAME` | [Check eventual completion](#check-eventual-completion) and replay a fair infinite counterexample. |
 | `go4t prove FILE.gt\|DIR [--composition NAME] [--invariant NAME] [--strengthen auto] [--emit-proof NEW_DIR]` | [Prove inductive safety](#prove-inductive-safety) and emit ordinary, independently checkable laws. |
 | `go4t freshness POLICY.gt [--go DIR --func NAME]` | Check whether an observed fact still holds after interfering calls. |
 | `go4t build [--full-types] [-o FILE] FILE.gt\|DIR...` | Build an executable; retain generated Go sources beside the input. |
@@ -337,6 +338,70 @@ uses owned fields plus optional `//go4t:reads` for candidate generation only;
 Omitting `--composition` asks only the ordinary induction question.
 A successful safety proof does not establish progress: run the positive
 examples separately.
+
+## Check eventual completion
+
+Can cleanup stay pending forever, even though it is safe to wait? From
+the checkout root, try the [Finalizer model](../controller/finalizer/model/lifecycle.gt):
+
+```sh
+model=controller/finalizer/model
+out=$(mktemp -d)
+go4t explore "$model" --progress Cleanup --suggest-fairness > "$out/loop.json"
+go4t explore "$model" --progress Cleanup --replay "$out/loop.json"
+go4t explore "$model" --progress Cleanup --fairness declared
+go4t explore "$model" --progress Cleanup --fairness declared --contract "$model/cleanup.json"
+```
+
+The first two commands deliberately exit 1. By default `--fairness none`
+does not assume delivery or scheduling. A restart can erase the plan after
+every observation. `witness.prefix` reaches a loop; repeating `witness.loop`
+never finishes an obligation that started at `pending_from` (the number
+of prefix events already taken). Replay checks the trigger, continued
+absence of the goal, closure of the complete state and fairness on the loop.
+This is not a shortest-path guarantee. A corrected model can yield `TESTED`
+(exit 1) on the same uncontracted trace, not a universal result.
+
+The third command selects the assumptions written in the model:
+
+```go4t
+//go4t:progress Cleanup
+//go4t:when deleting
+//go4t:eventually released
+//go4t:taken cleanupTaken
+//go4t:weak Observe DeliverClose FinishClose
+//go4t:strong Submit
+```
+
+`when` and `eventually` name state predicates. Once triggered, the goal
+must hold now or later, even if the trigger disappears. Weak fairness
+requires execution if an action stays enabled. Strong fairness also covers
+an action enabled repeatedly but intermittently, such as submitting a plan
+that a restart can erase. Both apply to the specified event, not to a
+particular request ID. `EXHAUSTIVE` is conditional on the chosen assumptions,
+not a guarantee about a real scheduler or provider.
+
+The optional `allowed` predicate `(State, Event) Bool` filters **edges**;
+`taken` takes the before state, event and after state, and credits an
+**occurrence**. Both default to true. Optional `enabled(State, Event) Bool`
+must match allowed and credited; otherwise it is derived. A no-op can earn
+credit. A state without any allowed edge stutters forever (`@terminal`).
+Use `--states`, `--depth`, `--edges` and `--timeout` to bound the graph.
+An incomplete search never establishes progress. An unreachable trigger
+is `UNKNOWN`, not success.
+
+`--suggest-fairness` returns a separate `suggestion` without changing the
+main verdict. List possible actions with `//go4t:candidates A B`; otherwise
+the declared actions are used, or all events if there are none. The result
+includes a failing loop for each assumption weakened one level (strong to
+weak, weak to none). Other minimal solutions may exist. If even the strongest
+choices leave a fair violation, `suggestion.impossible` gives one.
+
+The last command still exits 1: the [example contract](../controller/finalizer/model/cleanup.json)
+has no external evidence, so adoption is `BLOCKED` even when the model passes.
+Changing the selected fairness changes the evidence subject. Reuse the
+same mode and contract for attributed replay. See [ADR 0050](adr/0050-temporal-verification.md)
+for the exact boundaries; this mode does not check safety or arbitrary populations.
 
 ## Verify a population of identical workers
 

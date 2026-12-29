@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "target": "Cleanup",
+  "assumptions": [
+    {
+      "id": "observe",
+      "event": "Observe",
+      "statement": "A continuously available successful observation eventually runs."
+    },
+    {
+      "id": "submit",
+      "event": "Submit",
+      "statement": "If cleanup submission is enabled infinitely often, it runs infinitely often, even across lost plans."
+    },
+    {
+      "id": "deliver-close",
+      "event": "DeliverClose",
+      "statement": "A continuously outstanding close request eventually reaches the receiver."
+    },
+    {
+      "id": "finish-close",
+      "event": "FinishClose",
+      "statement": "A provider closure that stays in progress eventually completes."
+    }
+  ]
+}

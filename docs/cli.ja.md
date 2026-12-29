@@ -15,6 +15,7 @@
 | `go4t extract DIR --func NAME [-o FILE.gt]` | 対応する純粋 Go 関数を型検査済みのライブラリに変換。既存ファイルは上書きしない。 |
 | `go4t verify --against DIR FILE.gt\|DIR` | 元の Go と生成 Go の返り値を比較。既定は有限領域、`--engine smt` は Z3 で Bool と int64 を検証。 |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | `initial` から `step` を幅優先で探索し、違反に至る最短のイベント列を表示。 |
+| `go4t explore FILE.gt\|DIR --progress NAME` | [処理がいつか完了するか](#処理がいつか完了するかを調べる)を検査し、無限に繰り返せる反例を再生。 |
 | `go4t prove FILE.gt\|DIR [--composition NAME] [--invariant NAME] [--strengthen auto] [--emit-proof NEW_DIR]` | [帰納法で安全性を証明](#帰納法で安全性を証明する)し、通常の `check` で再検査できる法則を出力。 |
 | `go4t freshness POLICY.gt [--go DIR --func NAME]` | 観測から使用までに別の呼び出しを挟んでも、判断の根拠が成立するかを検査。 |
 | `go4t build [--full-types] [-o FILE] FILE.gt\|DIR...` | 実行ファイルをビルドし、生成した Go ソースを入力の隣に残す。 |
@@ -222,6 +223,64 @@ go4t prove "$models/delivery.gt" --composition Delivery --strengthen auto
 `--candidate` は共通の候補を指定します。どちらも検査するイベントは減らしません。
 `--composition` がなければ通常の帰納証明です。常に拒否する実装と区別するため、
 成功経路は `go4t test` で別に確認してください。
+
+## 処理がいつか完了するかを調べる
+
+[Finalizer の例](../controller/finalizer/model/lifecycle.gt)では、回収完了前に保護を
+解除しない設計でも、観測のたびに再起動して計画が消えると削除が完了しません。
+リポジトリのルートで次を実行します。
+
+```sh
+model=controller/finalizer/model
+out=$(mktemp -d)
+go4t explore "$model" --progress Cleanup --suggest-fairness > "$out/loop.json"
+go4t explore "$model" --progress Cleanup --replay "$out/loop.json"
+go4t explore "$model" --progress Cleanup --fairness declared
+go4t explore "$model" --progress Cleanup --fairness declared --contract "$model/cleanup.json"
+```
+
+最初の 2 コマンドは反例を検出し、終了コード 1 を返します。既定の `--fairness none`
+は公平性を仮定しません。`witness.prefix` のうち `pending_from` 件を実行した時点で
+要求が発生し、その後 `witness.loop` を永久に繰り返せます。再生では未完了の継続、
+全状態の一致、ループ内での公平性を確認します。最短の反例とは限りません。
+契約なしで修正版に再生し、同じ反例にならなければ `TESTED`（終了コード 1）です。
+
+3 番目のコマンドは、モデルで宣言した次の仮定を明示的に選びます。
+
+```go4t
+//go4t:progress Cleanup
+//go4t:when deleting
+//go4t:eventually released
+//go4t:taken cleanupTaken
+//go4t:weak Observe DeliverClose FinishClose
+//go4t:strong Submit
+```
+
+`when` と `eventually` は状態の述語です。要求が成立すれば、その時点かそれ以降に
+完了する必要があります。途中で要求の条件が消えても義務は消えません。
+弱公平性は実行可能な状態が続く操作に、強公平性は断続的に何度も実行可能になる操作にも
+実行機会を要求します。例えば `Submit` の計画は再起動で消え、再観測で復活するため、
+弱公平性だけでは不十分です。対象はイベント単位で、要求 ID ごとの保証ではありません。
+
+`allowed(State, Event) Bool` は遷移の可否、`taken(State, Event, State) Bool` は
+その操作を実行済みと数えるかを表します。どちらも省略時は真です。
+`enabled(State, Event) Bool` を指定した場合は、遷移可能かつ実行済みと数えられることと
+一致する必要があります。省略時は自動で導出します。状態が変わらない操作も数えられます。
+許容遷移がない状態では `@terminal` で永久に停止します。`--states`、`--depth`、
+`--edges`、`--timeout` の上限に達して探索を完了できなければ `BOUNDED`、
+要求に到達できなければ `UNKNOWN` です。
+
+`--suggest-fairness` は元の判定を変えずに、十分な仮定を `suggestion` に出力します。
+`//go4t:candidates A B` で対象を限定できます。省略時は宣言済みの操作、宣言が
+なければ全イベントが候補です。各仮定を一段弱めたときの反例も確認できます。
+唯一の解や最小コストを意味しません。すべて強公平性にしても解消しない反例は
+`suggestion.impossible` に残ります。
+
+最後のコマンドは、モデルが `EXHAUSTIVE` でも終了コード 1 です。
+[外部前提の例](../controller/finalizer/model/cleanup.json)には検証証拠がないため、
+採用判定は `BLOCKED` です。仮定の強さを変更したら以前の証拠は流用できません。
+契約付き再生には元と同じモードと契約を指定します。安全性や任意人数での活性は
+別の問いです。[ADR 0050](adr/0050-temporal-verification.md) に検査範囲を示します。
 
 ## 同じ規則に従う任意個の参加者を検証する
 

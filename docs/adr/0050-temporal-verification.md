@@ -96,6 +96,23 @@ the shared types. Use these handoffs; the CLI owns snapshotting and output:
   structural gates, CLI integration, docs and acceptance. Preserve independent
   PoC comparisons; production packages never depend on testdata.
 
+## CLI acceptance
+
+`TestProgressFinalizer` exercises the imported [Finalizer model](../../controller/finalizer/model/lifecycle.gt).
+On Go 1.22.12 and 1.27.5, the production CLI reproduced the experiment's
+748 states, 11,220 transitions and six synthesis queries. The unconditioned
+counterexample replayed, `--fairness declared` was exhaustive and all four
+one-level weakenings gave concrete loops. The lost-Close variant preserved
+the `Submit Observe` obstruction at maximum candidate strength.
+
+The example [contract](../../controller/finalizer/model/cleanup.json)
+keeps all four external claims open, so the conditional result is still
+blocked for adoption. `TestProgressContracts` checks evidence attribution
+and invalidation after changing the applied strength. The production engine
+is independently compared to walk-summary saturation on 2,304 fixed-graph
+questions in `verify/temporal/check_test.go`. These checks do not discharge
+the environmental claims.
+
 ## Experiments and handoffs
 
 Keep all experiments in `cmd/go4t/testdata/temporal/` package `temporal`.

@@ -158,6 +158,8 @@ func runCompare(flags *flag.FlagSet, args []string) error {
 
 func runExplore(flags *flag.FlagSet, args []string) error {
 	var req verification.ExploreRequest
+	var progress progressOptions
+	progress.register(flags)
 	var pop populationOptions
 	pop.register(flags, true)
 	var options contractOptions
@@ -178,6 +180,12 @@ func runExplore(flags *flag.FlagSet, args []string) error {
 		return errors.New("invalid verification bound")
 	}
 	input := flags.Arg(0)
+	if err := progress.validate(flags); err != nil {
+		return err
+	}
+	if progress.name != "" {
+		return progress.run(input, req.Limits, *replay, options)
+	}
 	if err := pop.validate(flags); err != nil {
 		return err
 	}

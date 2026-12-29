@@ -1744,6 +1744,43 @@ go4t lsp
   against a Boolean invariant (default `safe`). The event domain is the
   nullary `Event` enum in declaration order. Breadth-first search returns
   a shortest violation. A trace may be replayed or saved as a regression test.
+- `explore --progress NAME` checks the response property `G(P -> F Q)`
+  over a finite reachable graph ([ADR 0050](docs/adr/0050-temporal-verification.md)).
+  `F` includes now. A trigger remains outstanding until Q, even if P becomes
+  false. This does not correlate multiple request IDs. Declare one property
+  in standalone line comments in one entry file: `//go4t:progress NAME`,
+  `//go4t:when P`, `//go4t:eventually Q`. Both public predicates take the
+  state and return Bool. Use the normal `initial`, `step` and nullary Event.
+  Optional `//go4t:allowed A` and `//go4t:enabled E` name predicates on
+  `(State,Event)`; `//go4t:taken T` names one on `(State,Event,State)`.
+  Allowed and taken default to true. Enabled must equal the existence of an
+  allowed, credited occurrence of that event; by default it is derived.
+  Credits do not depend on whether a value changed. A terminal vertex gets
+  an uncredited `@terminal` self-loop, only before any graph restriction.
+  - `--fairness none` (default) uses no assumptions. `--fairness declared`
+    selects `//go4t:weak` and `//go4t:strong` lists. For each continuously
+    (weak) or infinitely often (strong) enabled action, require infinitely
+    many credited occurrences. The lists contain space-separated event names
+    without overlap. `--suggest-fairness` starts from no assumptions over
+    `//go4t:candidates`, defaulting to the declared actions, or all events
+    if neither is declared. At most 64 actions are tracked. Suggestions are
+    separate from the requested verdict. A sufficient suggestion includes
+    a counterexample for each one-level weakening. It is pointwise minimal,
+    not necessarily unique or cheapest.
+  - A fair counterexample consists of an allowed prefix, an index into the
+    prefix states where P holds, and a nonempty closed loop. Q must be absent
+    from that index onward. Only loop edges earn fairness credit. Always
+    replay with the concrete functions before reporting `COUNTEREXAMPLE`.
+    `--replay` takes a full progress report; a nonviolating path alone yields
+    `TESTED`. The loop need not be simple or shortest.
+  - A complete, nonvacuous search without a fair violation gives
+    `EXHAUSTIVE`, never `PROVED`. An unreachable trigger yields `UNKNOWN`.
+    A state, edge, depth or time cutoff yields `BOUNDED`. `--edges` defaults
+    to 2,000,000 (zero means unlimited). `--contract` and `--receipt` use
+    explore evidence with a distinct temporal subject; every applied fair
+    action needs a matching event dependency for adoption. An untracked
+    external environment is not assumed to supply the declared fairness.
+    Do not combine progress with `--population`, `--invariant` or `--save-test`.
 - `prove` checks inductive safety for an isolated single-package model
   ([ADR 0047](docs/adr/0047-inductive-invariant-verification.md)). `State`
   is a nonempty monomorphic record of named Bool fields, `Event` a nonempty

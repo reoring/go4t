@@ -2,6 +2,13 @@ package lifecycle
 
 import "policy"
 
+//go4t:progress Cleanup
+//go4t:when deleting
+//go4t:eventually released
+//go4t:taken cleanupTaken
+//go4t:weak Observe DeliverClose FinishClose
+//go4t:strong Submit
+
 // One original UID, one grant and at most one outstanding request of each
 // kind. Deletion here starts after protection. A replacement is a distinct
 // UID at the same name; only the original operation is modeled.
@@ -92,6 +99,26 @@ func _controller(s State, e Event) State {
 func step(s State, e Event) State {
   let next = _controller(s, e)
   next{receipt: _receiver(s, e)}
+}
+
+func deleting(s State) Bool {
+  s.owner == Deleting
+}
+
+func released(s State) Bool {
+  s.owner == Released || s.owner == Replacement
+}
+
+// Keep all 15 event labels, including missed attempts. Only a cleanup
+// submission counts for Submit. A stale release cannot pass the API guard.
+func cleanupTaken(s State, e Event, _next State) Bool {
+  match e {
+    Observe => true
+    Submit => s.plan == policy.Close || (s.plan == policy.Release && deleting(s) && !s.stale)
+    DeliverClose => s.closing
+    FinishClose => s.receipt == policy.Closing
+    _ => false
+  }
 }
 
 // A pass can start cleanup or release, or has a valid external wake. This
