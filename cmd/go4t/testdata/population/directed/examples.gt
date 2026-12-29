@@ -1,0 +1,33 @@
+package directed
+
+func testDirectedEdges() Bool {
+  let ordered = edge(Sealed, Sink, Source) && !edge(Sealed, Source, Sink)
+  let forward = allPairs(Sealed, [Source, Idle, Sink])
+  let backward = allPairs(Sealed, [Sink, Idle, Source])
+  ordered && !forward && !backward && allPairs(Sealed, [Source, Source])
+}
+
+func testSourceFirst() Bool {
+  let first = advance([Idle, Idle, Idle], Fresh, Next(Here), Produce)
+  let linked = advance(first.roles, first.gate, Next(Next(Here)), Consume)
+  let refused = advance(linked.roles, linked.gate, Here, Seal)
+  let source = first == World(Sealed, [Idle, Source, Idle])
+  let pair = linked == World(Open, [Idle, Source, Sink])
+  source && pair && holds(first) && holds(linked) && refused == linked
+}
+
+func testSinkFirst() Bool {
+  let first = advance([Idle, Idle, Idle], Fresh, Here, Consume)
+  let linked = advance(first.roles, first.gate, Next(Next(Here)), Produce)
+  let refused = advance(linked.roles, linked.gate, Next(Here), Seal)
+  let sink = first == World(Sealed, [Sink, Idle, Idle])
+  let pair = linked == World(Open, [Sink, Idle, Source])
+  sink && pair && holds(first) && holds(linked) && refused == linked
+}
+
+func testSealBeforeActivation() Bool {
+  let sealed = advance([Idle, Idle], Fresh, Next(Here), Seal)
+  let opened = advance(sealed.roles, sealed.gate, Here, Produce)
+  let missed = advance(sealed.roles, sealed.gate, Next(Next(Here)), Consume)
+  sealed == World(Sealed, [Idle, Idle]) && opened == World(Open, [Source, Idle]) && missed == sealed
+}

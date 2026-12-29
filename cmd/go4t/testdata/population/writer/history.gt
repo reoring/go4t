@@ -1,0 +1,140 @@
+package writers
+
+// A list is used only as a shape: initially every position is idle.
+func idleList(shape List[Worker]) List[Worker] {
+  match shape { Nil => Nil; Cons(_, rest) => Cons(Idle, idleList(rest)) }
+}
+
+// Compare spines, not bounded machine-integer lengths.
+func slots(xs List[Worker]) List[Bool] {
+  match xs { Nil => Nil; Cons(_, rest) => Cons(true, slots(rest)) }
+}
+
+law initialSlots(shape List[Worker]) {
+  slots(idleList(shape)) == slots(shape)
+} proof { induction shape }
+
+law advanceSlots(xs List[Worker], g Bool, p Position, e Event) {
+  slots(advance(xs, g, p, e).workers) == slots(xs)
+} proof {
+  match xs {
+    Nil => refl
+    Cons(a, tail) => match p {
+      Here => refl
+      Next(q) => rewrite advanceSlots(tail, g, q, e) { refl }
+    }
+  }
+}
+
+func afterPrefix(prefix List[Worker]) Position {
+  match prefix { Nil => Here; Cons(_, rest) => Next(afterPrefix(rest)) }
+}
+
+// In particular, advance is not allowed to ignore all but the head, swap
+// equal workers or reset the shared state when rebuilding the prefix.
+law focus(prefix List[Worker], a Worker, suffix List[Worker], g Bool, e Event) {
+  advance(append(prefix, Cons(a, suffix)), g, afterPrefix(prefix), e) ==
+    World(busyAfter(g, a, e), append(prefix, Cons(workerAfter(g, a, e), suffix)))
+} proof { induction prefix }
+
+law idleFree(shape List[Worker]) { free(idleList(shape)) } proof { induction shape }
+
+law idlePairs(shape List[Worker]) { allPairs(idleList(shape)) } proof { induction shape }
+
+// Characterize the two forbidden patterns independently of the transition.
+// Positions, not values, distinguish the two occurrences of Writer.
+law containsWriter(left List[Worker], right List[Worker]) {
+  free(append(left, Cons(Writer, right))) == false
+} proof {
+  induction left {
+    Nil => refl
+    Cons(w, tail) => match w
+  }
+}
+
+law writerNeedsBusy(left List[Worker], right List[Worker]) {
+  valid(false, append(left, Cons(Writer, right))) == false
+} proof { rewrite containsWriter(left, right) { refl } }
+
+law excludeTwo(left List[Worker], middle List[Worker], right List[Worker]) {
+  allPairs(append(left, Cons(Writer, append(middle, Cons(Writer, right))))) == false
+} proof {
+  induction left {
+    Nil => rewrite containsWriter(middle, right) { refl }
+    Cons(w, tail) => match w {
+      Idle | Retired => refl
+      Writer => rewrite containsWriter(tail, append(middle, Cons(Writer, right))) { refl }
+    }
+  }
+}
+
+// `history` checks every prefix including the empty and complete ones.
+// `run` computes the actual final world without inspecting the invariant.
+func history(todo List[Action], xs List[Worker], g Bool) Bool {
+  match todo {
+    Nil => valid(g, xs)
+    Cons(q, rest) => {
+      let w = advance(xs, g, q.at, q.event)
+      valid(g, xs) && history(rest, w.workers, w.busy)
+    }
+  }
+}
+
+func run(todo List[Action], xs List[Worker], g Bool) World {
+  match todo {
+    Nil => World(g, xs)
+    Cons(q, rest) => {
+      let w = advance(xs, g, q.at, q.event)
+      run(rest, w.workers, w.busy)
+    }
+  }
+}
+
+law runSlots(todo List[Action], xs List[Worker], g Bool) {
+  slots(run(todo, xs, g).workers) == slots(xs)
+} proof {
+  match todo {
+    Nil => refl
+    Cons(q, rest) => rewrite runSlots(rest, advance(xs, g, q.at, q.event).workers, advance(xs, g, q.at, q.event).busy) {
+      rewrite advanceSlots(xs, g, q.at, q.event) { refl }
+    }
+  }
+}
+
+// Decrease the history first, so the hypothesis can use the new population
+// and shared bit. Each action carries its own arbitrarily deep position.
+law historySafety(todo List[Action], xs List[Worker], g Bool) {
+  history(todo, xs, g) == valid(g, xs)
+} proof {
+  match todo {
+    Nil => refl
+    Cons(q, rest) => rewrite historySafety(rest, advance(xs, g, q.at, q.event).workers, advance(xs, g, q.at, q.event).busy) {
+      rewrite preserve(xs, g, q.at, q.event) { refl }
+    }
+  }
+}
+
+law regroup(x Bool, y Bool, z Bool) {
+  ((x && y) && z) == (x && (y && z))
+} proof { if x { refl } else { refl } }
+
+law lastIncluded(todo List[Action], xs List[Worker], g Bool) {
+  (history(todo, xs, g) && holds(run(todo, xs, g))) == history(todo, xs, g)
+} proof {
+  match todo {
+    Nil => if valid(g, xs) { refl } else { refl }
+    Cons(q, rest) => rewrite regroup(valid(g, xs), history(rest, advance(xs, g, q.at, q.event).workers, advance(xs, g, q.at, q.event).busy), holds(run(todo, xs, g))) {
+      rewrite lastIncluded(rest, advance(xs, g, q.at, q.event).workers, advance(xs, g, q.at, q.event).busy) { refl }
+    }
+  }
+}
+
+law populationSafety(shape List[Worker], todo List[Action]) {
+  history(todo, idleList(shape), false) && holds(run(todo, idleList(shape), false))
+} proof {
+  rewrite lastIncluded(todo, idleList(shape), false) {
+    rewrite historySafety(todo, idleList(shape), false) {
+      rewrite idleFree(shape) { rewrite idlePairs(shape) { refl } }
+    }
+  }
+}

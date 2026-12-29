@@ -1,0 +1,147 @@
+package directed
+
+// Neither endpoint stands for the other. In particular, when a first
+// becomes a Source, the reverse pre-state edge tells us b was idle.
+law actorLeft(g Gate, a Role, b Role, e Event) requires both(g, a, b) {
+  edge(gateAfter(g, a, e), roleAfter(a, e), b)
+} proof {
+  match a {
+    Source | Sink => match g { Fresh => absurd; Sealed => match b; Open => refl }
+    Idle => match g {
+      Fresh => match b { Idle => match e; Source | Sink => absurd }
+      Sealed | Open => match b { Idle | Source | Sink => match e }
+    }
+  }
+}
+
+law actorRight(g Gate, a Role, b Role, e Event) requires both(g, a, b) {
+  edge(gateAfter(g, a, e), b, roleAfter(a, e))
+} proof {
+  match a {
+    Source | Sink => match g { Fresh => absurd; Sealed => match b; Open => refl }
+    Idle => match g {
+      Fresh => match b { Idle => match e; Source | Sink => absurd }
+      Sealed | Open => match b { Idle | Source | Sink => match e }
+    }
+  }
+}
+
+// An idle actor shares neither endpoint. Sealing must not invalidate an
+// existing edge even though the actor itself is never in conflict.
+law thirdPartySeal(g Gate, b Role, c Role) requires edge(g, b, c) {
+  edge(gateAfter(g, Idle, Seal), b, c)
+} proof {
+  match g {
+    Fresh => match b
+    Sealed => refl
+    Open => match b { Source => match c; Idle | Sink => refl }
+  }
+}
+
+law thirdParty(g Gate, a Role, b Role, c Role, e Event) requires edge(g, b, c) {
+  edge(gateAfter(g, a, e), b, c)
+} proof {
+  match a {
+    Source | Sink => refl
+    Idle => match e {
+      Seal => rewrite thirdPartySeal(g, b, c) { refl }
+      Produce | Consume => match g { Fresh => match b; Sealed | Open => refl }
+    }
+  }
+}
+
+// The row and list implications split on the pre-state *after* exposing
+// the head, so each rewrite may use both head and tail facts.
+law actorRow(xs List[Role], g Gate, a Role, e Event) {
+  !row(g, a, xs) || row(gateAfter(g, a, e), roleAfter(a, e), xs)
+} proof {
+  match xs {
+    Nil => refl
+    Cons(b, tail) => if row(g, a, xs) {
+      rewrite actorLeft(g, a, b, e) {
+        rewrite actorRight(g, a, b, e) { rewrite actorRow(tail, g, a, e) { refl } }
+      }
+    } else { refl }
+  }
+}
+
+law thirdRow(xs List[Role], g Gate, a Role, b Role, e Event) {
+  !row(g, b, xs) || row(gateAfter(g, a, e), b, xs)
+} proof {
+  match xs {
+    Nil => refl
+    Cons(c, tail) => if row(g, b, xs) {
+      rewrite thirdParty(g, a, b, c, e) {
+        rewrite thirdParty(g, a, c, b, e) { rewrite thirdRow(tail, g, a, b, e) { refl } }
+      }
+    } else { refl }
+  }
+}
+
+law thirdSuffix(xs List[Role], g Gate, a Role, e Event) {
+  !allPairs(g, xs) || allPairs(gateAfter(g, a, e), xs)
+} proof {
+  match xs {
+    Nil => refl
+    Cons(b, tail) => if allPairs(g, xs) {
+      rewrite thirdRow(tail, g, a, b, e) { rewrite thirdSuffix(tail, g, a, e) { refl } }
+    } else { refl }
+  }
+}
+
+// Both endpoints precede the chosen position. Follow it to learn which
+// gate transition occurred, including the no-actor case.
+law prefixEdge(xs List[Role], g Gate, b Role, c Role, p Position, e Event) requires edge(g, b, c) {
+  edge(advance(xs, g, p, e).gate, b, c)
+} proof {
+  match xs {
+    Nil => refl
+    Cons(a, tail) => match p {
+      Here => rewrite thirdParty(g, a, b, c, e) { refl }
+      Next(q) => rewrite prefixEdge(tail, g, b, c, q, e) { refl }
+    }
+  }
+}
+
+// b precedes the actor. At Here the first edge now has a on the right;
+// at Next, neither endpoint changes in the first pair.
+law prefixRow(xs List[Role], g Gate, b Role, p Position, e Event) {
+  !row(g, b, xs) || row(advance(xs, g, p, e).gate, b, advance(xs, g, p, e).roles)
+} proof {
+  match xs {
+    Nil => refl
+    Cons(a, tail) => if row(g, b, xs) {
+      match p {
+        Here => rewrite actorRight(g, a, b, e) {
+          rewrite actorLeft(g, a, b, e) { rewrite thirdRow(tail, g, a, b, e) { refl } }
+        }
+        Next(q) => rewrite prefixEdge(tail, g, b, a, q, e) {
+          rewrite prefixEdge(tail, g, a, b, q, e) { rewrite prefixRow(tail, g, b, q, e) { refl } }
+        }
+      }
+    } else { refl }
+  }
+}
+
+law preserve(xs List[Role], g Gate, p Position, e Event) {
+  !allPairs(g, xs) || holds(advance(xs, g, p, e))
+} proof {
+  match xs {
+    Nil => refl
+    Cons(a, tail) => if allPairs(g, xs) {
+      match p {
+        Here => rewrite actorRow(tail, g, a, e) { rewrite thirdSuffix(tail, g, a, e) { refl } }
+        Next(q) => rewrite prefixRow(tail, g, a, q, e) { rewrite preserve(tail, g, q, e) { refl } }
+      }
+    } else { refl }
+  }
+}
+
+law initialRow(xs List[Role]) { row(Fresh, Idle, idleList(xs)) } proof { induction xs }
+
+law initialPairs(xs List[Role]) { allPairs(Fresh, idleList(xs)) } proof {
+  induction xs {
+    Nil => refl
+    Cons(_, tail) => rewrite initialRow(tail) { refl }
+  }
+}

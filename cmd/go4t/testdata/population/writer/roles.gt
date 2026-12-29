@@ -1,0 +1,84 @@
+package writers
+
+// Arguments denote distinct positions, not necessarily distinct values.
+func roleLocal(g Bool, a Worker) Bool { g || !writing(a) }
+func rolePair(l Worker, r Worker) Bool { !writing(l) || !writing(r) }
+func roleTwo(g Bool, a Worker, b Worker) Bool {
+  roleLocal(g, a) && roleLocal(g, b) && rolePair(a, b)
+}
+
+law roleInit() { roleTwo(false, Idle, Idle) }
+
+// Both values of busy are reachable. Instead of a vacuous invariant on one
+// bit, check the shared edge: raising busy must actually install a writer.
+// The seal fixture has a nontrivial shared-only state invariant as well.
+law roleShared(g Bool, a Worker, e Event)
+  requires roleLocal(g, a)
+{
+  g || !busyAfter(g, a, e) || writing(workerAfter(g, a, e))
+} proof {
+  match e { Acquire | Release | RetryRelease => match a { Idle | Writer | Retired => match g } }
+}
+
+law roleOwn(g Bool, a Worker, e Event)
+  requires roleLocal(g, a)
+{
+  roleLocal(busyAfter(g, a, e), workerAfter(g, a, e))
+} proof {
+  match e { Acquire | Release | RetryRelease => match a { Idle | Writer | Retired => match g } }
+}
+
+law roleForeign(g Bool, a Worker, b Worker, e Event)
+  requires roleTwo(g, a, b)
+{
+  roleLocal(busyAfter(g, a, e), b)
+} proof {
+  match e {
+    Acquire | Release | RetryRelease => match a {
+      Idle | Writer | Retired => match b { Idle | Retired => refl; Writer => match g }
+    }
+  }
+}
+
+law rolePairLeft(g Bool, a Worker, b Worker, e Event)
+  requires roleTwo(g, a, b)
+{
+  rolePair(workerAfter(g, a, e), b)
+} proof {
+  match e {
+    Acquire => match a { Idle => match g { true => refl; false => match b }; Writer | Retired => match b }
+    Release => match a
+    RetryRelease => refl
+  }
+}
+
+law rolePairRight(g Bool, a Worker, b Worker, e Event)
+  requires roleTwo(g, a, b)
+{
+  rolePair(b, workerAfter(g, a, e))
+} proof {
+  match b {
+    Idle | Retired => refl
+    Writer => match e { Acquire | Release | RetryRelease => match a { Idle | Writer | Retired => match g } }
+  }
+}
+
+// Exclusion does not read busy. Check the concrete frame through advance
+// rather than restating the precondition for two supposedly untouched locals.
+func roleEndpoints(xs List[Worker]) Bool {
+  match xs { Cons(l, Cons(_, Cons(r, Nil))) => rolePair(l, r); _ => false }
+}
+
+law roleThird(g Bool, a Worker, b Worker, c Worker, e Event)
+  requires roleTwo(g, a, b) && roleLocal(g, c) && rolePair(a, c) && rolePair(b, c)
+{
+  roleEndpoints(advance(Cons(b, Cons(a, Cons(c, Nil))), g, Next(Here), e).workers)
+}
+
+law roleConsequence(g Bool, a Worker, b Worker)
+  requires roleTwo(g, a, b)
+{
+  valid(g, Cons(a, Cons(b, Nil)))
+} proof {
+  match a { Idle | Writer | Retired => match b { Idle | Writer | Retired => match g } }
+}

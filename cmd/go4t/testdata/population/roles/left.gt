@@ -1,0 +1,9 @@
+package roles
+
+law roleDirectedLeft(a Rank, b Rank)
+  requires ordered(a, b)
+{
+  ordered(promote(a), b)
+} proof {
+  match a { Low | Waiting | Ready | High => match b }
+}

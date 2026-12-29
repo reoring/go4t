@@ -1,0 +1,33 @@
+package writers
+
+func testDistinctPositions() Bool {
+  !allPairs([Writer, Writer]) && allPairs([Idle, Idle]) && !allLocal(false, [Idle, Writer])
+}
+
+func testActorChanges() Bool {
+  let middle = Next(Here)
+  let last = Next(middle)
+  let initial = idleList([Writer, Retired, Writer])
+  let held = run([Action(middle, Acquire), Action(last, Acquire)], initial, false)
+  let handoff = [Action(middle, Release), Action(last, Acquire), Action(middle, RetryRelease), Action(Here, Acquire)]
+  let final = run(handoff, held.workers, held.busy)
+  let expected = match final.workers {
+    [Idle, Retired, Writer] => true
+    _ => false
+  }
+  let first = match held.workers {
+    [Idle, Writer, Idle] => true
+    _ => false
+  }
+  first && held.busy && final.busy && expected && history(handoff, held.workers, held.busy)
+}
+
+func testFirstLastAndStutter() Bool {
+  let operations = [Action(Here, Acquire), Action(Here, Release), Action(Next(Here), Acquire)]
+  let final = run(operations, [Idle, Idle], false)
+  let outside = advance(final.workers, final.busy, Next(Next(Here)), Release)
+  match outside.workers {
+    [Retired, Writer] => outside.busy
+    _ => false
+  }
+}

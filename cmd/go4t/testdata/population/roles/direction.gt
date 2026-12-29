@@ -1,0 +1,13 @@
+package roles
+
+// Waiting and Ready are both middle rank. Promoting a waiting actor to
+// High instead would only endanger the left role; Low only the right.
+type Rank = Low | Waiting | Ready | High
+func promote(a Rank) Rank {
+  match a { Low => Low; Waiting => Ready; Ready => Ready; High => High }
+}
+func low(a Rank) Bool { match a { Low => true; _ => false } }
+func high(a Rank) Bool { match a { High => true; _ => false } }
+func ordered(l Rank, r Rank) Bool { (!high(l) || high(r)) && (!low(r) || low(l)) }
+
+law roleDirectedInit() { ordered(Waiting, Waiting) }

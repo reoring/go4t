@@ -1,0 +1,44 @@
+package writers
+
+// A writer in the skipped prefix owns the busy bit. No actor in the
+// writer-free remainder can acquire it or clear it, even on a retry.
+law busyStutter(xs List[Worker], p Position, e Event)
+  requires free(xs)
+{
+  advance(xs, true, p, e) == World(true, xs)
+} proof {
+  match xs {
+    Nil => refl
+    Cons(a, tail) => match a {
+      Writer => absurd
+      Idle | Retired => match p {
+        Here => match e
+        Next(q) => rewrite busyStutter(tail, q, e) { refl }
+      }
+    }
+  }
+}
+
+law preserve(xs List[Worker], g Bool, p Position, e Event) {
+  (valid(g, xs) && holds(advance(xs, g, p, e))) == valid(g, xs)
+} proof {
+  match xs {
+    Nil => match g
+    Cons(a, tail) => match p {
+      Here => match g {
+        true | false => if valid(g, Cons(a, tail)) {
+          match a { Idle | Writer | Retired => match e }
+        } else { refl }
+      }
+      Next(q) => match a {
+        // A nonwriter adds no constraints to either the old or the new tail.
+        Idle | Retired => rewrite preserve(tail, g, q, e) { refl }
+        Writer => if g {
+          if free(tail) && allPairs(tail) {
+            rewrite busyStutter(tail, q, e) { refl }
+          } else { refl }
+        } else { refl }
+      }
+    }
+  }
+}

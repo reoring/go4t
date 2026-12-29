@@ -1,0 +1,34 @@
+package directed
+
+type Action = {at: Position, event: Event}
+
+func history(todo List[Action], xs List[Role], g Gate) Bool {
+  match todo {
+    Nil => allPairs(g, xs)
+    Cons(q, rest) => {
+      let next = advance(xs, g, q.at, q.event)
+      allPairs(g, xs) && history(rest, next.roles, next.gate)
+    }
+  }
+}
+
+// Unlike the symmetric writer model, this uses the preservation theorem
+// whose dependencies include both endpoint roles and third-party effects.
+law historySafety(todo List[Action], xs List[Role], g Gate) {
+  history(todo, xs, g) == allPairs(g, xs)
+} proof {
+  match todo {
+    Nil => refl
+    Cons(q, rest) => if allPairs(g, xs) {
+      rewrite historySafety(rest, advance(xs, g, q.at, q.event).roles, advance(xs, g, q.at, q.event).gate) {
+        rewrite preserve(xs, g, q.at, q.event) { refl }
+      }
+    } else { refl }
+  }
+}
+
+law populationSafety(shape List[Role], todo List[Action]) {
+  history(todo, idleList(shape), Fresh)
+} proof {
+  rewrite historySafety(todo, idleList(shape), Fresh) { rewrite initialPairs(shape) { refl } }
+}

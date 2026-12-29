@@ -1,0 +1,116 @@
+package roles
+
+type Flags = {sealed: Bool, started: Bool, multiple: Bool}
+type Event = Activate | Seal deriving Debug
+
+func canSeal(g Flags, a Bool) Bool { !a && !g.multiple }
+
+func flagsAfter(g Flags, a Bool, e Event) Flags {
+  match e {
+    Activate => if !a && !g.sealed { g{started: true, multiple: g.multiple || g.started} } else { g }
+    Seal => if canSeal(g, a) { g{sealed: true} } else { g }
+  }
+}
+
+func activeAfter(g Flags, a Bool, e Event) Bool {
+  match e { Activate => a || !g.sealed; Seal => a }
+}
+
+func shared(g Flags) Bool { g.started || !g.multiple }
+func local(g Flags, a Bool) Bool { !a || g.started }
+// Track the second activation as well as the requested exclusion once sealed.
+func pair(g Flags, l Bool, r Bool) Bool {
+  (!l || !r || g.multiple) && (!l || !r || !g.sealed)
+}
+func two(g Flags, a Bool, b Bool) Bool {
+  shared(g) && local(g, a) && local(g, b) && pair(g, a, b)
+}
+
+law roleSealInit() { two(Flags(false, false, false), false, false) }
+
+law roleSealShared(g Flags, a Bool, e Event)
+  requires shared(g) && local(g, a)
+{
+  shared(flagsAfter(g, a, e))
+} proof {
+  match e {
+    Activate => match !a && !g.sealed
+    Seal => match canSeal(g, a)
+  }
+}
+
+law roleSealOwn(g Flags, a Bool, e Event)
+  requires shared(g) && local(g, a)
+{
+  local(flagsAfter(g, a, e), activeAfter(g, a, e))
+} proof {
+  match e {
+    Activate => match a { true => refl; false => match g.sealed }
+    Seal => match a
+  }
+}
+
+law roleSealForeign(g Flags, a Bool, b Bool, e Event)
+  requires two(g, a, b)
+{
+  local(flagsAfter(g, a, e), b)
+} proof {
+  match b {
+    false => refl
+    true => match e { Activate => match !a && !g.sealed; Seal => match canSeal(g, a) }
+  }
+}
+
+law roleSealPairLeft(g Flags, a Bool, b Bool, e Event)
+  requires two(g, a, b)
+{
+  pair(flagsAfter(g, a, e), activeAfter(g, a, e), b)
+} proof {
+  match e {
+    Activate => match a {
+      true => refl
+      false => match g.sealed { true => refl; false => match b { false => refl; true => match g.multiple } }
+    }
+    Seal => match a
+  }
+}
+
+law roleSealPairRight(g Flags, a Bool, b Bool, e Event)
+  requires two(g, b, a)
+{
+  pair(flagsAfter(g, a, e), b, activeAfter(g, a, e))
+} proof {
+  match e {
+    Activate => match a {
+      true => refl
+      false => match g.sealed { true => match b; false => match b { false => refl; true => match g.multiple } }
+    }
+    Seal => match a { false => match b; true => refl }
+  }
+}
+
+// With an idle actor both actor-pairs are safe even if this step seals.
+// Only the third-party obligation sees the pair of two active observers.
+law roleSealThird(g Flags, a Bool, b Bool, c Bool, e Event)
+  requires two(g, a, b) && local(g, c) && pair(g, a, c) && pair(g, b, c)
+{
+  pair(flagsAfter(g, a, e), b, c)
+} proof {
+  match b {
+    false => refl
+    true => match c { false => refl; true => match e { Activate | Seal => match a } }
+  }
+}
+
+law roleSealConsequence(g Flags, a Bool, b Bool)
+  requires two(g, a, b)
+{
+  !g.sealed || !a || !b
+} proof {
+  match g {
+    Flags(sealed, started, multiple) => match sealed {
+      false => refl
+      true => match a { false => refl; true => match b }
+    }
+  }
+}

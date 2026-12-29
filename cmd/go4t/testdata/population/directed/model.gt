@@ -1,0 +1,78 @@
+package directed
+
+// Fresh has no activations. The first activation seals the gate; the next
+// opens it. Open latches: an idle actor cannot tell if a link is still in
+// use elsewhere. An early Seal consumes the first slot conservatively.
+type Gate = Fresh | Sealed | Open deriving Eq, Debug
+type Role = Idle | Source | Sink deriving Eq, Debug
+type Event = Produce | Consume | Seal deriving Debug
+type Position = Here | Next(Position)
+type World = {gate: Gate, roles: List[Role]} deriving Eq
+
+func activate(g Gate) Gate {
+  match g { Fresh => Sealed; Sealed | Open => Open }
+}
+
+func seal(g Gate) Gate {
+  match g { Fresh | Sealed => Sealed; Open => Open }
+}
+
+func gateAfter(g Gate, a Role, e Event) Gate {
+  match a {
+    Idle => match e {
+      Produce => activate(g)
+      Consume => activate(g)
+      Seal => seal(g)
+    }
+    Source | Sink => g
+  }
+}
+
+func roleAfter(a Role, e Event) Role {
+  match a {
+    Idle => match e { Produce => Source; Consume => Sink; Seal => Idle }
+    Source | Sink => a
+  }
+}
+
+func prepend(a Role, w World) World { World(w.gate, Cons(a, w.roles)) }
+
+// A position names a cons cell, not a role value. Rebuild the prefix in
+// order, replace only Here, and stutter if the list runs out first.
+func advance(xs List[Role], g Gate, p Position, e Event) World {
+  match xs {
+    Nil => World(g, Nil)
+    Cons(a, tail) => match p {
+      Here => World(gateAfter(g, a, e), Cons(roleAfter(a, e), tail))
+      Next(q) => prepend(a, advance(tail, g, q, e))
+    }
+  }
+}
+
+// Ordered edge from a to b. Fresh requires the *left* endpoint idle;
+// Sealed forbids only Source -> Sink. Neither test implies its converse.
+func edge(g Gate, a Role, b Role) Bool {
+  match g {
+    Fresh => match a { Idle => true; Source | Sink => false }
+    Sealed => match a { Source => match b { Sink => false; Idle | Source => true }; Idle | Sink => true }
+    Open => true
+  }
+}
+
+func both(g Gate, a Role, b Role) Bool { edge(g, a, b) && edge(g, b, a) }
+
+func row(g Gate, a Role, xs List[Role]) Bool {
+  match xs { Nil => true; Cons(b, tail) => both(g, a, b) && row(g, a, tail) }
+}
+
+// Every two distinct positions occur once as head and later element; row
+// checks both orders. Empty and singleton lists impose no pair constraint.
+func allPairs(g Gate, xs List[Role]) Bool {
+  match xs { Nil => true; Cons(a, tail) => row(g, a, tail) && allPairs(g, tail) }
+}
+
+func holds(w World) Bool { allPairs(w.gate, w.roles) }
+
+func idleList(xs List[Role]) List[Role] {
+  match xs { Nil => Nil; Cons(_, tail) => Cons(Idle, idleList(tail)) }
+}
