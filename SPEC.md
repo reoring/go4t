@@ -1773,6 +1773,29 @@ go4t lsp
   publishes a fresh directory containing unchanged inputs, ordinary proof
   declarations and `evidence.json` matching stdout. There is no publication
   on inconclusive, unsupported, failed or stale input.
+- `prove --composition NAME` opts into a single named partition in the same
+  package ([ADR 0048](docs/adr/0048-compositional-verification.md)). The
+  plan uses line comments in one file: `//go4t:composition NAME`, optional
+  `//go4t:effect P`, then `//go4t:component NAME` groups. Each group declares
+  nonempty space-separated `//go4t:owns`, `//go4t:events`, `//go4t:guarantee`
+  lists and optionally `//go4t:assume` and `//go4t:reads` lists. Partition
+  all fields and events exactly once. Guarantees are public `State -> Bool`
+  functions with unique providers. Assumptions must name other components'
+  guarantees. The optional effect is public `(State, Event) -> Bool`.
+  All functions obey the same pure model dependency restrictions as `prove`.
+  Check the initial state and preservation of each guarantee and its retained
+  helpers over **all** events, using the listed peer facts only in the
+  pre-state. Independently prove that each event leaves every foreign field
+  unchanged for all states. The conjunction of the regions must imply the
+  requested state predicate and, for each event, the optional effect.
+  `--strengthen auto` projects templates onto each owner's fields plus its
+  listed foreign reads, not the state space or alphabet. The total distinct
+  candidate budget remains 256. Unproved subgoals do not imply a reachable
+  failure. Only replay from `initial` of a requested state or effect violation
+  can produce `COUNTEREXAMPLE`. Check edges even when the destination was
+  visited before. Evidence under `composition` identifies the partition,
+  obligations, selected helpers and any diagnostic trace. Without the option
+  the directives confer no proof or assumptions.
 - `freshness` checks signed observations across environmental changes
   ([ADR 0035](docs/adr/0035-freshness.md)). Its single-file policy uses an
   ordinary `World` record, Bool predicates `P(World)` and Bool relations

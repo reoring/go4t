@@ -1,5 +1,19 @@
 package delivery
 
+//go4t:composition Delivery
+//go4t:component A
+//go4t:owns closedA pendingA invalidatedA visibleA
+//go4t:events SendA FenceA ArriveA ReopenA
+//go4t:guarantee safeA
+//go4t:component B
+//go4t:owns closedB pendingB invalidatedB visibleB
+//go4t:events SendB FenceB ArriveB ReopenB
+//go4t:guarantee safeB
+//go4t:component C
+//go4t:owns closedC pendingC invalidatedC visibleC
+//go4t:events SendC FenceC ArriveC ReopenC
+//go4t:guarantee safeC
+
 // Three independent receivers, each with at most one pending write.
 // Every predicate is checked against the same state and all twelve events.
 type State = {

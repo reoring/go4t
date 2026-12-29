@@ -14,13 +14,13 @@ import (
 )
 
 type Request struct {
-	Files      map[string][]byte
-	Tool       string
+	Files       map[string][]byte
+	Tool        string
 	Target      string
 	Composition string
 	Candidates  []string
-	Automatic  bool
-	Limits     Limits
+	Automatic   bool
+	Limits      Limits
 }
 
 // Prove first tries P alone. A diagnostic driver is needed only when the
@@ -44,6 +44,9 @@ func Prove(ctx context.Context, req Request) (Report, error) {
 		}
 	}
 	r.Subject, r.Alphabet = s.Subject, s.Events
+	if req.Composition != "" {
+		return proveComposition(ctx, req, s, r)
+	}
 	certify := func(selected []engine.Candidate, ids []string) bool {
 		region := regionID(s.Subject, ids)
 		r.Proof = Certify(s, selected, region)
@@ -54,13 +57,7 @@ func Prove(ctx context.Context, req Request) (Report, error) {
 		if !r.Proof.Complete() {
 			return false
 		}
-		r.Verdict, r.ExecutionLength = verify.Proved, "unbounded"
-		r.Artifacts = make(map[string]string, len(req.Files)+1)
-		for name, data := range req.Files {
-			r.Artifacts[name] = fmt.Sprintf("%x", sha256.Sum256(data))
-		}
-		r.Artifacts[s.ProofFile] = fmt.Sprintf("%x", sha256.Sum256(r.Proof.Source))
-		r.ProofFile = s.ProofFile
+		r.certified(req.Files, s.ProofFile)
 		return true
 	}
 	if certify(nil, nil) {
@@ -110,6 +107,16 @@ func Prove(ctx context.Context, req Request) (Report, error) {
 		return r.failed(verify.Bounded, r.Proof.Reason), nil
 	}
 	return r.failed(verify.Unknown, r.Proof.Reason), nil
+}
+
+func (r *Report) certified(files map[string][]byte, proofFile string) {
+	r.Verdict, r.ExecutionLength = verify.Proved, "unbounded"
+	r.Artifacts = make(map[string]string, len(files)+1)
+	for name, data := range files {
+		r.Artifacts[name] = fmt.Sprintf("%x", sha256.Sum256(data))
+	}
+	r.Artifacts[proofFile] = fmt.Sprintf("%x", sha256.Sum256(r.Proof.Source))
+	r.ProofFile = proofFile
 }
 
 func (r Report) failed(verdict verify.Verdict, reason string) Report {

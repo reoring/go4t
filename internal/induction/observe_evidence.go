@@ -11,7 +11,7 @@ import (
 
 // Validate the completed selection against the exact caller-owned pool and
 // alphabet. An empty or partial JSON result must never look like a fixed point.
-func validateObservation(sys *System, pool []engine.Candidate, limits Limits, o engine.Observation) error {
+func validateObservation(sys *System, pool []engine.Candidate, limits Limits, o engine.Observation, withReach bool) error {
 	r := o.Reachability
 	if o.Pairs > limits.Pairs || o.Rounds < 0 || o.Rounds > len(pool)+1 {
 		return errors.New("invalid selection work counts")
@@ -87,7 +87,7 @@ func validateObservation(sys *System, pool []engine.Candidate, limits Limits, o 
 	if len(kept) != 0 || len(dropped) != 0 {
 		return errors.New("unexpected or repeated candidate")
 	}
-	if o.Initial == nil && o.Witness == nil {
+	if !withReach || o.Initial == nil && o.Witness == nil {
 		if r != nil {
 			return errors.New("reachability without a safety failure")
 		}

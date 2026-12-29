@@ -16,39 +16,21 @@ import (
 // Observe executes the checked model once in a private module. Compilation is
 // outside the shared selection, exploration and replay timeout.
 func Observe(ctx context.Context, sys *System, pool []engine.Candidate, limits Limits) (engine.Observation, error) {
+	return observeModel(ctx, sys, pool, limits, true)
+}
+
+func observeModel(ctx context.Context, sys *System, pool []engine.Candidate, limits Limits, withReach bool) (engine.Observation, error) {
 	var o engine.Observation
-	if err := ctx.Err(); err != nil {
-		return o, err
-	}
-	module, err := driver.New()
+	err := runModelDriver(ctx, sys, limits, &o, func(exports codegen.ExportTable) (string, error) {
+		return observationDriver(sys, pool, exports, limits, withReach)
+	})
 	if err != nil {
-		return o, err
-	}
-	defer module.Close()
-	if err := module.CheckForeign(sys.Program); err != nil {
-		return o, err
-	}
-	pkg, err := codegen.GeneratePackage(sys.Program, "candidate", module.Dir, codegen.Options{})
-	if err != nil {
-		return o, err
-	}
-	source, err := observationDriver(sys, pool, pkg.Exports, limits)
-	if err != nil {
-		return o, err
-	}
-	if err := module.WritePackage("candidate", pkg.Sources); err != nil {
-		return o, err
-	}
-	if err := module.Build(ctx, source); err != nil {
-		return o, err
-	}
-	if err := module.RunJSON(ctx, limits.Timeout, nil, &o); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return engine.Observation{Selection: engine.Selection{Bound: "diagnostic execution timeout"}}, nil
 		}
 		return engine.Observation{}, err
 	}
-	if err := validateObservation(sys, pool, limits, o); err != nil {
+	if err := validateObservation(sys, pool, limits, o, withReach); err != nil {
 		return engine.Observation{}, fmt.Errorf("invalid induction evidence: %w", err)
 	}
 	// verify.Report omits empty slices on the wire. Restore the empty path
@@ -59,7 +41,50 @@ func Observe(ctx context.Context, sys *System, pool []engine.Candidate, limits L
 	return o, nil
 }
 
-func observationDriver(sys *System, pool []engine.Candidate, exports codegen.ExportTable, limits Limits) (string, error) {
+func runModelDriver(ctx context.Context, sys *System, limits Limits, result any, render func(codegen.ExportTable) (string, error)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	module, err := driver.New()
+	if err != nil {
+		return err
+	}
+	defer module.Close()
+	if err := module.CheckForeign(sys.Program); err != nil {
+		return err
+	}
+	pkg, err := codegen.GeneratePackage(sys.Program, "candidate", module.Dir, codegen.Options{})
+	if err != nil {
+		return err
+	}
+	source, err := render(pkg.Exports)
+	if err != nil {
+		return err
+	}
+	if err := module.WritePackage("candidate", pkg.Sources); err != nil {
+		return err
+	}
+	if err := module.Build(ctx, source); err != nil {
+		return err
+	}
+	return module.RunJSON(ctx, limits.Timeout, nil, result)
+}
+
+func observationDriver(sys *System, pool []engine.Candidate, exports codegen.ExportTable, limits Limits, withReach bool) (string, error) {
+	model, err := modelDriverPrefix(sys, pool, exports)
+	if err != nil {
+		return "", err
+	}
+	return model + fmt.Sprintf(` selected := engine.Select(m, %d)
+ result := engine.Observation{Selection: selected}
+ if %t { result = engine.Reach(m, selected, verify.Limits{States: %d, Depth: -1}) }
+ if err := json.NewEncoder(os.Stdout).Encode(result); err != nil { panic(err) }
+}
+`, limits.Pairs, withReach, limits.States), nil
+}
+
+// Bind the typed state, exports and ordered alphabet once for every driver.
+func modelDriverPrefix(sys *System, pool []engine.Candidate, exports codegen.ExportTable) (string, error) {
 	// Unlike ExportVariant, ExportField has no Source member. Both the checked
 	// constructor and the mirror table preserve declaration order.
 	fields := exports.Records["State"]
@@ -133,13 +158,7 @@ func main() {
 		mirror := engine.Candidate{If: antecedents[:len(c.If)], Then: names[c.Then]}
 		fmt.Fprintf(&b, " func(s candidate.State) bool { return %s },\n", mirror.Expression("s"))
 	}
-	fmt.Fprintf(&b, ` },
- }
- selected := engine.Select(m, %d)
- result := engine.Reach(m, selected, verify.Limits{States: %d, Depth: -1})
- if err := json.NewEncoder(os.Stdout).Encode(result); err != nil { panic(err) }
-}
-`, limits.Pairs, limits.States)
+	b.WriteString(" },\n }\n")
 	return b.String(), nil
 }
 

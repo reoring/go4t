@@ -15,7 +15,7 @@
 | `go4t extract DIR --func NAME [-o FILE.gt]` | 対応する純粋 Go 関数を型検査済みのライブラリに変換。既存ファイルは上書きしない。 |
 | `go4t verify --against DIR FILE.gt\|DIR` | 元の Go と生成 Go の返り値を比較。既定は有限領域、`--engine smt` は Z3 で Bool と int64 を検証。 |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | `initial` から `step` を幅優先で探索し、違反に至る最短のイベント列を表示。 |
-| `go4t prove FILE.gt\|DIR [--invariant NAME] [--strengthen auto] [--emit-proof NEW_DIR]` | [帰納法で安全性を証明](#帰納法で安全性を証明する)し、通常の `check` で再検査できる法則を出力。 |
+| `go4t prove FILE.gt\|DIR [--composition NAME] [--invariant NAME] [--strengthen auto] [--emit-proof NEW_DIR]` | [帰納法で安全性を証明](#帰納法で安全性を証明する)し、通常の `check` で再検査できる法則を出力。 |
 | `go4t freshness POLICY.gt [--go DIR --func NAME]` | 観測から使用までに別の呼び出しを挟んでも、判断の根拠が成立するかを検査。 |
 | `go4t build [--full-types] [-o FILE] FILE.gt\|DIR...` | 実行ファイルをビルドし、生成した Go ソースを入力の隣に残す。 |
 | `go4t build [--full-types] --emit-go DIR [--package NAME] FILE.gt\|DIR...` | Go ソースのみ出力。パッケージ名の既定値は `main`。別名を指定すると型付き export を生成(§8.7)。 |
@@ -195,6 +195,33 @@ go4t test "$model"
 `--pairs 1000000`、`--states 100000`、`--timeout 30s`（コンパイルを除く）です。
 打ち切りや判定不能は成功になりません。再開の保証や任意個の参加者の証明は対象外です。
 [設計と検査範囲](adr/0047-inductive-invariant-verification.md) · [ロードマップ](roadmap-v0.7.0.ja.md)
+
+### 一つのモデルで複数の保証を組み合わせる
+
+```sh
+models=cmd/go4t/testdata/composition
+out=$(mktemp -d)
+go4t prove "$models/grant.gt" --composition Lifecycle --emit-proof "$out/grant"
+go4t check "$out/grant"
+go4t test "$models/grant.gt"
+go4t prove "$models/delivery.gt" --composition Delivery --strengthen auto
+```
+
+[再許可の例](../cmd/go4t/testdata/composition/grant.gt)では、回収完了には証拠があると
+`Source` が保証します。`Grant` が `//go4t:assume sourceSafe` でこの保証を使うには、
+`Source` 側の初期状態と全イベントでの保存を証明する必要があります。
+`//go4t:effect safeStep` が求めるのは再許可を実行する瞬間の証拠です。再許可後に
+証拠が消えても、それだけで違反にはなりません。一時コピーで `s.cachedDone && s.done`
+を `s.cachedDone` に替えると、`ConfirmCleanup Recheck Observe LoseEvidence Regrant`
+の順に、古い観測による再許可を再現できます。違反した条件は `composition.trace.failed`
+で確認できます。遷移だけの違反は、状態だけを調べる `explore` では再現できない場合があります。
+
+[宣言例](adr/0048-compositional-verification.md#user-contract)のように、各フィールドと
+イベントの担当を一つに決めます。他の担当のフィールドはどの状態からも変更できません。
+`--strengthen auto` は所有フィールドと `//go4t:reads` で指定した参照先から候補を生成し、
+`--candidate` は共通の候補を指定します。どちらも検査するイベントは減らしません。
+`--composition` がなければ通常の帰納証明です。常に拒否する実装と区別するため、
+成功経路は `go4t test` で別に確認してください。
 
 ## 検証契約
 

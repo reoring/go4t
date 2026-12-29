@@ -117,7 +117,7 @@ func safe(s State) Bool { !s.open || s.ready }
 		if tc.change != nil {
 			tc.change(&changed)
 		}
-		if _, err := observationDriver(&changed, tc.pool, pkg.Exports, Limits{}); err == nil {
+		if _, err := observationDriver(&changed, tc.pool, pkg.Exports, Limits{}, true); err == nil {
 			t.Errorf("accepted %s", tc.name)
 		}
 	}

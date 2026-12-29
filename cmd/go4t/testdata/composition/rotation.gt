@@ -1,0 +1,88 @@
+package rotation
+
+//go4t:composition Rotation
+//go4t:effect correctGrant
+//go4t:component Source
+//go4t:owns cleaned done priorDone
+//go4t:events Clean LoseEvidence Recheck ReceivePrior
+//go4t:guarantee sourceSafe
+//go4t:component Inventory
+//go4t:owns managed recorded complete
+//go4t:events AddTarget RecordTarget Scan
+//go4t:guarantee inventorySafe
+//go4t:component Grant
+//go4t:owns reopened
+//go4t:events Regrant
+//go4t:guarantee grantSafe
+//go4t:assume sourceSafe inventorySafe
+//go4t:component Delivery
+//go4t:owns pending fenced oldVisible
+//go4t:events SendOld Fence ArriveOld
+//go4t:guarantee deliverySafe
+
+// One resource, two generations. A recorded old completion must not be
+// mistaken for a current one. The fixed inventory has one optional key.
+type State = {
+  cleaned: Bool,
+  done: Bool,
+  priorDone: Bool,
+  managed: Bool,
+  recorded: Bool,
+  complete: Bool,
+  reopened: Bool,
+  pending: Bool,
+  fenced: Bool,
+  oldVisible: Bool
+}
+
+type Event = Clean | LoseEvidence | Recheck | ReceivePrior | AddTarget | RecordTarget | Scan | Regrant | SendOld | Fence | ArriveOld deriving Debug
+
+func initial() State {
+  State(false, false, false, false, false, false, false, false, false, false)
+}
+
+func step(s State, e Event) State {
+  match e {
+    Clean => s{cleaned: true}
+    LoseEvidence => s{cleaned: false, done: false}
+    Recheck => s{done: s.cleaned}
+    ReceivePrior => s{priorDone: true}
+    AddTarget => s{managed: true, complete: false}
+    RecordTarget => s{recorded: true, complete: false}
+    Scan => s{complete: s.managed == s.recorded}
+    Regrant => s{reopened: s.reopened || (s.fenced && s.done && s.complete)}
+    SendOld => s{pending: s.pending || !s.fenced}
+    Fence => s{fenced: true, oldVisible: false}
+    ArriveOld => s{pending: false, oldVisible: s.oldVisible || (s.pending && !s.fenced)}
+  }
+}
+
+func sourceSafe(s State) Bool { !s.done || s.cleaned }
+func inventorySafe(s State) Bool { !s.complete || s.managed == s.recorded }
+func grantSafe(s State) Bool { !s.reopened || s.fenced }
+func deliverySafe(s State) Bool { !s.fenced || !s.oldVisible }
+func safe(s State) Bool { !s.reopened || !s.oldVisible }
+
+// Check evidence at the effect, not forever after it. Use the actual set and
+// the independent record rather than the cached result of the last scan.
+func correctGrant(s State, e Event) Bool {
+  s.reopened || !step(s, e).reopened || (s.cleaned && s.managed == s.recorded)
+}
+
+func testPriorReceipt() Bool {
+  let prior = step(step(step(initial(), ReceivePrior), Scan), Fence)
+  let blocked = step(prior, Regrant)
+  let valid = step(step(blocked, Clean), Recheck)
+  !blocked.reopened && step(valid, Regrant).reopened
+}
+
+func testRotation() Bool {
+  let sent = step(initial(), SendOld)
+  let prepared = step(step(step(sent, Clean), Recheck), Fence)
+  let missing = step(step(prepared, AddTarget), Scan)
+  let blocked = step(missing, Regrant)
+  let ready = step(step(blocked, RecordTarget), Scan)
+  let fresh = step(ready, Regrant)
+  let late = step(step(fresh, LoseEvidence), ArriveOld)
+  !blocked.reopened && fresh.reopened && late.reopened && !late.oldVisible && !late.pending
+}

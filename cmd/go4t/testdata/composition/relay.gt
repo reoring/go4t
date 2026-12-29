@@ -1,5 +1,17 @@
 package relay
 
+//go4t:composition Relay
+//go4t:component A
+//go4t:owns grantA openA
+//go4t:events OpenA CloseA ImportA
+//go4t:guarantee safeA
+//go4t:assume safeB
+//go4t:component B
+//go4t:owns grantB openB
+//go4t:events OpenB CloseB ImportB
+//go4t:guarantee safeB
+//go4t:assume safeA
+
 // Two replicas. Each writer either changes its local pair or imports the
 // peer's pair. Copying is safe only if the peer was safe BEFORE this step.
 type State = {grantA: Bool, openA: Bool, grantB: Bool, openB: Bool}

@@ -11,7 +11,7 @@
 | `go4t extract DIR --func NAME [-o NEW_FILE.gt]` | Extract a pure Go function and its local helpers. |
 | `go4t verify --against DIR FILE.gt\|DIR` | Compare executable return values on a finite domain or validate scalar Go via Z3. |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | Check reachable states, reporting a shortest violating event path. |
-| `go4t prove FILE.gt\|DIR [--invariant NAME] [--strengthen auto] [--emit-proof NEW_DIR]` | [Prove inductive safety](#prove-inductive-safety) and emit ordinary, independently checkable laws. |
+| `go4t prove FILE.gt\|DIR [--composition NAME] [--invariant NAME] [--strengthen auto] [--emit-proof NEW_DIR]` | [Prove inductive safety](#prove-inductive-safety) and emit ordinary, independently checkable laws. |
 | `go4t freshness POLICY.gt [--go DIR --func NAME]` | Check whether an observed fact still holds after interfering calls. |
 | `go4t build [--full-types] [-o FILE] FILE.gt\|DIR...` | Build an executable; retain generated Go sources beside the input. |
 | `go4t build [--full-types] --emit-go DIR [--package NAME] FILE.gt\|DIR...` | Emit Go sources only; package defaults to `main`. Other package names produce typed exports (§8.7). |
@@ -307,6 +307,36 @@ The diagnostic budgets are `--pairs 1000000` across selection rounds,
 excluding compilation. At most 256 helpers are considered. `BOUNDED` and
 `UNSUPPORTED` do not establish safety. The [proof contract](adr/0047-inductive-invariant-verification.md)
 covers neither eventual progress nor arbitrarily many participants.
+
+### Compose guarantees on one model
+
+```sh
+models=cmd/go4t/testdata/composition
+out=$(mktemp -d)
+go4t prove "$models/grant.gt" --composition Lifecycle --emit-proof "$out/grant"
+go4t check "$out/grant"
+go4t test "$models/grant.gt"
+go4t prove "$models/delivery.gt" --composition Delivery --strengthen auto
+```
+
+In [grant.gt](../cmd/go4t/testdata/composition/grant.gt), `Source` promises
+that completion has evidence; `Grant` uses `//go4t:assume sourceSafe`. This
+is a proof obligation for the named provider, not an axiom. `//go4t:effect
+safeStep` checks the **opening edge**, not that evidence lasts forever after
+opening. Try replacing `s.cachedDone && s.done` with `s.cachedDone` in a copy:
+`ConfirmCleanup Recheck Observe LoseEvidence Regrant` opens on stale evidence.
+`composition.trace.failed` names the violated requirement. An edge-only
+failure need not violate the state predicate checked by `explore`.
+
+Declare one named plan, with one owner per state field and event. Each
+component names its guarantees; see the [directive example and rules](adr/0048-compositional-verification.md#user-contract).
+Every event must preserve every region, including peers' regions. Even a
+safe foreign change fails the unconditional frame check. `--strengthen auto`
+uses owned fields plus optional `//go4t:reads` for candidate generation only;
+`--candidate` supplies shared helpers. Neither restricts transitions.
+Omitting `--composition` asks only the ordinary induction question.
+A successful safety proof does not establish progress: run the positive
+examples separately.
 
 ## Verification contracts
 

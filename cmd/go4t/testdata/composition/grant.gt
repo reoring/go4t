@@ -1,5 +1,18 @@
 package grant
 
+//go4t:composition Lifecycle
+//go4t:effect safeStep
+//go4t:component Source
+//go4t:owns unused cleaned done
+//go4t:events ConfirmCleanup ConfirmUnused Recheck LoseEvidence
+//go4t:guarantee sourceSafe
+//go4t:component Grant
+//go4t:owns cachedDone reopened approvedAtOpen violation
+//go4t:events Observe Regrant
+//go4t:guarantee grantSafe safe
+//go4t:assume sourceSafe
+//go4t:reads done
+
 // One resource, old grant already fenced, at most one reopening.
 // Observe can refresh the cache even after opening, so keep its value at the effect.
 type State = {

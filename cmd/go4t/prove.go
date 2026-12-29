@@ -20,6 +20,13 @@ import (
 func runProve(flags *flag.FlagSet, args []string) error {
 	var req induction.Request
 	flags.StringVar(&req.Target, "invariant", "safe", "public State predicate")
+	flags.Func("composition", "named composition plan", func(name string) error {
+		if req.Composition != "" || !validName(name) {
+			return errors.New("expected one composition name")
+		}
+		req.Composition = name
+		return nil
+	})
 	flags.Func("candidate", "auxiliary State predicate (repeatable)", func(name string) error {
 		if !validName(name) {
 			return errors.New("expected a predicate name")

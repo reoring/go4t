@@ -126,7 +126,8 @@ skip events with no foreign fields), one state parameter, no precondition,
 left-associated conjunction of `(step(s, E).field == s.field)` for every
 foreign field in `sys.Fields` order. Last `PGoal` and optional `PEffect`,
 requiring left-associated conjunction of all region calls, proving
-`target(s)` and `effect(s,e)` respectively. All laws are predicates, no
-imports or other declarations. Explicit outer event matches for steps and
+`target(s)` and `effect(s,e)` respectively. All laws are predicates except
+a frame with just one foreign field: the parser represents its single `==`
+as a direct equation. No imports or other declarations. Explicit outer event matches for steps and
 effect, only the checked ADR 0047 tactic subset. Aggregate frames under
 preservation, effect under consequence. No success bytes until every check.

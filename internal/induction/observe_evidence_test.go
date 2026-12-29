@@ -39,7 +39,7 @@ func TestValidateObservationRejectsInconsistentEvidence(t *testing.T) {
 			Reachability: &verify.Report{Verdict: verify.Counterexample, Checked: 2, Events: []string{"Start"}},
 		}
 		tc.change(&o)
-		if err := validateObservation(sys, pool, limits, o); err == nil {
+		if err := validateObservation(sys, pool, limits, o, true); err == nil {
 			t.Errorf("accepted %s", tc.name)
 		}
 	}

@@ -45,7 +45,7 @@ type compositionAttempt struct {
 
 type compositionTrace struct {
 	Report    verify.Report       `json:"report"`
-	Failed    string              `json:"failed,omitempty"` // target or effect name
+	Failed    string              `json:"failed,omitempty"`    // target or effect name
 	Component string              `json:"component,omitempty"` // owner of last event
 	Witness   *engine.StepWitness `json:"witness,omitempty"`
 }
