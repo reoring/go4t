@@ -57,6 +57,7 @@ ADRs written in Japanese carry an English summary.
 | [0046](0046-verification-contracts.md) | Check projection fidelity, track external assumptions and replay failures against Go | Accepted |
 | [0047](0047-inductive-invariant-verification.md) | Prove transition safety by induction and separate one-step witnesses from reachable failures · [Roadmap (日本語)](../roadmap-v0.7.0.ja.md) | Accepted |
 | [0048](0048-compositional-verification.md) | Compose checked guarantees by simultaneous induction, prove writer frames and diagnose state and edge violations | Accepted |
+| [0049](0049-parameterized-verification.md) | Separate fixed-size symmetry reduction from structural proofs over arbitrary populations | Proposed |
 
 The [standard-library law reach report](../laws-std-reach.md) is a generated
 snapshot maintained by `laws/taint_reach_test.go`, not a decision record.

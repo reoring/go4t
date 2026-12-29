@@ -1,0 +1,56 @@
+package writers
+
+// One fixed population. An event names a position, never a worker value.
+type Worker = Idle | Writer | Retired deriving Debug
+type Event = Acquire | Release | RetryRelease deriving Debug
+type Position = Here | Next(Position)
+type World = {busy: Bool, workers: List[Worker]}
+type Action = {at: Position, event: Event}
+
+func writing(w Worker) Bool { match w { Idle => false; Writer => true; Retired => false } }
+
+func busyAfter(g Bool, a Worker, e Event) Bool {
+  match e {
+    Acquire => match a { Idle => true; Writer => g; Retired => g }
+    Release => match a { Idle => g; Writer => false; Retired => g }
+    RetryRelease => g
+  }
+}
+
+func workerAfter(g Bool, a Worker, e Event) Worker {
+  match e {
+    Acquire => match a { Idle => if g { Idle } else { Writer }; Writer => a; Retired => a }
+    Release => match a { Idle => a; Writer => Retired; Retired => a }
+    RetryRelease => a
+  }
+}
+
+func prepend(a Worker, w World) World { World(w.busy, Cons(a, w.workers)) }
+
+// Recursing through the prefix leaves it in order. Here replaces just the
+// actor and leaves the suffix alone. Out-of-range actions stutter.
+func advance(xs List[Worker], g Bool, p Position, e Event) World {
+  match xs {
+    Nil => World(g, Nil)
+    Cons(a, tail) => match p {
+      Here => World(busyAfter(g, a, e), Cons(workerAfter(g, a, e), tail))
+      Next(q) => prepend(a, advance(tail, g, q, e))
+    }
+  }
+}
+
+func free(xs List[Worker]) Bool {
+  match xs { Nil => true; Cons(a, tail) => !writing(a) && free(tail) }
+}
+
+// Every writer implies busy. For each head writer, exclude a writer at
+// every later position. Two equal Writer values still violate exclusion.
+func allLocal(g Bool, xs List[Worker]) Bool { g || free(xs) }
+func allPairs(xs List[Worker]) Bool {
+  match xs {
+    Nil => true
+    Cons(a, tail) => (!writing(a) || free(tail)) && allPairs(tail)
+  }
+}
+func valid(g Bool, xs List[Worker]) Bool { allLocal(g, xs) && allPairs(xs) }
+func holds(w World) Bool { valid(w.busy, w.workers) }
