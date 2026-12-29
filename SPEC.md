@@ -1712,6 +1712,7 @@ go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] 
 go4t controller FILE.gt -o DIR
 go4t verify --against GO_PACKAGE [--func NAME] [--candidate NAME] [--engine finite|smt] [--ints LOW:HIGH] [--string VALUE]... [--limit N] [--timeout DURATION] FILE.gt|DIR
 go4t explore FILE.gt|DIR [--invariant NAME] [--states N] [--depth N] [--timeout DURATION] [--replay REPORT] [--save-test NEW_test.go]
+go4t prove FILE.gt|DIR [--invariant NAME] [--candidate NAME]... [--strengthen auto] [--pairs N] [--states N] [--timeout DURATION] [--emit-proof NEW_DIR]
 go4t freshness POLICY.gt [--go GO_PACKAGE --func NAME [--against OLD_PACKAGE]] [--timeout DURATION] [--replay REPORT]
 go4t bind IMPORT [FILE.gt|DIR...] [-o FILE.gt|DIR] [--prefix STR] [--shim DIR]
 go4t fmt [-w|-d|-l] FILE...|DIR
@@ -1743,6 +1744,35 @@ go4t lsp
   against a Boolean invariant (default `safe`). The event domain is the
   nullary `Event` enum in declaration order. Breadth-first search returns
   a shortest violation. A trace may be replayed or saved as a regression test.
+- `prove` checks inductive safety for an isolated single-package model
+  ([ADR 0047](docs/adr/0047-inductive-invariant-verification.md)). `State`
+  is a nonempty monomorphic record of named Bool fields, `Event` a nonempty
+  monomorphic enum of nullary constructors. The model declares public
+  `initial() State`, `step(State, Event) State`, and the selected public
+  predicate `P(State) Bool` (default `safe`). Auxiliary predicates have the
+  same signature. No user imports, externs or sampled laws. Check original
+  laws first. Recursive or polymorphic dependencies in the selected
+  functions are outside this profile. No new grammar or proof tactic.
+  Try `I = P` first. On failure optionally strengthen `I` by conjunction
+  with selected candidates. `--candidate` names distinct auxiliary
+  functions, not assumptions. `--strengthen auto` adds `a ⇒ b` and
+  `(a ∧ b) ⇒ c` for distinct Bool fields with unordered antecedent pairs.
+  Concrete diagnostic search selects candidates, but never proves a goal.
+  The selection budget is 256 candidates and at most 1,000,000 state/event
+  pairs (`--pairs`, positive, default 1,000,000). Reachability search
+  defaults to 100,000 states. Both `--states` and the diagnostic execution
+  timeout (default 30s, excluding compilation) must be positive.
+  `PROVED` requires checked ordinary laws establishing `I(initial())`,
+  `I(s) ⇒ I(step(s,e))` for every state and event, and `I(s) ⇒ P(s)`.
+  Only this verdict exits zero. A step witness alone is not a model failure.
+  `COUNTEREXAMPLE` requires an independently replayed reachable violation
+  of `P`; top-level `events` is `[]` for an unsafe initial state. If an
+  induction witness coexists with safe exhaustive exploration, report
+  `UNKNOWN` with reason `NOT_INDUCTIVE` and retain the separate exploration
+  verdict. A cut search is `BOUNDED`, not proof. A successful `--emit-proof`
+  publishes a fresh directory containing unchanged inputs, ordinary proof
+  declarations and `evidence.json` matching stdout. There is no publication
+  on inconclusive, unsupported, failed or stale input.
 - `freshness` checks signed observations across environmental changes
   ([ADR 0035](docs/adr/0035-freshness.md)). Its single-file policy uses an
   ordinary `World` record, Bool predicates `P(World)` and Bool relations

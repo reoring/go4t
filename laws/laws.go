@@ -160,7 +160,11 @@ func CheckIndependent(p *types.Program, independent map[string]bool) []*types.Er
 			err = e.checkDependencies(info, dependencies)
 		}
 		if err != nil {
-			errors = append(errors, diagnostic(info.Decl, name, err.Error()))
+			d := diagnostic(info.Decl, name, err.Error())
+			if err == errStepLimit {
+				d.Cause = errStepLimit
+			}
+			errors = append(errors, d)
 			continue
 		}
 		env, vars := e.proofEnvironment(law, proof)
@@ -181,7 +185,7 @@ func CheckIndependent(p *types.Program, independent map[string]bool) []*types.Er
 				message += "\nno proof was written for this law; it was checked by refl"
 			}
 			d := diagnostic(node, name, message)
-			if failure, ok := err.(*proofFailure); ok && failure.exhausted {
+			if failure, ok := err.(*proofFailure); err == errStepLimit || ok && failure.exhausted {
 				d.Cause = errStepLimit
 			}
 			d.File = files[proof.Decl]

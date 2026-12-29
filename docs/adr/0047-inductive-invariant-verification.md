@@ -1,7 +1,7 @@
 # ADR 0047: Prove transition safety by induction
 
-Status: Accepted for implementation in v0.7.0. The `prove` command and flags below do not exist
-in v0.6.0. [Implementation roadmap (日本語)](../roadmap-v0.7.0.ja.md).
+Status: Implemented in the v0.7.0 development tree, not part of v0.6.0.
+[Implementation roadmap (日本語)](../roadmap-v0.7.0.ja.md).
 
 ## Problem
 
@@ -343,8 +343,30 @@ handle. Start with explicit candidates and bounded templates. Structural
 induction on participant lists, assume/guarantee composition, positive trace
 conformance and liveness are separate proposals.
 
-No v0.7.0 implementation or performance measurement is claimed. Other
-baseline data are the wide proof in
-[ADR 0033](0033-proof-branch-fuel.md) and the closed graph in
-[ADR 0029](0029-exploration.md). Record actual proof work, diagnostic visits,
-remaining candidates and any unsupported goals separately at acceptance.
+## Measured consequences
+
+All four [small models](../../cmd/go4t/testdata/induction) passed `prove`,
+independent `check` of the emitted package and the positive `test` scenarios
+on linux/amd64 with Go 1.22.12 and 1.27.5, without Z3. One development run
+per toolchain, in milliseconds, including CLI startup and bundle output;
+these are not benchmark claims. The reachable counts are from **separate**
+`explore` runs. Branch counts include attempted proof splits, not just leaves
+of the final certificate. Each final region took three checker passes.
+
+| Model | Reachable | Proof branches | Diagnostic pairs | Candidates kept / tried | Go 1.22.12 ms | Go 1.27.5 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Delivery | 6 | 59 | 377 | 1 / 24 | 266 | 319 |
+| Two grants | 32 | 85 | 0 | 0 / 0 | 51 | 51 |
+| Key inventory | 20 | 28 | 0 | 0 / 0 | 44 | 47 |
+| Source evidence | 7 | 18 | 0 | 0 / 0 | 41 | 44 |
+
+The delivery run used `--strengthen auto`. After four elimination rounds
+and subset reduction, only `closed && pending => invalidated` remained.
+The pair count includes repeated visits and confirmations. Without hints
+the checker did not establish preservation, and the diagnostic identified
+the unreachable predecessor above. With invalidation removed the shortest
+reproduced trace was `Send, Fence, Arrive`. The other three models proved
+directly without selection or BFS. These are separate, bounded models;
+the proof of unrestricted execution length does not expand their state types.
+The existing lifecycle and controller laws remain independent regression
+checks, not new automatic proofs of nested models.

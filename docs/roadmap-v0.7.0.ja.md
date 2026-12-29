@@ -1,6 +1,6 @@
-# go4t v0.7.0 ロードマップ案 — 帰納的不変条件検証
+# go4t v0.7.0 ロードマップ — 帰納的不変条件検証
 
-状態：実装着手。リリース日は未決定。設計は [ADR 0047](adr/0047-inductive-invariant-verification.md)。
+状態：開発版に実装。リリース日は未決定。[ADR 0047 の設計と受入結果](adr/0047-inductive-invariant-verification.md#measured-consequences)。
 ここに登場する `go4t prove` は v0.6.0 にはない。
 
 ## この版で答える問い
@@ -13,7 +13,7 @@
 
 ## 同じ題材で最後まで確認する
 
-[設計書の遅延書き込みモデル](adr/0047-inductive-invariant-verification.md#a-safety-property-that-is-not-inductive)を共通の受入例とする。`Send` は要求を保留し、`Fence` は旧要求を無効にする。`Arrive` は受信側の受理、`Reopen` は再開を表す。
+[遅延書き込みモデル](../cmd/go4t/testdata/induction/delivery.gt)を共通の受入例とする。[設計書の例](adr/0047-inductive-invariant-verification.md#a-safety-property-that-is-not-inductive)から補助条件の定義を除いた入力で試す。`Send` は要求を保留し、`Fence` は旧要求を無効にする。`Arrive` は受信側の受理、`Reopen` は再開を表す。[実行手順](cli.ja.md#帰納法で安全性を証明する)。
 
 | ケース | 入力・操作 | 受入条件 |
 | --- | --- | --- |
@@ -37,6 +37,8 @@
 | 許可の異同とデータの異同を混同していないか | 内容・用途・参照は同じまま許可だけを変更。別ケースで用途だけを変更。 | 旧許可による新規利用は拒否、新許可で他条件が揃えば成功。用途が違う場合は値の一致だけで再利用しない。 |
 
 **検証契約の負例も用意する。** 「許可が変わればハッシュも変わる」という誤った要件は、正しい再利用を拒否し得る。逆に、常に別のデータを作っても旧許可を拒否できる保証はない。拒否と成功を対で検査する。既存の証明本数を、この追加範囲の証明として数えない。
+
+検査対象：[2世代と遅延応答](../cmd/go4t/testdata/induction/grants.gt) · [未登録と不明](../cmd/go4t/testdata/induction/source.gt) · [キーの過不足と再評価](../cmd/go4t/testdata/induction/inventory.gt)。各ファイルは独立したモデルなので、ディレクトリではなく個々のファイルを指定する。
 
 ## 実装順と終了条件
 

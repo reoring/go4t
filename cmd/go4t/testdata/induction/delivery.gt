@@ -1,19 +1,42 @@
 package delivery
 
 type State = {closed: Bool, pending: Bool, invalidated: Bool, visible: Bool}
+
 type Event = Send | Fence | Arrive | Reopen deriving Debug
 
-func initial() State { State(false, false, false, false) }
+func initial() State {
+  State(false, false, false, false)
+}
 
 func step(s State, e Event) State {
   match e {
-    Send => if s.closed { s } else { s{pending: true, invalidated: false} }
+    | Send => if s.closed {
+      s
+    } else {
+      s{pending: true, invalidated: false}
+    }
     Fence => s{closed: true, invalidated: s.pending, visible: false}
-    Arrive => if s.pending {
+    | Arrive => if s.pending {
       s{pending: false, invalidated: false, visible: !s.invalidated}
-    } else { s }
-    Reopen => if s.pending { s } else { s{closed: false} }
+    } else {
+      s
+    }
+    | Reopen => if s.pending {
+      s
+    } else {
+      s{closed: false}
+    }
   }
 }
 
-func safe(s State) Bool { !s.closed || !s.visible }
+func safe(s State) Bool {
+  !s.closed || !s.visible
+}
+
+func testDeliveryAndReopen() Bool {
+  let sent = step(initial(), Send)
+  let first = step(sent, Arrive)
+  let late = step(step(sent, Fence), Arrive)
+  let fresh = step(step(step(late, Reopen), Send), Arrive)
+  first.visible && !late.visible && fresh.visible
+}

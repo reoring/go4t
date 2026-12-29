@@ -79,6 +79,12 @@ cannot supply a proof or establish a feasible execution of the original Go.
   but a test receipt can neither establish a theorem nor prune a transition.
   Trust the producer of the receipt and the application adapter independently.
 
+- **Inductive safety.** `prove` generates ordinary laws. A proposed
+  strengthening, a finite selection pass and even a closed reachable graph
+  cannot discharge them. The [induction report](adr/0047-inductive-invariant-verification.md)
+  additionally relies on the generator and reducer binding all three goals
+  to the requested model. A step witness need not be reachable.
+
 ## 3. What a proved law does not say
 
 - Nothing about `IO`, externs outside the whitelist, `Float`, `std/set`,

@@ -49,7 +49,7 @@ func (o nativeOptions) run(input, out string) error {
 	if out != "" || o.against == "" || !validName(o.function) || o.output == "" || o.limit == 0 || o.timeout <= 0 {
 		return errors.New("synth: expected FILE.gt --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR [--limit N] [--timeout DURATION], with positive limits and no -o")
 	}
-	if err := freshOutput(o.output); err != nil {
+	if err := freshOutput("synth", o.output); err != nil {
 		return err
 	}
 	cwd, err := os.Getwd()
@@ -133,7 +133,7 @@ func (o nativeOptions) run(input, out string) error {
 	data = append(data, '\n')
 	if publish {
 		files["evidence.json"] = data
-		if err := publishNative(o.output, files); err != nil {
+		if err := publishReview("synth", o.output, files, nil); err != nil {
 			return err
 		}
 	}
@@ -147,16 +147,16 @@ func (o nativeOptions) run(input, out string) error {
 	return nil
 }
 
-func freshOutput(dir string) error {
+func freshOutput(command, dir string) error {
 	if _, err := os.Lstat(dir); err == nil {
-		return fmt.Errorf("synth: refusing to replace existing destination %s", dir)
+		return fmt.Errorf("%s: refusing to replace existing destination %s", command, dir)
 	} else if !os.IsNotExist(err) {
 		return err
 	}
 	return nil
 }
 
-func publishNative(dir string, files map[string][]byte) error {
+func publishReview(command, dir string, files map[string][]byte, recheck func() error) error {
 	dir = filepath.Clean(dir)
 	parent := filepath.Dir(dir)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
@@ -170,7 +170,12 @@ func publishNative(dir string, files map[string][]byte) error {
 	if err := driver.WriteSources(staging, files); err != nil {
 		return err
 	}
-	if err := freshOutput(dir); err != nil {
+	if recheck != nil {
+		if err := recheck(); err != nil {
+			return err
+		}
+	}
+	if err := freshOutput(command, dir); err != nil {
 		return err
 	}
 	return os.Rename(staging, dir)

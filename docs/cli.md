@@ -11,6 +11,7 @@
 | `go4t extract DIR --func NAME [-o NEW_FILE.gt]` | Extract a pure Go function and its local helpers. |
 | `go4t verify --against DIR FILE.gt\|DIR` | Compare executable return values on a finite domain or validate scalar Go via Z3. |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | Check reachable states, reporting a shortest violating event path. |
+| `go4t prove FILE.gt\|DIR [--invariant NAME] [--strengthen auto] [--emit-proof NEW_DIR]` | [Prove inductive safety](#prove-inductive-safety) and emit ordinary, independently checkable laws. |
 | `go4t freshness POLICY.gt [--go DIR --func NAME]` | Check whether an observed fact still holds after interfering calls. |
 | `go4t build [--full-types] [-o FILE] FILE.gt\|DIR...` | Build an executable; retain generated Go sources beside the input. |
 | `go4t build [--full-types] --emit-go DIR [--package NAME] FILE.gt\|DIR...` | Emit Go sources only; package defaults to `main`. Other package names produce typed exports (§8.7). |
@@ -22,7 +23,7 @@
 | `go4t init <module-path>` / `go4t get <path>@<version>` | Project and dependency management. |
 | `go4t lsp` | Stdio language server (diagnostics, hover, definition, symbols). |
 
-`check`, `synth` and `controller` verify proofs; `freshness` also uses the law checker for its policy.
+`check`, `synth`, `prove` and `controller` verify proofs; `freshness` also uses the law checker for its policy.
 `build`, `run`, `test` and `eval` omit laws/proofs
 from generated code but still require their source to parse and type-check.
 
@@ -259,6 +260,53 @@ Any failure stops publication.
 checked stages and their digests. The candidate **replaces** the function;
 do not compile two definitions together. Test the replacement with the
 unchanged callers before adopting it. The command does not edit the target.
+
+## Prove inductive safety
+
+Use `prove` when you want a proof for any number of steps of a fixed model.
+A closed `explore` graph also covers arbitrary run lengths. The difference
+is that a direct induction proof need not enumerate the reachable graph.
+
+```sh
+model=cmd/go4t/testdata/induction/delivery.gt
+out=$(mktemp -d)
+go4t prove "$model" --strengthen auto --emit-proof "$out/proof"
+go4t check "$out/proof"
+go4t test "$model"
+```
+
+The [delivery example](../cmd/go4t/testdata/induction/delivery.gt) forbids
+a visible value after the receiver closes. A pending write can still arrive.
+The missing fact is **a pending write at a closed receiver has already been
+invalidated**. `--strengthen auto` tries implications between two fields, or
+two fields together implying a third. `--candidate NAME` (repeatable)
+instead supplies your own public `State → Bool` predicates; both options
+can be combined. Neither lets you assume an unproved fact.
+
+Run `go4t prove "$model"` without hints. Expect exit 1 and `UNKNOWN` with
+`NOT_INDUCTIVE`: a closed receiver with a pending, valid write and nothing
+visible would violate safety on arrival. That state is unreachable here.
+`induction` shows one transition, **not an execution trace**. Compare with
+the separate `reachability` verdict. To see a real failure, change only
+`invalidated: s.pending` to `invalidated: false` in a temporary copy. The
+shortest counterexample is `Send, Fence, Arrive`. Only confirmed violations
+carry top-level `events`. For application replay obtain separate contracted
+`explore` reports; `prove` does not accept receipts or create them.
+
+Use a flat Bool record `State`, nullary enum `Event`, public `initial`,
+`step` and `safe` (or `--invariant NAME`) in one import-free package. Pass
+one file or a directory of `.gt` files. Keep the output directory new and
+outside an input directory. `evidence.json` records the original subject,
+ordered events, retained and rejected candidates, proof work and source
+digests. A proof checks the base, preservation over **all** events and the
+implication to the requested predicate. Only `PROVED` exits zero. An unsafe
+initial state has the empty trace `[]`.
+
+The diagnostic budgets are `--pairs 1000000` across selection rounds,
+`--states 100000` for reachability and `--timeout 30s` for execution,
+excluding compilation. At most 256 helpers are considered. `BOUNDED` and
+`UNSUPPORTED` do not establish safety. The [proof contract](adr/0047-inductive-invariant-verification.md)
+covers neither eventual progress nor arbitrarily many participants.
 
 ## Verification contracts
 

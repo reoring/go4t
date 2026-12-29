@@ -1,0 +1,90 @@
+package grants
+
+// One resource, exactly two grants. All messages below refer to the old
+// grant, even after the new one opens. A lost reply is not a lost write.
+type State = {
+  closing: Bool,
+  fenced: Bool,
+  reopened: Bool,
+  queued: Bool,
+  accepted: Bool,
+  reply: Bool,
+  oldStatus: Bool
+}
+
+type Event = Send | Close | Fence | Regrant | Receive | Respond | Publish | Restart deriving Debug
+
+func initial() State {
+  State(false, false, false, false, false, false, false)
+}
+
+func step(s State, e Event) State {
+  match e {
+    | Send => if s.closing {
+      s
+    } else {
+      s{queued: true}
+    }
+    Close => s{closing: true}
+    | Fence => if s.closing {
+      s{fenced: true, oldStatus: false}
+    } else {
+      s
+    }
+    | Regrant => if s.fenced {
+      s{reopened: true}
+    } else {
+      s
+    }
+    | Receive => if s.queued && !s.fenced {
+      s{accepted: true, queued: false}
+    } else {
+      s{queued: false}
+    }
+    Respond => s{reply: s.accepted}
+    | Publish => if s.reply && !s.fenced {
+      s{oldStatus: true}
+    } else {
+      s
+    }
+    Restart => s{reply: false}
+  }
+}
+
+func safe(s State) Bool {
+  (!s.reopened || s.fenced) && (!s.fenced || !s.oldStatus)
+}
+
+// The reference and payload are fixed. Use compatibility and authorization
+// are independent: changing the grant does not change the data identity.
+func mayUse(s State, newGrant Bool, sameUse Bool) Bool {
+  sameUse && (if newGrant {
+    s.reopened
+  } else {
+    !s.closing
+  })
+}
+
+func _rotate(s State) State {
+  step(step(step(s, Close), Fence), Regrant)
+}
+
+// Keep the same bytes and reference. Only the current grant with the
+// expected use may start another operation after rotation.
+law useAfterRotation(s State) {
+  (mayUse(_rotate(s), false, true), mayUse(_rotate(s), true, true), mayUse(_rotate(s), true, false)) == (false, true, false)
+}
+
+func testRegrant() Bool {
+  let sent = step(initial(), Send)
+  let before = step(step(sent, Close), Regrant)
+  let after = _rotate(sent)
+  let late = step(step(after, Restart), Receive)
+  !before.reopened && after.reopened && late.queued == false && !late.accepted && !mayUse(after, false, true) && mayUse(after, true, true) && !mayUse(after, true, false)
+}
+
+func testDelayedReply() Bool {
+  let committed = step(step(initial(), Send), Receive)
+  let late = step(_rotate(committed), Respond)
+  committed.accepted && late.reply && !step(late, Publish).oldStatus
+}

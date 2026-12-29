@@ -53,12 +53,17 @@ type Report struct {
 	Reason          string             `json:"reason,omitempty"`
 	Target          string             `json:"target"`
 	Subject         string             `json:"subject_sha256,omitempty"`
-	Events          []string           `json:"alphabet,omitempty"`
+	Alphabet        []string           `json:"alphabet,omitempty"`
+	Events          *[]string          `json:"events,omitempty"` // only a confirmed path; [] denotes the initial state
+	Tool            string             `json:"tool,omitempty"`
+	Automatic       bool               `json:"automatic"`
+	Requested       []string           `json:"requested,omitempty"`
 	Limits          Limits             `json:"limits"`
 	Candidates      []engine.Candidate `json:"candidates,omitempty"`
 	Direct          *Proof             `json:"direct,omitempty"`
 	Proof           Proof              `json:"proof"`
 	ExecutionLength string             `json:"execution_length,omitempty"`
+	ProofFile       string             `json:"proof_file,omitempty"`
 	Artifacts       map[string]string  `json:"sha256,omitempty"`
 	*engine.Observation
 }

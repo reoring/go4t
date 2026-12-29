@@ -6,6 +6,13 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- [`go4t prove`](docs/cli.md#prove-inductive-safety) generates ordinary
+  induction proofs for Boolean transition models. It can select supporting
+  predicates, distinguish a failed induction step from a reachable violation,
+  and save a proof package for independent `go4t check`.
+
 ## [0.6.0] - 2026-12-29
 
 ### Added

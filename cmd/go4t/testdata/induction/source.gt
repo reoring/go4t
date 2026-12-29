@@ -1,0 +1,29 @@
+package origin
+
+type State = {unused: Bool, cleaned: Bool, done: Bool}
+
+type Event = ConfirmUnused | ConfirmCleanup | LoseEvidence | Recheck deriving Debug
+
+func initial() State {
+  State(false, false, false)
+}
+
+func step(s State, e Event) State {
+  match e {
+    ConfirmUnused => s{unused: true}
+    ConfirmCleanup => s{cleaned: true}
+    LoseEvidence => initial()
+    Recheck => s{done: s.unused || s.cleaned}
+  }
+}
+
+func safe(s State) Bool {
+  !s.done || s.unused || s.cleaned
+}
+
+func testEvidence() Bool {
+  let unused = step(initial(), ConfirmUnused)
+  let missing = step(unused, LoseEvidence)
+  let cleaned = step(initial(), ConfirmCleanup)
+  step(unused, Recheck).done && !step(missing, Recheck).done && step(cleaned, Recheck).done
+}

@@ -1,0 +1,39 @@
+package inventory
+
+// The first two bits describe the actual managed set. The next two bits
+// describe a separately observed permission inventory. Neither implies the other.
+type State = {
+  needsA: Bool,
+  needsB: Bool,
+  hasA: Bool,
+  hasB: Bool,
+  finished: Bool
+}
+
+type Event = NeedA | NeedB | RecordA | RecordB | Recheck deriving Debug
+
+func initial() State {
+  State(false, false, false, false, false)
+}
+
+func step(s State, e Event) State {
+  match e {
+    NeedA => s{needsA: true, finished: false}
+    NeedB => s{needsB: true, finished: false}
+    RecordA => s{hasA: true, finished: false}
+    RecordB => s{hasB: true, finished: false}
+    Recheck => s{finished: s.needsA == s.hasA && s.needsB == s.hasB}
+  }
+}
+
+func safe(s State) Bool {
+  !s.finished || (!s.needsA || s.hasA) && (!s.needsB || s.hasB) && (!s.hasA || s.needsA) && (!s.hasB || s.needsB)
+}
+
+func testMissingExtraAndResume() Bool {
+  let start = step(step(initial(), NeedA), NeedB)
+  let missing = step(step(start, RecordA), Recheck)
+  let extra = step(step(initial(), RecordB), Recheck)
+  let ready = step(missing, RecordB)
+  !missing.finished && !extra.finished && !ready.finished && step(ready, Recheck).finished
+}

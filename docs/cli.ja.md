@@ -15,6 +15,7 @@
 | `go4t extract DIR --func NAME [-o FILE.gt]` | 対応する純粋 Go 関数を型検査済みのライブラリに変換。既存ファイルは上書きしない。 |
 | `go4t verify --against DIR FILE.gt\|DIR` | 元の Go と生成 Go の返り値を比較。既定は有限領域、`--engine smt` は Z3 で Bool と int64 を検証。 |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | `initial` から `step` を幅優先で探索し、違反に至る最短のイベント列を表示。 |
+| `go4t prove FILE.gt\|DIR [--invariant NAME] [--strengthen auto] [--emit-proof NEW_DIR]` | [帰納法で安全性を証明](#帰納法で安全性を証明する)し、通常の `check` で再検査できる法則を出力。 |
 | `go4t freshness POLICY.gt [--go DIR --func NAME]` | 観測から使用までに別の呼び出しを挟んでも、判断の根拠が成立するかを検査。 |
 | `go4t build [--full-types] [-o FILE] FILE.gt\|DIR...` | 実行ファイルをビルドし、生成した Go ソースを入力の隣に残す。 |
 | `go4t build [--full-types] --emit-go DIR [--package NAME] FILE.gt\|DIR...` | Go ソースのみ出力。パッケージ名の既定値は `main`。別名を指定すると型付き export を生成(§8.7)。 |
@@ -159,6 +160,41 @@ out=$(mktemp -d)
 元の Go に渡す1,152通りを別々に検査します。`EXHAUSTIVE` は指定した範囲での一致です。
 法則が証明できても元の戻り値と異なれば `COUNTEREXAMPLE` を報告し、出力しません。
 [不一致を試す](law-first.ja.md#法則の間違いを見つける) · [対応する式・入力範囲・制限](cli.md#keep-the-original-go-signature)
+
+## 帰納法で安全性を証明する
+
+`prove` は、指定したモデルでイベントを何回実行しても安全条件が守られることを、
+初期状態・全イベントでの保存・安全条件への含意の三つの法則で検査します。
+`explore` も到達グラフをすべて調べ終えれば任意の長さの実行を扱えます。
+帰納法の利点は、直接証明できる場合にグラフを列挙しなくてよいことです。
+
+```sh
+model=cmd/go4t/testdata/induction/delivery.gt
+out=$(mktemp -d)
+go4t prove "$model" --strengthen auto --emit-proof "$out/proof"
+go4t check "$out/proof"
+go4t test "$model"
+```
+
+[遅延書き込みの例](../cmd/go4t/testdata/induction/delivery.gt)では、
+「閉鎖中で書き込みが保留されているなら、その要求は無効化済み」という補助条件が必要です。
+`--strengthen auto` は二つまたは三つの Bool フィールドの含意を候補にします。
+`--candidate NAME` で自作の `State → Bool` 関数を複数指定することもできます。
+補助条件を仮定するのではなく、補助条件自体が守られることも検査します。
+
+補助条件なしの `go4t prove "$model"` は `UNKNOWN`、理由は `NOT_INDUCTIVE` です。
+`induction` は閉鎖中に有効な要求が残っていた場合の一歩で、実際に到達した反例ではありません。
+別の `reachability` で到達範囲を確認できます。一時コピーの `invalidated: s.pending` を
+`invalidated: false` に変えると、初期状態から `Send → Fence → Arrive` で破れます。
+最上位の `events` は再現できた反例だけです。初期状態から危険なら `[]` です。
+
+対象は、平坦な Bool レコード `State`、引数のない列挙型 `Event`、公開関数 `initial`、
+`step` と `safe`（変更は `--invariant NAME`）を持つ、import のない単一パッケージです。
+入力はファイルまたはディレクトリ、証明の出力先は入力ディレクトリ外の新しい場所を指定します。
+`PROVED` のときだけ終了コード 0 です。候補は最大 256 件。診断の既定値は
+`--pairs 1000000`、`--states 100000`、`--timeout 30s`（コンパイルを除く）です。
+打ち切りや判定不能は成功になりません。再開の保証や任意個の参加者の証明は対象外です。
+[設計と検査範囲](adr/0047-inductive-invariant-verification.md) · [ロードマップ](roadmap-v0.7.0.ja.md)
 
 ## 検証契約
 

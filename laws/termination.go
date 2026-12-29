@@ -109,6 +109,52 @@ func (e *evaluator) checkEligibility(law *types.LawInfo, proof *types.ProofInfo,
 			}
 		}
 	})
+	c.scanBodies()
+	if c.err != nil {
+		return c.err
+	}
+	if !termination {
+		return nil
+	}
+	if bad := c.invalidCycle(true); bad != nil {
+		return fmt.Errorf("depends on %s which may not terminate", bad.name)
+	}
+	e.decreasing = c.decreasing
+	e.decreasingMethods = c.decreasingMethods
+	e.lawEdges = lawEdges
+	return nil
+}
+
+// CheckModelDependencies applies the ordinary law dependency checks before
+// executing diagnostic code. The transition profile is stricter than a law:
+// it admits neither polymorphic helpers nor structurally recursive calls.
+func CheckModelDependencies(p *types.Program, roots []string) error {
+	c := &terminationChecker{e: newEvaluator(p)}
+	for _, name := range roots {
+		c.function(name, nil)
+		if c.err != nil {
+			return c.err
+		}
+	}
+	c.scanBodies()
+	if c.err == errStepLimit {
+		return &types.Error{Msg: c.err.Error(), Cause: c.err}
+	}
+	if c.err != nil {
+		return c.err
+	}
+	for _, n := range c.nodes {
+		if f := p.Funcs[n.global]; f != nil && len(f.Scheme.TParams) != 0 {
+			return fmt.Errorf("generic model dependency %s", n.name)
+		}
+	}
+	if bad := c.invalidCycle(false); bad != nil {
+		return fmt.Errorf("recursive model dependency %s", bad.name)
+	}
+	return nil
+}
+
+func (c *terminationChecker) scanBodies() {
 	// Scanning a body appends newly discovered callees to this worklist.
 	for i := 0; i < len(c.nodes) && c.err == nil; i++ {
 		n := c.nodes[i]
@@ -131,19 +177,6 @@ func (e *evaluator) checkEligibility(law *types.LawInfo, proof *types.ProofInfo,
 			c.expression(n, n.expr, env, n.dicts, false)
 		}
 	}
-	if c.err != nil {
-		return c.err
-	}
-	if !termination {
-		return nil
-	}
-	if bad := c.nonterminating(); bad != nil {
-		return fmt.Errorf("depends on %s which may not terminate", bad.name)
-	}
-	e.decreasing = c.decreasing
-	e.decreasingMethods = c.decreasingMethods
-	e.lawEdges = lawEdges
-	return nil
 }
 
 func cloneTerminationEnv(env terminationEnv) terminationEnv {
@@ -502,11 +535,12 @@ func nonzeroLiteral(expr ast.Expr) bool {
 	return false
 }
 
-// Tarjan's SCC algorithm separates genuine recursion from acyclic calls. Every
-// intra-SCC edge must decrease at the SAME lexicographic position. Requiring a
+// Tarjan's SCC algorithm separates genuine recursion from acyclic calls.
+// When structural recursion is allowed, every intra-SCC edge must decrease
+// at the SAME lexicographic position. Requiring a
 // common position prevents alternating resets of earlier parameters in mutual
 // recursion; later parameters remain unrestricted.
-func (c *terminationChecker) nonterminating() *terminationNode {
+func (c *terminationChecker) invalidCycle(allowStructural bool) *terminationNode {
 	index := 0
 	var stack []*terminationNode
 	var bad *terminationNode
@@ -548,7 +582,7 @@ func (c *terminationChecker) nonterminating() *terminationNode {
 				if !members[edge.to] {
 					continue
 				}
-				if edge.position < 0 || position != -2 && edge.position != position {
+				if !allowStructural || edge.position < 0 || position != -2 && edge.position != position {
 					if bad == nil {
 						bad = member
 					}
