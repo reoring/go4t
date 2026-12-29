@@ -1,0 +1,120 @@
+package temporal
+
+// Local obligations only. Retry may repeat forever without a scheduler assumption.
+type Phase = Requested | Stopped | Durable | Reclaimed | Released deriving Eq
+
+type Event = Retry | ObserveStopped | Advance deriving Eq
+
+type Edge = {allowed: Bool, to: Phase, taken: Bool} deriving Eq
+
+func pending(p Phase) Bool {
+  p != Released
+}
+
+// A smaller phase has less work left. This table is independent of step.
+func lower(a Phase, b Phase) Bool {
+  match b {
+    Requested => a != Requested
+    Stopped => a == Durable || a == Reclaimed || a == Released
+    Durable => a == Reclaimed || a == Released
+    Reclaimed => a == Released
+    Released => false
+  }
+}
+
+law rankIrreflexive(p Phase) {
+  !lower(p, p)
+} proof {
+  match p
+}
+
+law rankTransitive(x Phase, y Phase, z Phase) {
+  !lower(x, y) || !lower(y, z) || lower(x, z)
+} proof {
+  match x {
+    Requested | Stopped | Durable | Reclaimed | Released => match y {
+      Requested | Stopped | Durable | Reclaimed | Released => match z
+    }
+  }
+}
+
+law rankMinimum(p Phase) {
+  !lower(p, Released) && (!pending(p) || lower(Released, p))
+} proof {
+  match p
+}
+
+func _next(p Phase) Phase {
+  if p == Requested {
+    Stopped
+  } else if p == Stopped {
+    Durable
+  } else if p == Durable {
+    Reclaimed
+  } else {
+    Released
+  }
+}
+
+// A delayed observation may reveal a stop but must not undo later work.
+// It does not take the advancement action, even when it changes the phase.
+func step(p Phase, e Event) Edge {
+  if e == Advance {
+    if p == Released {
+      Edge(false, p, false)
+    } else {
+      Edge(true, _next(p), true)
+    }
+  } else if e == ObserveStopped && p == Requested {
+    Edge(true, Stopped, false)
+  } else {
+    Edge(true, p, false)
+  }
+}
+
+func _credits(edge Edge) Bool {
+  edge.allowed && edge.taken
+}
+
+func enabled(p Phase) Bool {
+  _credits(step(p, Retry)) || _credits(step(p, ObserveStopped)) || _credits(step(p, Advance))
+}
+
+law rankEnabled(p Phase) {
+  enabled(p) == pending(p)
+} proof {
+  match p
+}
+
+law rankCredit(p Phase, e Event) {
+  step(p, e).taken == (step(p, e).allowed && e == Advance)
+} proof {
+  match e { Retry | ObserveStopped | Advance => match p }
+}
+
+law rankNonincrease(p Phase, e Event) {
+  !step(p, e).allowed || (step(p, e).to == p) || lower(step(p, e).to, p)
+} proof {
+  match e { Retry | ObserveStopped | Advance => match p }
+}
+
+law rankRetry(p Phase) {
+  step(p, Retry) == Edge(true, p, false)
+} proof {
+  match p
+}
+
+law rankProgress(p Phase, e Event) {
+  !step(p, e).taken || !pending(step(p, e).to) || lower(step(p, e).to, p)
+} proof {
+  match e { Retry | ObserveStopped | Advance => match p }
+}
+
+func testRankCompletionThroughRetries() Bool {
+  let stopped = step(step(Requested, Retry).to, Advance)
+  let durable = step(step(stopped.to, Retry).to, Advance)
+  let late = step(durable.to, ObserveStopped)
+  let reclaimed = step(step(late.to, Retry).to, Advance)
+  let released = step(step(reclaimed.to, Retry).to, Advance)
+  stopped == Edge(true, Stopped, true) && durable == Edge(true, Durable, true) && late == Edge(true, Durable, false) && reclaimed == Edge(true, Reclaimed, true) && released == Edge(true, Released, true)
+}

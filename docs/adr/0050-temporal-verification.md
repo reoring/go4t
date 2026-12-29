@@ -75,3 +75,57 @@ and final verification. Functions below are test-only handoffs, not public APIs.
   solution` over eligible inputs. Counterexample-guided choice and weakening,
   compare with independent enumeration on small instances, include alternatives
   and an unexcludable cycle. Main supplies the B oracle for real models.
+
+## Experimental evidence
+
+Run `go test -count=1 -v ./cmd/go4t/testdata/temporal` from the module
+root. Go 1.22.12 and 1.27.5 on linux/amd64 gave identical decisions.
+
+- A: 33,032 labeled property/graph combinations on one to three vertices
+  agreed with the independent pending-bit product. 8,292 lacked a reachable
+  trigger; 12,410 violating walks replayed. A terminal pending state fails;
+  a state whose only outgoing edge reaches the goal does not.
+- B: SCC pruning retained a fair proper subcycle and constructed a walk
+  revisiting its hub for separate fairness credits. On 256 graphs with
+  two pending states and one goal, all 2,304 fairness decisions matched a
+  separate finite search over accumulated enabled/taken walk summaries.
+  Synthesis feasibility and minimality also agreed on all 256 graphs.
+- C: `go4t check` accepted eight local rank laws. All six isolated mutants
+  produced concrete counterexamples to their intended law, and the positive
+  retry example completed. There is no `PROVED` liveness result.
+- E: seven small ring families used 22 oracle queries in total. Their
+  results agreed with independent enumeration of 189 hypothesis vectors,
+  including two incomparable minimal answers and an impossible case.
+
+### D + E: Finalizer
+
+The original generated model had 748 reachable states and 11,220 labeled
+edges. The unique pointwise-minimal sufficient vector among the four
+declared actions was `WF(Observe), SF(Submit), WF(DeliverClose),
+WF(FinishClose)`. Of 81 vectors, eight sufficed. Synthesis used six oracle
+queries before the separate checks. The following loop fragments come from
+actual weakening witnesses replayed from the initial state; they are not
+claims of shortest counterexamples.
+
+| One-level weakening | Repeated suffix |
+| --- | --- |
+| Drop WF(Observe) | `Submit` |
+| SF(Submit) to WF(Submit) | `ReadFailed Observe` |
+| Drop WF(DeliverClose) | `Observe Submit Observe` |
+| Drop WF(FinishClose) | `Observe` |
+
+The loop `Restart Observe` after `Observe Submit Delete Observe` also
+survived all four weak assumptions but not strong Submit. Losing the Close
+request at Submit preserved `safe` on all 232 reachable states (3,480
+edges), yet none of the 81 vectors sufficed. Even maximum fairness admits
+`Observe Submit Authorize Delete LoseDatabase EditSpec Observe` followed by
+`(Submit Observe)` forever. Delivery cannot rescue a request that never
+became deliverable. Synthesis found the obstruction in two queries.
+
+Separately, a synthetic five-state model consumes an observation on detach
+and requires a fresh observation before removal. Repeated expiry required
+strong fairness for both effects plus weak observation. Replacing expiry
+with a retry preserving valid evidence needed only weak fairness for each.
+These are different environmental models, **not** permission to reuse stale
+evidence. No product code, provider assumptions or adoption decisions were
+changed. No release surface was added.
