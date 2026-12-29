@@ -6,6 +6,18 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-30
+
+### Added
+
+- [`go4t explore --progress NAME`](docs/cli.md#check-eventual-completion)
+  checks whether a request always gets a response in a finite model. A
+  counterexample contains a prefix and a repeatable loop for `--replay`.
+- `--suggest-fairness` finds sufficient scheduling assumptions and shows a
+  failing loop for each one-step weakening. Only `--fairness declared`
+  applies the model's weak and strong fairness declarations. Verification
+  contracts track external evidence separately from the model verdict.
+
 ## [0.9.0] - 2026-12-29
 
 ### Added
@@ -280,7 +292,8 @@ First tagged release: the language, standard library, `go:` imports,
 `--emit-go`, equational laws, LSP server and self-hosted compiler as described
 in `SPEC.md` at that tag.
 
-[Unreleased]: https://github.com/reoring/go4t/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/reoring/go4t/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/reoring/go4t/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/reoring/go4t/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/reoring/go4t/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/reoring/go4t/compare/v0.6.0...v0.7.0

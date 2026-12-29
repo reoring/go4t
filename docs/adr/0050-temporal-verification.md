@@ -1,6 +1,6 @@
 # ADR 0050: Response properties and sufficient fairness assumptions
 
-Status: Accepted for implementation following the v0.9.0 experiments below.
+Status: Implemented in `a9200e7b28` for v0.10.0 following the v0.9.0 experiments below.
 
 ## Semantics and trust boundary
 
