@@ -1,6 +1,6 @@
 # ADR 0049: Separate population lifting from finite symmetry reduction
 
-Status: Accepted for implementation after the v0.8.0 experiments below.
+Status: Implemented in `a42f5c7a66` for v0.9.0 after the v0.8.0 experiments below.
 
 **No finite-instance exploration justifies an all-populations verdict.**
 In addition to checking initialization, preservation and the user's exact
@@ -165,6 +165,25 @@ The reusable history argument only needs one-step preservation and a
 well-founded action list. A future generator must still bind the requested
 relation, actual scheduler, helper dependencies and scope before reporting
 any general result.
+
+## Release verification
+
+On Go 1.22.12 and 1.27.5 the CLI emitted 23 laws per model and the ordinary
+`go4t check` accepted each proof bundle. These results use the generated
+template, not the hand-authored proofs in the experiments above.
+
+| Model | Automatic candidates tried | Retained schema |
+| --- | ---: | --- |
+| Writers | 27 | `a.Writer => g` |
+| Delivery | 24 | `a.closed && a.pending => a.invalidated` |
+| Sealing | 27 | `a && b => g.multiple` |
+| Directed | 0 | None needed |
+
+The fixed-size explorer visited 216 labeled states or 56 representatives
+for three receivers, and 3,003 representatives for ten. These counts are
+not inputs to the universal proof. See the [CLI tests](../../cmd/go4t/population_test.go)
+for the stale-release and third-party counterexamples, concrete replay,
+effect checks on self-loops and diagnostic limits.
 
 ## Implementation contract
 

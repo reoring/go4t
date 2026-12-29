@@ -6,6 +6,18 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-29
+
+### Added
+
+- [`go4t prove --population NAME`](docs/cli.md#verify-a-population-of-identical-workers)
+  generates ordinary laws for any fixed positive number of participants
+  following the same rule and any finite history of actions. Automatic
+  strengthening can discover supporting conditions shared by all participants.
+- `go4t explore --population NAME --size N` checks one fixed population.
+  `--symmetry auto` merges states that differ only by participant renaming.
+  Counterexamples retain concrete actor IDs for `--replay`.
+
 ## [0.8.0] - 2026-12-29
 
 ### Added
@@ -268,7 +280,8 @@ First tagged release: the language, standard library, `go:` imports,
 `--emit-go`, equational laws, LSP server and self-hosted compiler as described
 in `SPEC.md` at that tag.
 
-[Unreleased]: https://github.com/reoring/go4t/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/reoring/go4t/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/reoring/go4t/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/reoring/go4t/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/reoring/go4t/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/reoring/go4t/compare/v0.5.0...v0.6.0
