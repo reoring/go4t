@@ -13,12 +13,15 @@ import (
 	"time"
 
 	"github.com/reoring/go4t/internal/induction"
+	"github.com/reoring/go4t/internal/population"
 	"github.com/reoring/go4t/verify"
 	engine "github.com/reoring/go4t/verify/induction"
 )
 
 func runProve(flags *flag.FlagSet, args []string) error {
 	var req induction.Request
+	var pop populationOptions
+	pop.register(flags, false)
 	flags.StringVar(&req.Target, "invariant", "safe", "public State predicate")
 	flags.Func("composition", "named composition plan", func(name string) error {
 		if req.Composition != "" || !validName(name) {
@@ -55,6 +58,13 @@ func runProve(flags *flag.FlagSet, args []string) error {
 		return fmt.Errorf("prove: expected positive limits and at most %d pairs", engine.MaxPairs)
 	}
 	input := flags.Arg(0)
+	if pop.name != "" {
+		if err := pop.validate(flags); err != nil {
+			return err
+		}
+		return runPopulation(input, population.Request{Name: pop.name, Candidates: req.Candidates, Automatic: req.Automatic,
+			Pairs: req.Limits.Pairs, States: req.Limits.States, Timeout: req.Limits.Timeout}, nil, "", *out)
+	}
 	var err error
 	req.Files, err = modelFiles(input)
 	if err != nil {
@@ -73,29 +83,35 @@ func runProve(flags *flag.FlagSet, args []string) error {
 	if err != nil {
 		return diagnostic(input, err)
 	}
+	return emitProof(input, *out, req.Files, report, report.Verdict, report.Reason, report.ProofFile, report.Proof.Source)
+}
+
+func recheckModel(input string, files map[string][]byte) error {
+	current, err := modelFiles(input)
+	if err != nil {
+		return err
+	}
+	if !maps.EqualFunc(files, current, bytes.Equal) {
+		return errors.New("model changed during verification")
+	}
+	return nil
+}
+
+func emitProof(input, out string, files map[string][]byte, report any, verdict verify.Verdict, reason, proofFile string, source []byte) error {
 	data, err := json.Marshal(report)
 	if err != nil {
 		return err
 	}
 	data = append(data, '\n')
-	if report.Verdict == verify.Proved {
-		recheck := func() error {
-			current, err := modelFiles(input)
-			if err != nil {
-				return err
-			}
-			if !maps.EqualFunc(req.Files, current, bytes.Equal) {
-				return errors.New("prove: model changed during verification")
-			}
-			return nil
-		}
-		if *out == "" {
+	if verdict == verify.Proved {
+		recheck := func() error { return recheckModel(input, files) }
+		if out == "" {
 			err = recheck()
 		} else {
-			bundle := maps.Clone(req.Files)
-			bundle[report.ProofFile] = report.Proof.Source
+			bundle := maps.Clone(files)
+			bundle[proofFile] = source
 			bundle["evidence.json"] = data
-			err = publishReview("prove", *out, bundle, recheck)
+			err = publishReview("prove", out, bundle, recheck)
 		}
 		if err != nil {
 			return err
@@ -104,8 +120,8 @@ func runProve(flags *flag.FlagSet, args []string) error {
 	if _, err := os.Stdout.Write(data); err != nil {
 		return err
 	}
-	if report.Verdict != verify.Proved {
-		fmt.Fprintf(os.Stderr, "%s: %s: %s\n", input, report.Verdict, report.Reason)
+	if verdict != verify.Proved {
+		fmt.Fprintf(os.Stderr, "%s: %s: %s\n", input, verdict, reason)
 		return exitStatus(1)
 	}
 	return nil

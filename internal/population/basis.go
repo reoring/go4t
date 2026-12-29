@@ -16,8 +16,12 @@ alias Pop9G = %s
 alias Pop9W = %s
 func _pop9G0() Pop9G { initialShared() }
 func _pop9W0() Pop9W { initialWorker() }
-func _pop9Step(_pop9g Pop9G, _pop9a Pop9W, _pop9e Event) (Pop9G, Pop9W) { %s(_pop9g, _pop9a, _pop9e) }
-`, s.Package, s.Shared.Name, s.Worker.Name, s.Step)
+// Keep a symbolic event neutral until the lifting proof names the output
+// tuple. The sole arm applies the same transition to every constructor.
+func _pop9Step(_pop9g Pop9G, _pop9a Pop9W, _pop9e Event) (Pop9G, Pop9W) {
+  match _pop9e { %s => %s(_pop9g, _pop9a, _pop9e) }
+}
+`, s.Package, s.Shared.Name, s.Worker.Name, strings.Join(s.Events, " | "), s.Step)
 	params := []string{"_pop9g Pop9G", "_pop9a Pop9W", "_pop9b Pop9W"}
 	args := []string{"_pop9g", "_pop9a", "_pop9b"}
 	for arity, predicate := range []string{s.Global, s.Local, s.Pair} {

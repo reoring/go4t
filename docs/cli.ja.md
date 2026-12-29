@@ -223,6 +223,46 @@ go4t prove "$models/delivery.gt" --composition Delivery --strengthen auto
 `--composition` がなければ通常の帰納証明です。常に拒否する実装と区別するため、
 成功経路は `go4t test` で別に確認してください。
 
+## 同じ規則に従う任意個の参加者を検証する
+
+[Writer の例](../cmd/go4t/testdata/populations/writers.gt)では、過去の解放要求が
+再送されても、同時に書き込める参加者は一人までという条件を証明します。
+
+```sh
+models=cmd/go4t/testdata/populations
+out=$(mktemp -d)
+go4t prove "$models/writers.gt" --population Writers --strengthen auto --emit-proof "$out/proof"
+go4t check "$out/proof"
+```
+
+`//go4t:shared` と `//go4t:participant` で共有状態と一人分の状態の型を指定し、
+`initialShared()`、`initialWorker()` と、両方の更新結果をタプルで返す
+`//go4t:transition` の関数を定義します。状態は Bool、平坦な Bool レコード、
+引数のない列挙型に限定します。イベントは引数のない列挙型 `Event` です。
+
+共有状態についての `global`、任意の一人についての `local`、異なる二人を両順序で
+調べる `pair`、実行直前の共有状態・実行者・イベントを調べる `effect` のうち、
+少なくとも一つを指定します。値が同じでも、位置が違えば別人です。
+`--candidate busyIfWriter` で補助条件を明示することもできます。
+
+`PROVED` は、1 人以上の任意の有限人数と、毎回の実行者が異なってもよい任意の
+有限長の操作列を対象とします。生成したリストの構造的帰納法まで検査します。
+証明できない場合に 3 人の探索で反例を見つけることがありますが、そこで
+反例が見つからなくても任意個数の証明にはなりません。
+
+人数を固定して調べる場合は、通常探索と対称性削減を比較できます。
+
+```sh
+go4t explore "$models/delivery.gt" --population Delivery --size 3
+go4t explore "$models/delivery.gt" --population Delivery --size 3 --symmetry auto
+```
+
+この例の到達状態は 216 個、入れ替えを同一視すると代表状態は 56 個です。
+どちらも `EXHAUSTIVE` の範囲は 3 人だけです。反例の `trace` は並べ替え後の位置ではなく、
+0 始まりの実際の参加者番号を記録します。再生は同じ名前・人数・イベント集合で、
+`--symmetry` を外し `--replay report.json` を追加します。修正版でその列だけが安全なら
+`TESTED`（非ゼロ終了）です。個人の識別子や固有の権限に依存する主体を同一視しないでください。
+
 ## 検証契約
 
 `synth --against` と `explore` に `--contract FILE` を指定できます。

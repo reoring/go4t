@@ -1,0 +1,184 @@
+// A row stores both directions, but which endpoint was selected matters.
+// Bind the whole step as a single symbolic result. Both projections stay
+// small, and a Bool projection is a rewriteable term, not a bare variable.
+law _pop9ActorFirst(g Pop9G, a Pop9W, b Pop9W, e Event) requires _pop9Both(g, a, b) {
+  _pop9Both(_pop9After(g, a, e), _pop9Actor(g, a, e), b)
+} proof {
+  match _pop9Step(g, a, e) {
+    _ => rewrite _pop9Left(g, a, b, e) {
+      rewrite _pop9Right(g, a, b, e) {
+        rewrite _pop9Own(g, a, e) { rewrite _pop9Foreign(g, a, b, e) { refl } }
+      }
+    }
+  }
+}
+
+law _pop9ActorLast(g Pop9G, a Pop9W, b Pop9W, e Event) requires _pop9Both(g, a, b) {
+  _pop9Both(_pop9After(g, a, e), b, _pop9Actor(g, a, e))
+} proof {
+  match _pop9Step(g, a, e) {
+    _ => rewrite _pop9Right(g, a, b, e) {
+      rewrite _pop9Left(g, a, b, e) {
+        rewrite _pop9Foreign(g, a, b, e) { rewrite _pop9Own(g, a, e) { refl } }
+      }
+    }
+  }
+}
+
+law _pop9OtherEdge(g Pop9G, a Pop9W, b Pop9W, c Pop9W, e Event)
+  requires _pop9Both(g, a, b) && _pop9Both(g, a, c) && _pop9Both(g, b, c)
+{
+  _pop9Both(_pop9After(g, a, e), b, c)
+} proof {
+  match _pop9Step(g, a, e) {
+    _ => rewrite _pop9Foreign(g, a, b, e) {
+      rewrite _pop9Foreign(g, a, c, e) {
+        rewrite _pop9Third(g, a, b, c, e) { rewrite _pop9Third(g, a, c, b, e) { refl } }
+      }
+    }
+  }
+}
+
+// Neither b nor any member of xs moves. Both pre-state rows are needed
+// to apply the third-party law at every position in xs.
+law _pop9OtherRow(xs List[Pop9W], g Pop9G, a Pop9W, b Pop9W, e Event)
+  requires _pop9Both(g, a, b)
+{
+  !(_pop9Row(g, a, xs) && _pop9Row(g, b, xs)) || _pop9Row(_pop9After(g, a, e), b, xs)
+} proof {
+  match xs {
+    Nil => rewrite _pop9Foreign(g, a, b, e) { refl }
+    Cons(c, tail) => if _pop9Row(g, a, xs) && _pop9Row(g, b, xs) {
+      match _pop9Step(g, a, e) {
+        _ => rewrite _pop9OtherEdge(g, a, b, c, e) { rewrite _pop9OtherRow(tail, g, a, b, e) { refl } }
+      }
+    } else { refl }
+  }
+}
+
+// Strip one bystander from the selected worker's suffix at a time.
+// Recheck the tail facts after the head facts can specialize Bool inputs.
+// A free guard keeps this split symbolic even for constant predicates.
+law _pop9Here(xs List[Pop9W], g Pop9G, a Pop9W, e Event, guard Bool) {
+  !(_pop9Row(g, a, xs) && _pop9All(g, xs) && guard) ||
+    (_pop9Effect(g, a, e) && (_pop9Row(_pop9After(g, a, e), _pop9Actor(g, a, e), xs) &&
+      _pop9All(_pop9After(g, a, e), xs)))
+} proof {
+  match xs {
+    Nil => if _pop9Row(g, a, xs) && _pop9All(g, xs) && guard {
+      match _pop9Step(g, a, e) {
+        _ => rewrite _pop9Allowed(g, a, e) { rewrite _pop9Own(g, a, e) { rewrite _pop9Shared(g, a, e) { refl } } }
+      }
+    } else { refl }
+    Cons(b, tail) => if _pop9Row(g, a, xs) && _pop9All(g, xs) {
+      if _pop9Row(g, a, xs) && _pop9All(g, xs) && guard {
+        match _pop9Step(g, a, e) {
+          _ => rewrite _pop9ActorFirst(g, a, b, e) {
+            rewrite _pop9OtherRow(tail, g, a, b, e) { rewrite _pop9Here(tail, g, a, e, true) { refl } }
+          }
+        }
+      } else { refl }
+    } else { refl }
+  }
+}
+
+// Follow the position past two unchanged endpoints to find the shared
+// update. An out-of-range position leaves the whole edge unchanged.
+law _pop9PrefixEdge(xs List[Pop9W], g Pop9G, b Pop9W, c Pop9W, p Pop9Position, e Event)
+  requires _pop9Both(g, b, c)
+{
+  !(_pop9Row(g, b, xs) && _pop9Row(g, c, xs)) || _pop9Both(_pop9Advance(xs, g, p, e).shared, b, c)
+} proof {
+  match xs {
+    Nil => refl
+    Cons(a, tail) => if _pop9Row(g, b, xs) && _pop9Row(g, c, xs) {
+      match p {
+        Pop9Here => match _pop9Step(g, a, e) {
+          _ => rewrite _pop9OtherEdge(g, a, b, c, e) { refl }
+        }
+        Pop9Next(q) => rewrite _pop9PrefixEdge(tail, g, b, c, q, e) { refl }
+      }
+    } else { refl }
+  }
+}
+
+law _pop9Keep(x Bool, y Bool) { !(x && y) || y } proof {
+  if x { if y { refl } else { refl } } else { refl }
+}
+
+// b precedes the position. At Here the new actor is the second endpoint;
+// at Next its old row supplies the facts for the unchanged first edge.
+law _pop9PrefixRow(xs List[Pop9W], g Pop9G, b Pop9W, p Pop9Position, e Event, guard Bool) {
+  !(_pop9All(g, xs) && _pop9Row(g, b, xs) && guard) ||
+    _pop9Row(_pop9Advance(xs, g, p, e).shared, b, _pop9Advance(xs, g, p, e).workers)
+} proof {
+  match xs {
+    Nil => if _pop9All(g, xs) && _pop9Row(g, b, xs) && guard { refl } else { refl }
+    Cons(a, tail) => if _pop9All(g, xs) && _pop9Row(g, b, xs) {
+      if _pop9All(g, xs) && _pop9Row(g, b, xs) && guard {
+        match p {
+          Pop9Here => match _pop9Step(g, a, e) {
+            _ => rewrite _pop9ActorLast(g, a, b, e) { rewrite _pop9OtherRow(tail, g, a, b, e) { refl } }
+          }
+          Pop9Next(q) => rewrite _pop9PrefixEdge(tail, g, b, a, q, e) {
+            rewrite _pop9PrefixRow(tail, g, b, q, e, true) { refl }
+          }
+        }
+      } else { refl }
+    } else { refl }
+  }
+}
+
+law _pop9Preserve(xs List[Pop9W], g Pop9G, p Pop9Position, e Event) {
+  !_pop9All(g, xs) || (_pop9Advance(xs, g, p, e).allowed &&
+    _pop9All(_pop9Advance(xs, g, p, e).shared, _pop9Advance(xs, g, p, e).workers))
+} proof {
+  match xs {
+    Nil => rewrite _pop9Keep(true, _pop9P0(g)) { refl }
+    Cons(a, tail) => if _pop9All(g, xs) {
+      match p {
+        Pop9Here => rewrite _pop9Here(tail, g, a, e, true) { refl }
+        Pop9Next(q) => rewrite _pop9PrefixRow(tail, g, a, q, e, true) { rewrite _pop9Preserve(tail, g, q, e) { refl } }
+      }
+    } else { refl }
+  }
+}
+
+law _pop9InitialRow(shape List[Pop9W]) {
+  _pop9Row(_pop9G0(), _pop9W0(), _pop9Idle(shape))
+} proof {
+  induction shape {
+    Nil => rewrite _pop9InitOne() { refl }
+    Cons(_, tail) => rewrite _pop9InitBoth() { refl }
+  }
+}
+
+law _pop9InitialAll(shape List[Pop9W]) {
+  _pop9All(_pop9G0(), _pop9Idle(shape))
+} proof {
+  induction shape {
+    Nil => rewrite _pop9InitG() { refl }
+    Cons(_, tail) => rewrite _pop9InitialRow(tail) { refl }
+  }
+}
+
+// Decrease the history first: the remaining actions start in the actual
+// successor state. Preservation checks both the effect and that state.
+law _pop9HistorySafety(todo List[Pop9Action], xs List[Pop9W], g Pop9G) {
+  _pop9History(todo, xs, g) == _pop9All(g, xs)
+} proof {
+  match todo {
+    Nil => refl
+    Cons(q, rest) => if _pop9All(g, xs) {
+      rewrite _pop9HistorySafety(rest, _pop9Advance(xs, g, q.at, q.event).workers, _pop9Advance(xs, g, q.at, q.event).shared) {
+        rewrite _pop9Preserve(xs, g, q.at, q.event) { refl }
+      }
+    } else { refl }
+  }
+}
+
+law _pop9Safety(shape List[Pop9W], todo List[Pop9Action]) {
+  _pop9History(todo, _pop9Idle(shape), _pop9G0())
+} proof {
+  rewrite _pop9HistorySafety(todo, _pop9Idle(shape), _pop9G0()) { rewrite _pop9InitialAll(shape) { refl } }
+}

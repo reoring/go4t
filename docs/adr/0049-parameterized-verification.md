@@ -175,6 +175,12 @@ The shared model signature enforces permutation equivariance by construction:
 identical initial workers, one shared value, the same pure rule for each
 actor, no IDs or sizes, and all ordered distinct pairs checked. Preserve the
 concrete positions through canonicalization and replay on the labeled model.
+A failed unbounded proof can trigger a diagnostic search at N=3 only. Its
+failure trace has fixed scope; its successful exhaustion cannot upgrade the
+proof. Explicit `--replay` requires the original population name, size and
+alphabet, but can test a corrected model. Each actor index is mandatory.
+In the executable model an absent pair predicate is represented by nil to
+avoid scanning pairs when unnecessary. Other absent predicates are true.
 
 One import-free package, one plan in standalone line comments in one file:
 `//go4t:population NAME`, `//go4t:shared G`, `//go4t:participant W`,
@@ -188,7 +194,11 @@ of List/Nil/Cons and generated prefixes Pop9 and _pop9. Names resolve in the
 entry package. No new syntax or trusted inference rules.
 
 The canonical basis in `internal/population` adapts the exact resolved
-functions to a fixed structural semantics and role statements. A retained
+functions to a fixed structural semantics and role statements. The step
+adapter matches every event constructor in one arm and invokes the original
+function unchanged. This keeps a symbolic step neutral until structural
+proofs bind the entire result tuple; projecting expanded step bodies at every
+rewrite can exceed existing normalization fuel. A retained
 helper strengthens, never replaces, its arity's predicate. `_pop9Row` checks
 the head and its relation to every other position in both directions;
 `_pop9All` checks the entire list. `_pop9Advance` updates exactly one

@@ -23,7 +23,9 @@ func statements(s *System, selected []engine.Helper) string {
 // Type-check a new view. The caller must still check every proof.
 func compile(s *System, source string) (*ast.File, *types.Program, error) {
 	file, err := parser.Parse(source)
-	if err != nil { return nil, nil, err }
+	if err != nil {
+		return nil, nil, err
+	}
 	file.Name = s.ProofFile
 	mods := slices.Clone(s.Modules)
 	entry := *mods[len(mods)-1]

@@ -1796,6 +1796,44 @@ go4t lsp
   visited before. Evidence under `composition` identifies the partition,
   obligations, selected helpers and any diagnostic trace. Without the option
   the directives confer no proof or assumptions.
+- `prove --population NAME` and `explore --population NAME --size N`
+  use one homogeneous transition template ([ADR 0049](docs/adr/0049-parameterized-verification.md)).
+  In one file of an import-free package, declare standalone line comments
+  `//go4t:population NAME`, `//go4t:shared G`, `//go4t:participant W`,
+  `//go4t:transition NAME` and at least one of `//go4t:global P`,
+  `//go4t:local P`, `//go4t:pair P`, `//go4t:effect P`. Each clause occurs
+  at most once. The public model functions are pure and monomorphic:
+  `initialShared() G`, `initialWorker() W`, transition `(G,W,Event) (G,W)`
+  and Bool predicates over `(G)`, `(G,W)`, `(G,W,W)` and `(G,W,Event)`
+  respectively. G and W are Bool, named flat Bool records or nullary enums.
+  Event is a nullary enum. No user imports, externs, sampled laws, or recursive
+  model dependencies. The generated proof reserves `Pop9` and `_pop9`
+  prefixes and relies on the original prelude list and constructors.
+  One step sees only the shared state, one actor's local state and an event.
+  It replaces only the shared state and the actor's local state. All actors
+  start in the same local state. Check both orders of every pair of distinct
+  positions, even when their values agree. Check an effect in the pre-state
+  with the chosen actor and event, even on a self-loop.
+  - `explore` uses a fixed positive size (at most 1,024) and the usual search
+    bounds. `--symmetry auto` identifies permutations of the locals with the
+    same shared value. A closed graph yields only `EXHAUSTIVE` at that size.
+    Recover zero-based actor identities and replay a violation on the original
+    labeled system before reporting `COUNTEREXAMPLE`. `--replay` consumes a
+    population counterexample of the same name, event alphabet and size,
+    without symmetry or depth flags. A successful trace alone is `TESTED`.
+  - `prove` takes no size. Require checked ordinary laws for initialization,
+    each role of an action (including either endpoint or a third actor),
+    structural lifting over the worker list and safety throughout an arbitrary
+    finite action list. `--candidate` names optional predicates on zero, one
+    or two workers plus shared state; `--strengthen auto` generates implication
+    schemas. Candidate selection is bounded and never proves a law.
+    Only a complete checked theorem about the requested model gives
+    `PROVED` with `scope.population = all_finite` (all finite N >= 1).
+    A diagnostic run with three participants may yield a concrete failure;
+    it is not a reachability cutoff. No proof is published on failure.
+  - Population mode is separate from `--invariant`, `--composition`,
+    `--contract`, `--receipt` and `--save-test`. It proves no progress,
+    fairness, dynamic membership or equivalence to external code.
 - `freshness` checks signed observations across environmental changes
   ([ADR 0035](docs/adr/0035-freshness.md)). Its single-file policy uses an
   ordinary `World` record, Bool predicates `P(World)` and Bool relations

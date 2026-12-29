@@ -338,6 +338,51 @@ Omitting `--composition` asks only the ordinary induction question.
 A successful safety proof does not establish progress: run the positive
 examples separately.
 
+## Verify a population of identical workers
+
+Does a delayed release by a retired writer allow two new writers to run
+at once? In [writers.gt](../cmd/go4t/testdata/populations/writers.gt) a
+worker sees the shared busy bit, its own state and the next event. It
+cannot see its index, the population size or another worker's identity.
+
+```sh
+models=cmd/go4t/testdata/populations
+out=$(mktemp -d)
+go4t prove "$models/writers.gt" --population Writers --strengthen auto --emit-proof "$out/proof"
+go4t check "$out/proof"
+```
+
+`//go4t:shared` and `//go4t:participant` name the two state types. Provide
+`initialShared()`, `initialWorker()` and a `//go4t:transition` function
+returning the new shared and local values as a tuple. Declare at least one
+Bool requirement: `global` on shared state, `local` on shared state and
+one worker, `pair` on shared state and **two distinct positions** in both
+orders, or `effect` on the shared state, acting worker and event before
+the transition. Use Bool, flat Bool records or nullary enums for state and
+a nullary enum named `Event`. See the [full contract](../SPEC.md) for
+restrictions. `--candidate busyIfWriter` supplies the writer helper explicitly.
+
+`PROVED` covers every fixed finite population of at least one worker and
+every finite history, including histories that switch actors at each step.
+The proof includes structural induction over lists, not just checks on two
+or three workers. On failure a three-worker diagnostic can expose a concrete
+trace. Exhausting that diagnostic is **not** proof.
+
+For a fixed number of workers, compare labeled and permutation-reduced BFS:
+
+```sh
+go4t explore "$models/delivery.gt" --population Delivery --size 3
+go4t explore "$models/delivery.gt" --population Delivery --size 3 --symmetry auto
+```
+
+Expect `EXHAUSTIVE` with 216 states and 56 representatives respectively.
+Both cover only three receivers. A counterexample's `trace` uses concrete
+zero-based actor IDs, not sorted slots. Replay it with `explore` and the
+same population name and `--size`, adding `--replay report.json` **without**
+`--symmetry`. You can replay against a fix with the same event alphabet.
+`TESTED` means that one trace was safe and exits nonzero. Do not group actors
+with different rules or identity-dependent privileges into this model.
+
 ## Verification contracts
 
 Use `--contract FILE` on `synth --against` or `explore` to check what the

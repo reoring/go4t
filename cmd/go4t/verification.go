@@ -19,6 +19,7 @@ import (
 	"github.com/reoring/go4t/extract"
 	"github.com/reoring/go4t/internal/contract"
 	"github.com/reoring/go4t/internal/driver"
+	"github.com/reoring/go4t/internal/population"
 	"github.com/reoring/go4t/internal/verification"
 	"github.com/reoring/go4t/modules"
 	"github.com/reoring/go4t/parser"
@@ -157,6 +158,8 @@ func runCompare(flags *flag.FlagSet, args []string) error {
 
 func runExplore(flags *flag.FlagSet, args []string) error {
 	var req verification.ExploreRequest
+	var pop populationOptions
+	pop.register(flags, true)
 	var options contractOptions
 	options.register(flags)
 	flags.StringVar(&req.Invariant, "invariant", "safe", "go4t invariant")
@@ -175,6 +178,13 @@ func runExplore(flags *flag.FlagSet, args []string) error {
 		return errors.New("invalid verification bound")
 	}
 	input := flags.Arg(0)
+	if err := pop.validate(flags); err != nil {
+		return err
+	}
+	if pop.name != "" {
+		pop.search.States, pop.search.Depth = req.Limits.States, req.Limits.Depth
+		return runPopulation(input, population.Request{Name: pop.name, Timeout: req.Limits.Timeout, States: req.Limits.States}, &pop.search, *replay, "")
+	}
 	in, tool, err := options.load(req.Invariant, "explore")
 	if err != nil {
 		return err
