@@ -39,7 +39,7 @@ func LoadFinalizer(t *testing.T, root string) *Reference {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	r := &Reference{module: m, CLI: filepath.Join(m.Dir, "go4t"), Source: filepath.Join(root, "controller/finalizer/model")}
+	r := &Reference{module: m, CLI: filepath.Join(m.Dir, "go4t-cli"), Source: filepath.Join(root, "controller/finalizer/model")}
 	cmd := exec.Command("go", "build", "-o", r.CLI, "./cmd/go4t")
 	cmd.Dir = root
 	if out, err := cmd.CombinedOutput(); err != nil {

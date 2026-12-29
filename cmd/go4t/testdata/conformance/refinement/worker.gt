@@ -1,0 +1,83 @@
+package refinement
+
+// One participant and its shared receiver slot. No claim about lifting to
+// populations: the gate can close independently while work is in flight.
+type Gate = {sealed: Bool, active: Bool}
+type Mode = Waiting | Running | Stopped deriving Eq
+type Worker = {mode: Mode, pending: Bool}
+type Local = {shared: Gate, worker: Worker}
+type Input = Wake | Send | Stop | Seal | Arrive deriving Eq
+
+func initialLocal() Local { Local(Gate(false, false), Worker(Waiting, false)) }
+
+func safeLocal(s Local) Bool {
+  !s.shared.active || (!s.shared.sealed && s.worker.mode != Stopped && !s.worker.pending)
+}
+
+// Neither stopping nor sealing recalls a sent request. Check both fences
+// when the receiver sees it, not just when the worker sends it.
+func localStep(s Local, c Input, f Fault) (Local, Trace) {
+  let g = s.shared
+  let w = s.worker
+  match c {
+    Wake if w.mode == Waiting => (Local(g, w{mode: Running}), Trace([], 0))
+    Send if w.mode != Stopped && !g.sealed && !g.active && !w.pending => (Local(g, w{pending: true}), Trace([SendWork], 1))
+    Stop if w.mode != Stopped => (Local(g{active: false}, w{mode: Stopped}), Trace([StopWorker], 1))
+    Seal if !g.sealed => (Local(Gate(true, false), w), Trace([SealGate], 1))
+    Arrive if w.pending => if (f == LostStop || w.mode != Stopped) && (f == LostSeal || !g.sealed) {
+      (Local(g{active: true}, w{pending: false}), Trace([ReceiveWork, CommitWork, AckWork], 0))
+    } else {
+      (Local(g, w{pending: false}), Trace([ReceiveWork, RejectWork], 0))
+    }
+    _ => (s, Trace([], 0))
+  }
+}
+
+type Class = PreStop | Halted deriving Eq
+type Slot = Vacant | InFlight | Active deriving Eq
+type Summary = {blocked: Bool, worker: Class, slot: Slot}
+
+func projectLocal(s Local) Summary {
+  let worker = match s.worker.mode {
+    Waiting | Running => PreStop
+    Stopped => Halted
+  }
+  let slot = if s.worker.pending { InFlight } else if s.shared.active { Active } else { Vacant }
+  Summary(s.shared.sealed, worker, slot)
+}
+
+func initialSummary() Summary { Summary(false, PreStop, Vacant) }
+
+func safeSummary(s Summary) Bool {
+  s.slot != Active || (s.worker == PreStop && !s.blocked)
+}
+
+func enabled(s Summary, c Input) Bool {
+  match c {
+    Wake => false
+    Send => s.worker == PreStop && !s.blocked && s.slot == Vacant
+    Stop => s.worker == PreStop
+    Seal => !s.blocked
+    Arrive => s.slot == InFlight
+  }
+}
+
+func localBeta(s Summary, c Input) List[Input] {
+  if enabled(s, c) { [c] } else { [] }
+}
+
+func summaryStep(s Summary, c Input) (Summary, Trace) {
+  let fenced = if s.slot == Active { Vacant } else { s.slot }
+  match c {
+    Wake => (s, Trace([], 0))
+    Send => (s{slot: InFlight}, Trace([SendWork], 1))
+    Stop => (s{worker: Halted, slot: fenced}, Trace([StopWorker], 1))
+    Seal => (s{blocked: true, slot: fenced}, Trace([SealGate], 1))
+    Arrive if s.blocked || s.worker == Halted => (s{slot: Vacant}, Trace([ReceiveWork, RejectWork], 0))
+    Arrive => (s{slot: Active}, Trace([ReceiveWork, CommitWork, AckWork], 0))
+  }
+}
+
+law delayedAfterStopCannotActivate() {
+  localStep(Local(Gate(false, false), Worker(Stopped, true)), Arrive, Correct).0.shared.active == false
+}

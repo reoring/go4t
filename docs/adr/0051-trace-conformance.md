@@ -82,3 +82,107 @@ are local to a test, temporary overlay or temporary module.
 Main integrates F with D and G, cross-checks A against transition counts and
 keeps metric denominators distinct. Ranking, automatic CEGAR, temporal
 refinement and implementation-wide `PROVED` are not part of these trials.
+
+## Experimental evidence
+
+From the root, use `go test -count=1 -v ./cmd/go4t/testdata/conformance`.
+In `controller/` use `go test -tags conformancepoc -count=1 -v ./workflow
+./finalizer -run 'Test(ReceiverConformance|Conformance|TemporalConformance)'`.
+The latter module requires Go 1.26.9 or newer. The experiments use temporary
+directories, local data only, no installed CLI, live Kubernetes or provider.
+
+### What was actually covered
+
+The deterministic shortest-prefix suite exercised all 11,220 source/event
+edges of the 748-state Finalizer, including 7,174 self-loops. Sharing BFS
+tree prefixes left 10,473 traces, 121,708 steps, maximum length 20. Replaying
+against the emitted model from initial state without consulting the BFS
+table matched every prefix. Fourteen controls caught missing, altered,
+redirected, bounded or inconsistent evidence. This is model coverage only.
+
+`controller/workflow/conformance_test.go` projects that reference onto a
+pre-protected receiver with one queued grant. The test uses `replay.Adapter`
+and the real disk Store. It covered 25/25 executable grouped commands at
+14 model boundary states, resetting for each trace and observing each
+boundary twice. Two deliveries after close were rejected. The four model
+events `Observe Submit DeliverClose FinishClose` map to a single synchronous
+close. No intermediate Closing state is claimed as an implementation
+observation. Owner deletion is a fixture input, not an API-server test.
+
+### Real Reconcile versus two finite refinements
+
+The five Go scenarios expanded to 83 model events, traversing 59 distinct
+reference edges out of 11,220. There were 40 fixture commands, 24 calls to
+the real Reconcile and 45/45 matching checkpoints including resets. These
+are three different units. No claim that 59 intermediate states were observed
+or that all remaining model transitions can be driven through Reconcile.
+
+Eight isolated Go source overlays diverged at the intended first command:
+UID-only and RV-only mismatches let stale patches commit (6); using an
+errored receipt caused a patch (11); retrying after a lost Apply reply
+duplicated a send (3); accepting an asynchronous acknowledgement as closure
+released early (3); a stable pass patched without need (5); Close targeted
+the wrong key (6); waiting in Closing lost its timer (4). The client is a
+Kubernetes fake, including a synthetic replacement with unchanged RV.
+The asynchronous receipt is an explicit provider seam; the real Store
+remains atomic. No baseline controller failure was observed in those tests.
+
+Separate finite relations, evaluated using emitted Go, closed as follows:
+
+| Detail model | Reachable states | Distinct projections | Checked edges | Zero-event expansions | Multi-event expansions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Release | 11 | 7 | 55 | 40 | 2 |
+| Worker with shared fence | 14 | 9 | 70 | 44 | 0 |
+
+All four UID/version combinations were reached. Eleven mutants diverged
+only on the changed side when replayed, including an extra write with no
+state change, a broken projection, lost sibling protection and missing
+local or shared fences. Separately, `TestPlans` in `examples/verified-refinement`
+reconfirmed savings only under stable reads (3→2, 5→4, 6→5 method calls).
+Root experiments passed on Monstera with Go 1.22.12 and 1.27.5; the
+controller and cost fixtures passed on Go 1.27.5.
+
+### The schedule is part of the evidence
+
+The full Cleanup lasso and all four weakening witnesses from v0.10.0 were
+`INCONCLUSIVE` at the available Go boundaries. Neither an independent
+`Submit` without a read nor an extra observation halfway through an atomic
+Store close can be injected on demand. The adapter rejected these instead
+of dropping events. A temporary allowed-event restriction (12 states, 13
+edges) found `Observe Submit Delete Observe` followed by `(Restart Observe)`.
+The original unrestricted model accepted the same lasso on replay.
+
+The Go fixture interrupted `Reconcile` three times at entry to `Provider.Close`
+before wire delivery, reopening the disk Store each time. It then allowed
+delivery, checked a fresh authoritative observation and saw release. This
+is seven finite fixture commands including the progress control. It is not
+an operating-system crash, equality of complete Go states or evidence that
+the implementation can execute the loop forever. A practical generator
+should expose the adapter's scheduling boundaries before selecting traces,
+then validate any selected trace against the original model.
+
+### Why one prefix is insufficient
+
+On a controlled two-generation Go fixture, the corrected and stale-cache
+variants both matched 10/10 legal transitions from one shortest prefix per
+abstract state. Exploring additional histories from matching prefixes found
+zero stale effects on 22 guarded edges and two on 34 mutant edges. With
+`grant` versus `grant revoke restart regrant`, both endpoints looked ready.
+Only the common two-step suffix `prepare commit` exposed the old target.
+The shortest separator claim is for this finite synchronous product.
+
+The integrated check shrank two padded histories to the same six-command
+failure and replayed them safely on the guarded implementation. A separate
+lost-reply ledger shrank from 261 commands to `select-B charge/drop restart
+retry` in 29 probes. One-minimal is not shortest: another constrained trace
+retained three commands despite a one-command alternative.
+
+### Research: distinguishing facts are not safety evidence
+
+For the stale-cache pairs either `generationMatches` or `grantFresh`
+separates the samples. A second fixture exposed overfitting: `restarted`
+alone separated the training pairs but failed on a held-out case. Adding
+`hasGrant` and `issuedAtTwo` eliminated collisions across 40 checked edges.
+The mutant could still be deterministic while violating the original target
+requirement twice. Minimal fact sets agreed with brute force for 256 difference
+families over three facts in both orders. This finite search may be exponential.

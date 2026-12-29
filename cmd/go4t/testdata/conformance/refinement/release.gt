@@ -1,0 +1,137 @@
+package refinement
+
+// One protected operation, one authoritative provider key, one release
+// patch. Interference is confined to the window between planning and CAS.
+// Conflicts end this attempt: there is no retargeting an old receipt.
+type Command = Delete | Pass | ChangeUID | ChangeVersion | Patch deriving Eq
+
+type Fault = Correct | MissingUID | MissingVersion | WrongJoin | MissingRead | ReorderedRead | RedundantRead | ExtraPatch | LostSibling | WrongInitial | LostStop | LostSeal deriving Eq
+
+// Each label names a fixed target. The order across observations and effects
+// matters. Count client calls separately from the phases of those calls.
+type Mark = ReadPrimary | FreshOpen | FreshClosed
+  | TryClose | DeliverClose | CommitClose | AckClose
+  | TryPatch | DeliverPatch | CommitPatch | AckPatch | RejectPatch
+  | SendWork | ReceiveWork | CommitWork | RejectWork | AckWork | StopWorker | SealGate
+
+type Trace = {marks: List[Mark], calls: Int}
+
+type Detail = {
+  deleting: Bool, held: Bool, closed: Bool, armed: Bool, done: Bool,
+  uidMatches: Bool, versionMatches: Bool, sibling: Bool
+}
+
+func initialDetail() Detail {
+  Detail(false, true, false, false, false, true, true, true)
+}
+
+func safeDetail(d Detail) Bool {
+  d.sibling && (!d.armed || (d.deleting && d.held && d.closed && !d.done)) &&
+    (d.held || (d.done && d.deleting && d.closed && d.uidMatches && d.versionMatches))
+}
+
+// A Close reply is not the next pass's fresh observation of Closed.
+func _pass(d Detail, f Fault) (Detail, Trace) {
+  if !d.closed {
+    (d{closed: true}, Trace([ReadPrimary, FreshOpen, TryClose, DeliverClose, CommitClose, AckClose], 3))
+  } else {
+    let read = match f {
+      MissingRead => Trace([ReadPrimary], 1)
+      ReorderedRead => Trace([FreshClosed, ReadPrimary], 2)
+      // The primary snapshot is stable inside this command only. A second
+      // identical primary read changes cost, not the required subsequence.
+      RedundantRead => Trace([ReadPrimary, FreshClosed], 3)
+      _ => Trace([ReadPrimary, FreshClosed], 2)
+    }
+    (d{armed: true}, read)
+  }
+}
+
+func _patch(d Detail, f Fault) (Detail, Trace) {
+  let accepted = (f == MissingUID || d.uidMatches) && (f == MissingVersion || d.versionMatches)
+  let end = d{armed: false, done: true}
+  if accepted {
+    (end{held: false, sibling: f != LostSibling}, Trace([TryPatch, DeliverPatch, CommitPatch, AckPatch], 1))
+  } else {
+    (end, Trace([TryPatch, DeliverPatch, RejectPatch], 1))
+  }
+}
+
+func detailStep(d Detail, c Command, f Fault) (Detail, Trace) {
+  match c {
+    Delete => (d{deleting: true}, Trace([], 0))
+    Pass if d.deleting && d.held && !d.done && !d.armed => _pass(d, f)
+    ChangeUID if d.armed => (d{uidMatches: false}, Trace([], 0))
+    ChangeVersion if d.armed => (d{versionMatches: false}, Trace([], 0))
+    Patch if d.armed => _patch(d, f)
+    Patch if !d.held && f == ExtraPatch => (d, Trace([TryPatch], 1))
+    _ => (d, Trace([], 0))
+  }
+}
+
+// The abstract machine knows neither the individual comparisons nor the
+// contents of the sibling finalizer slot. Its steps never call detailStep.
+type Owner = Protected | Deleting | Released deriving Eq
+type Ticket = Empty | Ready | Spent deriving Eq
+type Release = {owner: Owner, closed: Bool, ticket: Ticket, stale: Bool}
+type Event = BeginDelete | ObservePrimary | ObserveProvider | Close | Interfere | ReleasePatch deriving Eq
+
+func project(d Detail, f Fault) Release {
+  let owner = if !d.held { Released } else if d.deleting || f == WrongInitial { Deleting } else { Protected }
+  let ticket = if d.done { Spent } else if d.armed { Ready } else { Empty }
+  let stale = if f == WrongJoin { !d.uidMatches && !d.versionMatches } else { !d.uidMatches || !d.versionMatches }
+  Release(owner, d.closed, ticket, stale)
+}
+
+func initialRelease() Release { Release(Protected, false, Empty, false) }
+
+func safeRelease(s Release) Bool {
+  (s.owner != Released || (s.closed && s.ticket == Spent && !s.stale)) &&
+    (s.ticket != Ready || (s.owner == Deleting && s.closed))
+}
+
+// Choose the entire expansion from the matched pre-state. Disabled inputs
+// stutter; both kinds of interference map to the very same model event.
+func beta(s Release, c Command) List[Event] {
+  match c {
+    Delete if s.owner == Protected => [BeginDelete]
+    Pass if s.owner == Deleting && s.ticket == Empty => if s.closed {
+      [ObservePrimary, ObserveProvider]
+    } else {
+      [ObservePrimary, ObserveProvider, Close]
+    }
+    ChangeUID | ChangeVersion if s.ticket == Ready => [Interfere]
+    Patch if s.ticket == Ready => [ReleasePatch]
+    _ => []
+  }
+}
+
+func allowed(s Release, e Event) Bool {
+  match e {
+    BeginDelete => s.owner == Protected
+    ObservePrimary | ObserveProvider => s.owner == Deleting && s.ticket == Empty
+    Close => s.owner == Deleting && !s.closed
+    Interfere | ReleasePatch => s.ticket == Ready
+  }
+}
+
+func releaseStep(s Release, e Event) (Release, Trace) {
+  match e {
+    BeginDelete => (s{owner: Deleting}, Trace([], 0))
+    ObservePrimary => (s, Trace([ReadPrimary], 1))
+    ObserveProvider if s.closed => (s{ticket: Ready}, Trace([FreshClosed], 1))
+    ObserveProvider => (s, Trace([FreshOpen], 1))
+    Close => (s{closed: true}, Trace([TryClose, DeliverClose, CommitClose, AckClose], 1))
+    Interfere => (s{stale: true}, Trace([], 0))
+    ReleasePatch if s.stale => (s{ticket: Spent}, Trace([TryPatch, DeliverPatch, RejectPatch], 1))
+    ReleasePatch => (s{owner: Released, ticket: Spent}, Trace([TryPatch, DeliverPatch, CommitPatch, AckPatch], 1))
+  }
+}
+
+law initiallyProtected() {
+  safeDetail(initialDetail()) && safeRelease(initialRelease())
+}
+
+law closeReplyDoesNotArm() {
+  detailStep(Detail(true, true, false, false, false, true, true, true), Pass, Correct).0.armed == false
+}
