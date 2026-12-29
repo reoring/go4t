@@ -1,7 +1,6 @@
 # go4t v0.7.0 ロードマップ — 帰納的不変条件検証
 
-状態：開発版に実装。リリース日は未決定。[ADR 0047 の設計と受入結果](adr/0047-inductive-invariant-verification.md#measured-consequences)。
-ここに登場する `go4t prove` は v0.6.0 にはない。
+状態：v0.7.0 で実装（`648cebb5d0`）。[ADR 0047 の設計と受入結果](adr/0047-inductive-invariant-verification.md#measured-consequences)。
 
 ## この版で答える問い
 

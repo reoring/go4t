@@ -1,6 +1,6 @@
 # ADR 0047: Prove transition safety by induction
 
-Status: Implemented in the v0.7.0 development tree, not part of v0.6.0.
+Status: Implemented in `648cebb5d0` for v0.7.0.
 [Implementation roadmap (日本語)](../roadmap-v0.7.0.ja.md).
 
 ## Problem
