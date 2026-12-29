@@ -123,16 +123,9 @@ func (req ExploreRequest) modelContract(ctx context.Context, dir string, names [
 	if err := req.Contract.ValidateSelectors(names); err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, "go", "env", "-json", "GOVERSION", "GOARCH", "GOOS", "GOFLAGS", "CGO_ENABLED",
-		"GOEXPERIMENT", "GO386", "GOAMD64", "GOARM", "GOARM64", "GOMIPS", "GOMIPS64", "GOPPC64", "GORISCV64", "GOWASM")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
-	env, err := cmd.Output()
+	env, err := modelEnvironment(ctx, dir)
 	if err != nil {
-		return nil, fmt.Errorf("model build settings: %w", err)
-	}
-	if strings.Contains(string(env), "-overlay") || strings.Contains(string(env), "-modfile") {
-		return nil, errors.New("model contracts cannot attribute -overlay or -modfile builds")
+		return nil, err
 	}
 	limits := req.Limits
 	parts := []string{"go4t-explore-v1", req.Tool, req.SourceDigest, req.Invariant, string(env),
@@ -150,6 +143,21 @@ func (req ExploreRequest) modelContract(ctx context.Context, dir string, names [
 		}
 	}
 	return r, nil
+}
+
+func modelEnvironment(ctx context.Context, dir string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "go", "env", "-json", "GOVERSION", "GOARCH", "GOOS", "GOFLAGS", "CGO_ENABLED",
+		"GOEXPERIMENT", "GO386", "GOAMD64", "GOARM", "GOARM64", "GOMIPS", "GOMIPS64", "GOPPC64", "GORISCV64", "GOWASM")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
+	env, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("model build settings: %w", err)
+	}
+	if strings.Contains(string(env), "-overlay") || strings.Contains(string(env), "-modfile") {
+		return nil, errors.New("model contracts cannot attribute -overlay or -modfile builds")
+	}
+	return env, nil
 }
 
 // A saved test is intentionally red while this counterexample still holds.

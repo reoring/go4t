@@ -1,6 +1,6 @@
 # ADR 0050: Response properties and sufficient fairness assumptions
 
-Status: Proposed. Experiments on v0.9.0; no new CLI or production verdict.
+Status: Accepted for implementation following the v0.9.0 experiments below.
 
 ## Semantics and trust boundary
 
@@ -40,6 +40,61 @@ fixed. This establishes pointwise minimality, not global necessity or minimum
 cost. A loop fair at maximum strength prevents a solution in that vocabulary.
 Physical scheduling, delivery and completion need separate evidence under
 [0046](0046-verification-contracts.md); no contract receipt prunes the graph.
+
+## Implementation contract
+
+`go4t explore MODEL --progress NAME [--fairness none|declared] [--suggest-fairness]`
+selects a single response property. Default `none`: never silently assume
+fairness. `declared` explicitly selects the weak/strong lists. Suggestions
+start from none and never replace the main verdict, receipt gate or exit
+code. States, edges and timeout bound the complete search; a depth frontier
+is a bound, not a terminal state. No population mode, safety `--invariant`,
+`--save-test`, automatic ranking proof or general LTL in this path.
+
+Standalone line comments in one entry file, one plan per package:
+`//go4t:progress NAME`, `//go4t:when trigger`, `//go4t:eventually goal`.
+Optional `//go4t:allowed allowed`, `//go4t:enabled enabled`,
+`//go4t:taken taken`, `//go4t:weak E1 E2`, `//go4t:strong E3`,
+`//go4t:candidates E1 E2 E3`. One occurrence each; no duplicate names
+within a list or overlap of weak and strong. Candidates default to the
+declared actions, or all events if none declared. Explicit candidates are
+independent of the declared fairness. Up to 64 distinct tracked actions.
+Use the existing initial/step and nullary Event; allow pure local module
+imports including the existing Finalizer policy. Trigger/goal take State,
+allowed/enabled take (State,Event), taken takes (State,Event,State);
+each returns Bool. Only a taken occurrence of E can earn credit for E.
+Default allowed and taken are true; default enabled is derived from credit.
+Check explicit enabledness on every reachable state for every event; an
+impossible event cannot be enabled. Retain every allowed edge, even when
+unchanged. Synthetic terminal stutter is not an action.
+
+`EXHAUSTIVE` requires graph closure, eligible trigger, fair continuation
+and no fair violation. No reachable trigger means `UNKNOWN`; inconsistent
+enabledness is `UNSUPPORTED`. A concrete replay reruns the original functions
+from initial, not the graph. On a changed model an uncontracted replay may
+cease to violate (`TESTED`, nonzero); malformed labels and evidence are not
+tests. Only a reproduced fair closed walk earns `COUNTEREXAMPLE`. Contracted
+replay binds the exact source closure, event order, fairness mode and strengths,
+limits, tool, build identity and contract. Reuse explore receipt semantics,
+but require an event-specific dependency for every applied fairness action.
+Missing evidence blocks adoption; no contract is untracked. Never upgrade a
+model verdict on the strength of external receipts.
+
+### Internal boundaries
+
+`verify/temporal/model.go` and `internal/verification/progress_types.go` fix
+the shared types. Use these handoffs; the CLI owns snapshotting and output:
+
+- `verify/temporal/graph.go`: `build[S comparable](ctx context.Context, m Model[S], a actions, opts Options) (graph, uint64, error)` returns the BFS graph and edge count, including synthetic loops. `errLimit` wraps incomplete work; `errInvalid` wraps inconsistent semantics. Treat zero state/edge limits as unlimited and depth -1 as unlimited.
+- `verify/temporal/fair.go`: `fairCycle(ctx context.Context, g graph, keep []bool, f fairness) (*cycle,error)` searches only the induced subgraph, nil on complete absence. Return event indices (terminalEvent is -1).
+- `verify/temporal/replay.go`: `replay[S comparable](ctx context.Context, m Model[S], a actions, f fairness, l Lasso) (*Witness,error)` reruns the supplied path. A nil witness without error means the path no longer violates. Malformed indices/events are invalid. Report loop-only Analysis in actions.names order. Terminal-only loops are DEADLOCK.
+- `verify/temporal/synthesis.go`: `synthesize(ctx context.Context, a actions, candidates uint64, check oracle) (*Suggestion,error)`. Learn from replayed Witness.Analysis. Use `EXHAUSTIVE` for an independently queried sufficient set and `COUNTEREXAMPLE` with `UNAVOIDABLE_FAIR_LOOP` for a witness fair even at maximum strength. Stable order; no oracle error counts as success.
+- `internal/verification/progress_plan.go`: `resolveProgress(req ProgressRequest) (progressPlan,error)` validates directives, function signatures and pure dependencies using original source names.
+- `internal/verification/progress_driver.go`: `runProgress(ctx context.Context, module *driver.Module, exports codegen.ExportTable, plan progressPlan, opts temporal.Options) (temporal.Result,error)` consumes a module after `generate`, uses `temporal.Check(model,opts)` in a private driver and validates transport. Never issue a proof verdict.
+- `internal/verification/progress_evidence.go`: `progressEvidence(ctx context.Context, dir string, req ProgressRequest, plan progressPlan) (ProgressReport,*temporal.Lasso,error)` binds the question and validates replay. `finishProgress(req ProgressRequest, r *ProgressReport)` applies receipt/missing-selector gates and fingerprints returned counterexamples. `req.Options.Fairness` and `.Candidates` are resolved by the orchestrator before these calls. Replay must match name, mode, strengths, alphabet and intact trace including pending index. Synthesis toggle does not affect the question.
+- Main owns the public engine `Check`, prefix reachability, continuation,
+  structural gates, CLI integration, docs and acceptance. Preserve independent
+  PoC comparisons; production packages never depend on testdata.
 
 ## Experiments and handoffs
 

@@ -11,7 +11,7 @@ import (
 // Only verification drivers need these sources. Do not change the runtime
 // cache identity or publish the verification engines with ordinary builds.
 //
-//go:embed verify/verify.go verify/finite/*.go verify/induction/*.go verify/population/*.go explore/*.go
+//go:embed verify/verify.go verify/finite/*.go verify/induction/*.go verify/population/*.go verify/temporal/*.go explore/*.go
 var engines embed.FS
 
 // WriteEngines adds the executable verification libraries to a private runtime.
