@@ -1,6 +1,6 @@
 # ADR 0048: Compose safety proofs over one shared transition system
 
-Status: Accepted for implementation. Extends [0047](0047-inductive-invariant-verification.md).
+Status: Implemented in `e4f958a07e` for v0.8.0. Extends [0047](0047-inductive-invariant-verification.md).
 
 ## Evidence and decision
 
@@ -31,6 +31,20 @@ A deny-all implementation proved safe but failed a success example. A lone
 replica was not inductive; mutual pre-state facts worked, a false base failed.
 Omitting a receiver exhausted the experimental goal proof rather than reliably
 diagnosing missing coverage. Check the partition before searching instead.
+
+## Release verification
+
+The CLI checks additional frame laws that the experiment did not generate.
+On both Go 1.22.12 and 1.27.5, `go test ./cmd/go4t -run '^TestProveComposition$'`
+proved the following models, checked the emitted packages with `go4t check`,
+ran the positive scenarios, and independently explored the reachable states.
+
+| Plan | Reachable states | Checked obligations | Proof branches |
+| --- | ---: | ---: | ---: |
+| Lifecycle | 28 | 14 | 207 |
+| Relay | 4 | 11 | 12 |
+| Delivery (automatic strengthening) | 216 | 19 | 279 |
+| Rotation (source, inventory, grant, delivery) | 276 | 21 | 214 |
 
 ## User contract
 

@@ -34,7 +34,7 @@ law unconfirmed(r Bool, v Bool) { canPublish(r, v, false) == false }
 law publishWhenReady() { canPublish(true, false, true) == true }
 ```
 
-Go 1.22 以上で、`v0.7.0` をチェックアウトしたリポジトリのルートから実行します。
+Go 1.22 以上で、`v0.8.0` をチェックアウトしたリポジトリのルートから実行します。
 
 ```sh
 go build -o ./go4t ./cmd/go4t
@@ -82,7 +82,7 @@ invariant canPublish(o Seen)
 
 `go4t synth --against` は、指定した入力を元の Go 関数と生成した関数の両方に渡し、戻り値を比較します。
 非公開の型をそのまま使え、go4t ランタイムへの依存は増えません。元のソースも書き換えません。
-[法則を 1 行変えて不一致を試す](docs/law-first.ja.md#法則の間違いを見つける) · [v0.7.0 リリースノート](https://github.com/reoring/go4t/releases/tag/v0.7.0)
+[法則を 1 行変えて不一致を試す](docs/law-first.ja.md#法則の間違いを見つける) · [v0.8.0 リリースノート](https://github.com/reoring/go4t/releases/tag/v0.8.0)
 
 [検証契約](docs/cli.ja.md#検証契約)を使うと、Go の入力から必要な情報が抜け落ちていないかを検査し、
 外部の前提を証明結果と分けて扱えます。モデルで見つけた反例を Go の試験でも再生できます。
@@ -102,6 +102,14 @@ go4t check "$out/proof"
 
 [無効化を外した例](docs/cli.ja.md#帰納法で安全性を証明する)で、帰納法が通らない場合と、
 初期状態から実際に安全条件が破れる場合の違いを確認できます。
+
+ある受信側を閉鎖したとき、別の受信側の無効化が解除されないでしょうか。
+[3 系統の保証を組み合わせる例](docs/cli.ja.md#一つのモデルで複数の保証を組み合わせる)では、
+系統ごとに補助条件を探し、他の系統の操作を含む全 12 イベントで各保証を検査します。
+
+```sh
+go4t prove cmd/go4t/testdata/composition/delivery.gt --composition Delivery --strengthen auto
+```
 
 ## 4 本の法則から Kubernetes の Reconciler を生成する
 
@@ -184,7 +192,7 @@ counterexample: ready = true, confirmed = true
 ## 自分の Go プロジェクトで使う
 
 ```sh
-go install github.com/reoring/go4t/cmd/go4t@v0.7.0
+go install github.com/reoring/go4t/cmd/go4t@v0.8.0
 ```
 
 インストール先を `PATH` に追加し、対象の Go モジュールで実行します。
@@ -308,7 +316,7 @@ API が正しい所有者一覧を返すか、実際にどの Pod を退避し�
 | [エディタ設定](editors/README.md)・[エージェント向け手順](skills/go4t-dev/SKILL.md) | VS Code、LSP、コーディングエージェントでの使い方。 |
 | [設計上の決定](docs/adr/README.md)・[設計履歴](docs/history/DESIGN.md) | 設計の背景と変更の経緯。 |
 
-**バージョン**：このページの例は [v0.7.0](https://github.com/reoring/go4t/tree/v0.7.0) が対象です。
+**バージョン**：このページの例は [v0.8.0](https://github.com/reoring/go4t/tree/v0.8.0) が対象です。
 コンパイラとサンプルは同じ版に固定してください。1.0 までは文法や Go との連携方法が変わることがあります。[既知の制限](SPEC.md#9-known-limitations)
 
 ## ライセンス

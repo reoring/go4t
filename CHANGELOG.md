@@ -6,6 +6,17 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
+### Added
+
+- [`go4t prove --composition NAME`](docs/cli.md#compose-guarantees-on-one-model)
+  checks cooperating components on one transition model. It proves each
+  guarantee across every event, checks that writers leave other components'
+  fields unchanged, and can check a requirement at the instant of an effect.
+  Automatic helper search uses the declared field groups. Reachable state
+  and edge violations include a replayed event path.
+
 ## [0.7.0] - 2026-12-29
 
 ### Added
@@ -257,7 +268,8 @@ First tagged release: the language, standard library, `go:` imports,
 `--emit-go`, equational laws, LSP server and self-hosted compiler as described
 in `SPEC.md` at that tag.
 
-[Unreleased]: https://github.com/reoring/go4t/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/reoring/go4t/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/reoring/go4t/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/reoring/go4t/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/reoring/go4t/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/reoring/go4t/compare/v0.4.0...v0.5.0
