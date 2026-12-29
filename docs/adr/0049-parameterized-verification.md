@@ -1,6 +1,6 @@
 # ADR 0049: Separate population lifting from finite symmetry reduction
 
-Status: Proposed; experiments against v0.8.0, not a CLI contract.
+Status: Accepted for implementation after the v0.8.0 experiments below.
 
 **No finite-instance exploration justifies an all-populations verdict.**
 In addition to checking initialization, preservation and the user's exact
@@ -165,3 +165,48 @@ The reusable history argument only needs one-step preservation and a
 well-founded action list. A future generator must still bind the requested
 relation, actual scheduler, helper dependencies and scope before reporting
 any general result.
+
+## Implementation contract
+
+`prove --population NAME` is the only universal path. `explore --population
+NAME --size N [--symmetry auto]` explores one fixed population (1..1024).
+Do not infer uniform safety from a finite graph or failure to find a witness.
+The shared model signature enforces permutation equivariance by construction:
+identical initial workers, one shared value, the same pure rule for each
+actor, no IDs or sizes, and all ordered distinct pairs checked. Preserve the
+concrete positions through canonicalization and replay on the labeled model.
+
+One import-free package, one plan in standalone line comments in one file:
+`//go4t:population NAME`, `//go4t:shared G`, `//go4t:participant W`,
+`//go4t:transition step` and at least one of `//go4t:global P` (G),
+`//go4t:local P` (G,W), `//go4t:pair P` (G,W,W), `//go4t:effect P` (G,W,Event).
+Clauses occur once, each predicate returns Bool. `initialShared() G`,
+`initialWorker() W`, transition `(G,W,Event) (G,W)`; public pure monomorphic
+functions. G,W are Bool, flat Bool records or nullary enums, Event a nullary
+enum. Reject imports, externs, samples, unsupported dependencies, shadowing
+of List/Nil/Cons and generated prefixes Pop9 and _pop9. Names resolve in the
+entry package. No new syntax or trusted inference rules.
+
+The canonical basis in `internal/population` adapts the exact resolved
+functions to a fixed structural semantics and role statements. A retained
+helper strengthens, never replaces, its arity's predicate. `_pop9Row` checks
+the head and its relation to every other position in both directions;
+`_pop9All` checks the entire list. `_pop9Advance` updates exactly one
+position, with out-of-range no-op. `_pop9History` checks every prefix,
+including the final state, and every actual effect. `_pop9Safety(shape
+List[Pop9W], todo List[Pop9Action])` must prove `_pop9History(todo,
+_pop9Idle(shape), _pop9G0())` unconditionally. Validate the frozen model,
+statement shapes and full checked certificate before any universal verdict.
+The generated package must pass standalone `go4t check`. Neither finite
+candidate search nor finite counterexample search may certify the result.
+
+Ownership and handoffs, all Go code 1.22 compatible:
+
+- `internal/population/load.go`: `Load(req Request) (*System,error)` owns typed resolution, eligible roots and source identity. No ambient premises.
+- `internal/population/driver.go`: `execute(ctx context.Context,s *System,op Operation,timeout time.Duration) (Diagnostic,error)` owns ordinal Go mirrors and driver transport. Use existing private module and export metadata. Only source-validated functions enter generated commands.
+- `verify/population/search.go`: `Explore(m Model, q Search) Result` owns labeled/quotient BFS and concrete replay. Limits and identity are never inferred from the trace.
+- `verify/population/select.go`: `Select(m Model, pool []Helper, limit uint64) Selection`; `internal/population/pool.go`: `pool(s *System,auto bool) ([]engine.Helper,error)` own fixed role selection, stable schema ordering and aggregate cap. Explicit CLI candidates precede templates. Select simultaneously with user safety, discard whole schemas, check effects, account role visits. The maximum arity bound is not a reachability bound.
+- `internal/population/finite.go`: `planRoles(s *System,selected []engine.Helper) (string,int,error)` returns complete typed and checked `statements` with proof tactics specialized if needed, and branches. No modification of the statements themselves.
+- `internal/population/lifting.gt.tmpl` supplies model-independent structural lemmas and the history theorem, appended after the finite laws. No package header, no ambient assumptions. Proofs can use checked role lemmas and structural self-rewrites.
+- `internal/population/validate.go`: `validate(s *System, selected []engine.Helper, source string) (Certificate,error)` owns independent binding, exact-byte rechecking and closed proof dependencies. No trust in renderer-selected goals, no unchecked rewrite or `sample`. Use ErrBound for exhaustion.
+- The orchestrator alone decides success, selects checked artifacts and diagnoses failures. The existing CLI owns snapshot recheck and publication. Tests compare labeled and reduced searches, exercise stale retries, third-party interference, ordered endpoints and challenge weakened proof artifacts. Fixtures: `cmd/go4t/testdata/populations/`.

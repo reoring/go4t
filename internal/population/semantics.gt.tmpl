@@ -1,0 +1,40 @@
+type Pop9Position = Pop9Here | Pop9Next(Pop9Position)
+type Pop9Action = {at: Pop9Position, event: Event}
+type Pop9World = {shared: Pop9G, workers: List[Pop9W], allowed: Bool}
+
+func _pop9After(g Pop9G, a Pop9W, e Event) Pop9G { _pop9Step(g, a, e).0 }
+func _pop9Actor(g Pop9G, a Pop9W, e Event) Pop9W { _pop9Step(g, a, e).1 }
+func _pop9One(g Pop9G, a Pop9W) Bool { _pop9P0(g) && _pop9P1(g, a) }
+func _pop9Both(g Pop9G, a Pop9W, b Pop9W) Bool {
+  _pop9One(g, a) && _pop9One(g, b) && _pop9P2(g, a, b) && _pop9P2(g, b, a)
+}
+func _pop9Row(g Pop9G, a Pop9W, xs List[Pop9W]) Bool {
+  match xs { Nil => _pop9One(g, a); Cons(b, tail) => _pop9Both(g, a, b) && _pop9Row(g, a, tail) }
+}
+func _pop9All(g Pop9G, xs List[Pop9W]) Bool {
+  match xs { Nil => _pop9P0(g); Cons(a, tail) => _pop9Row(g, a, tail) && _pop9All(g, tail) }
+}
+func _pop9Idle(shape List[Pop9W]) List[Pop9W] {
+  match shape { Nil => Nil; Cons(_, tail) => Cons(_pop9W0(), _pop9Idle(tail)) }
+}
+func _pop9Prepend(a Pop9W, w Pop9World) Pop9World {
+  Pop9World(w.shared, Cons(a, w.workers), w.allowed)
+}
+func _pop9Advance(xs List[Pop9W], g Pop9G, p Pop9Position, e Event) Pop9World {
+  match xs {
+    Nil => Pop9World(g, Nil, true)
+    Cons(a, tail) => match p {
+      Pop9Here => Pop9World(_pop9After(g, a, e), Cons(_pop9Actor(g, a, e), tail), _pop9Effect(g, a, e))
+      Pop9Next(q) => _pop9Prepend(a, _pop9Advance(tail, g, q, e))
+    }
+  }
+}
+func _pop9History(todo List[Pop9Action], xs List[Pop9W], g Pop9G) Bool {
+  match todo {
+    Nil => _pop9All(g, xs)
+    Cons(q, tail) => {
+      let w = _pop9Advance(xs, g, q.at, q.event)
+      _pop9All(g, xs) && (w.allowed && _pop9History(tail, w.workers, w.shared))
+    }
+  }
+}

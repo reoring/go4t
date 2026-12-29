@@ -1,0 +1,27 @@
+law _pop9InitG() { _pop9P0(_pop9G0()) } proof { refl }
+law _pop9InitOne() { _pop9One(_pop9G0(), _pop9W0()) } proof { refl }
+law _pop9InitBoth() { _pop9Both(_pop9G0(), _pop9W0(), _pop9W0()) } proof { refl }
+
+law _pop9Shared(g Pop9G, a Pop9W, e Event) requires _pop9One(g, a) {
+  _pop9P0(_pop9After(g, a, e))
+} proof { auto }
+law _pop9Own(g Pop9G, a Pop9W, e Event) requires _pop9One(g, a) {
+  _pop9One(_pop9After(g, a, e), _pop9Actor(g, a, e))
+} proof { auto }
+law _pop9Foreign(g Pop9G, a Pop9W, b Pop9W, e Event) requires _pop9Both(g, a, b) {
+  _pop9One(_pop9After(g, a, e), b)
+} proof { auto }
+law _pop9Left(g Pop9G, a Pop9W, b Pop9W, e Event) requires _pop9Both(g, a, b) {
+  _pop9P2(_pop9After(g, a, e), _pop9Actor(g, a, e), b)
+} proof { auto }
+law _pop9Right(g Pop9G, a Pop9W, b Pop9W, e Event) requires _pop9Both(g, a, b) {
+  _pop9P2(_pop9After(g, a, e), b, _pop9Actor(g, a, e))
+} proof { auto }
+law _pop9Third(g Pop9G, a Pop9W, b Pop9W, c Pop9W, e Event)
+  requires _pop9Both(g, a, b) && _pop9Both(g, a, c) && _pop9Both(g, b, c)
+{
+  _pop9P2(_pop9After(g, a, e), b, c)
+} proof { auto }
+law _pop9Allowed(g Pop9G, a Pop9W, e Event) requires _pop9One(g, a) {
+  _pop9Effect(g, a, e)
+} proof { auto }

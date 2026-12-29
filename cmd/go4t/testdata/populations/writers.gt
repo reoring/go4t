@@ -1,0 +1,25 @@
+package writers
+
+//go4t:population Writers
+//go4t:shared Bool
+//go4t:participant Worker
+//go4t:transition step
+//go4t:pair exclusive
+
+type Worker = Idle | Writer | Retired deriving Debug
+type Event = Acquire | Release | RetryRelease deriving Debug
+
+func initialShared() Bool { false }
+func initialWorker() Worker { Idle }
+func writing(a Worker) Bool { match a { Writer => true; Idle | Retired => false } }
+
+func step(busy Bool, a Worker, e Event) (Bool, Worker) {
+  match e {
+    Acquire => match a { Idle => if busy { (busy, a) } else { (true, Writer) }; _ => (busy, a) }
+    Release => if writing(a) { (false, Retired) } else { (busy, a) }
+    RetryRelease => (busy, a)
+  }
+}
+
+func exclusive(_busy Bool, a Worker, b Worker) Bool { !writing(a) || !writing(b) }
+func busyIfWriter(busy Bool, a Worker) Bool { !writing(a) || busy }

@@ -1,0 +1,26 @@
+package sealing
+
+//go4t:population Sealing
+//go4t:shared Flags
+//go4t:participant Bool
+//go4t:transition step
+//go4t:global consistent
+//go4t:local accounted
+//go4t:pair protectedPair
+
+type Flags = {sealed: Bool, started: Bool, multiple: Bool}
+type Event = Activate | Seal deriving Debug
+
+func initialShared() Flags { Flags(false, false, false) }
+func initialWorker() Bool { false }
+func step(g Flags, a Bool, e Event) (Flags, Bool) {
+  match e {
+    Activate => if !a && !g.sealed { (g{started: true, multiple: g.multiple || g.started}, true) } else { (g, a) }
+    Seal => if !a && !g.multiple { (g{sealed: true}, a) } else { (g, a) }
+  }
+}
+
+func consistent(g Flags) Bool { !g.multiple || g.started }
+func accounted(g Flags, a Bool) Bool { !a || g.started }
+func protectedPair(g Flags, a Bool, b Bool) Bool { !g.sealed || !a || !b }
+func twoCounted(g Flags, a Bool, b Bool) Bool { !a || !b || g.multiple }

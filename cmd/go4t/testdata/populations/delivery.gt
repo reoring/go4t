@@ -1,0 +1,27 @@
+package delivery
+
+//go4t:population Delivery
+//go4t:shared Shared
+//go4t:participant Receiver
+//go4t:transition step
+//go4t:local safe
+
+type Shared = Unshared
+type Receiver = {closed: Bool, pending: Bool, invalidated: Bool, visible: Bool}
+type Event = Send | Fence | Arrive | Reopen deriving Debug
+
+func initialShared() Shared { Unshared }
+func initialWorker() Receiver { Receiver(false, false, false, false) }
+
+func step(g Shared, a Receiver, e Event) (Shared, Receiver) {
+  let next = match e {
+    Send => if a.closed { a } else { a{pending: true, invalidated: false} }
+    Fence => a{closed: true, invalidated: a.pending, visible: false}
+    Arrive => if a.pending { a{pending: false, invalidated: false, visible: !a.invalidated} } else { a }
+    Reopen => if a.pending { a } else { a{closed: false} }
+  }
+  (g, next)
+}
+
+func safe(_g Shared, a Receiver) Bool { !a.closed || !a.visible }
+func fenced(_g Shared, a Receiver) Bool { !a.closed || !a.pending || a.invalidated }

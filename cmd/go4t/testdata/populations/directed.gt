@@ -1,0 +1,29 @@
+package directed
+
+//go4t:population Directed
+//go4t:shared Gate
+//go4t:participant Role
+//go4t:transition step
+//go4t:pair edge
+
+type Gate = Fresh | Sealed | Open deriving Debug
+type Role = Idle | Source | Sink deriving Debug
+type Event = Produce | Consume | Seal deriving Debug
+
+func initialShared() Gate { Fresh }
+func initialWorker() Role { Idle }
+func activate(g Gate) Gate { match g { Fresh => Sealed; Sealed | Open => Open } }
+func seal(g Gate) Gate { match g { Fresh | Sealed => Sealed; Open => Open } }
+func step(g Gate, a Role, e Event) (Gate, Role) {
+  match a {
+    Idle => match e { Produce => (activate(g), Source); Consume => (activate(g), Sink); Seal => (seal(g), Idle) }
+    Source | Sink => (g, a)
+  }
+}
+func edge(g Gate, a Role, b Role) Bool {
+  match g {
+    Fresh => match a { Idle => true; Source | Sink => false }
+    Sealed => match a { Source => match b { Sink => false; Idle | Source => true }; Idle | Sink => true }
+    Open => true
+  }
+}
