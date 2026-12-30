@@ -1,0 +1,28 @@
+package allocation
+
+type State = {
+  available: Int,
+  allocated: Int,
+  capacity: Int,
+  noise: Int,
+  reserved: Int,
+  initialized: Bool,
+  recovering: Bool,
+  toggle: Bool
+}
+
+type Event = Boot | Fault | Resume | Take | Grow | Tick | Reserve
+
+func initial() State { State(0, 0, 7, 0, 0, false, false, false) }
+
+func step(s State, e Event) State {
+  match e {
+    Boot => if s.initialized { s } else { State(7, 0, 7, 0, 0, true, false, false) }
+    Fault => if s.initialized { State(0, 0, 7, 0, 0, true, true, false) } else { s }
+    Resume => if s.recovering { State(7, 0, 7, 0, 0, true, false, false) } else { s }
+    Take => s{available: s.available - 1, allocated: s.allocated + 1, toggle: !s.toggle}
+    Grow => s{available: s.available + 1, capacity: s.capacity + 1, toggle: !s.toggle}
+    Tick => s{noise: s.noise + 1, toggle: !s.toggle}
+    Reserve => s{available: s.available - 1, reserved: s.reserved + 1, toggle: !s.toggle}
+  }
+}

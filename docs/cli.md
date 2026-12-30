@@ -16,6 +16,7 @@
 | `go4t explore FILE.gt\|DIR --conformance NAME --emit-traces NEW_DIR` | [Generate a transition cover](#compare-model-traces-with-go) for a Go test adapter. |
 | `go4t prove FILE.gt\|DIR [--composition NAME] [--invariant NAME] [--strengthen auto] [--emit-proof NEW_DIR]` | [Prove inductive safety](#prove-inductive-safety) and emit ordinary, independently checkable laws. |
 | `go4t prove MODEL --engine cegar` | [Find a safety proof](#find-a-safety-proof-without-enumerating-detail-states) by refining a predicate abstraction. |
+| `go4t discover MODEL` | [Find and check mathematical laws](#discover-laws-of-a-transition-system) without a target predicate. |
 | `go4t freshness POLICY.gt [--go DIR --func NAME]` | Check whether an observed fact still holds after interfering calls. |
 | `go4t build [--full-types] [-o FILE] FILE.gt\|DIR...` | Build an executable; retain generated Go sources beside the input. |
 | `go4t build [--full-types] --emit-go DIR [--package NAME] FILE.gt\|DIR...` | Emit Go sources only; package defaults to `main`. Other package names produce typed exports (§8.7). |
@@ -318,6 +319,64 @@ The diagnostic budgets are `--pairs 1000000` across selection rounds,
 excluding compilation. At most 256 helpers are considered. `BOUNDED` and
 `UNSUPPORTED` do not establish safety. The [proof contract](adr/0047-inductive-invariant-verification.md)
 covers neither eventual progress nor arbitrarily many participants.
+
+### Discover laws of a transition system
+
+The [request counter](../examples/discovery/requests.gt) supplies only `initial`
+and `step`. No `safe`, expected equation or external solver is needed.
+
+```sh
+model=examples/discovery/requests.gt
+out=$(mktemp -d)
+go4t discover "$model" --family conservation --emit-proof "$out/proof" --emit-discovery "$out/search" > "$out/report.json"
+go4t check "$out/proof"
+go4t discover "$model" --check "$out/proof"
+go4t discover "$model" --baseline "$out/proof"
+```
+
+`findings[].formula` explains `issued == pending + completed + cancelled`.
+The arithmetic is wrapping signed Int; this proves neither sufficient inventory
+nor absence of overflow. `check` checks ordinary laws. `discover --check` also
+binds the supplied proof to the chosen source, tool, permissions and exact
+claims, without running discovery. Keep the proof directory unchanged. Both
+output directories must be new and separate. Search diagnostics are optional,
+not evidence. A run with no proven laws emits no proof package.
+
+The input profile is the isolated flat package used by `prove --engine cegar`
+below, minus its target. Include at least one Int field. `--allowed NAME`
+restricts transitions, not initial states. `--family all` is the default:
+
+- `conservation` checks an initial level and all-state preservation.
+- `affine` tests level invariance under copies, offsets and resets.
+- `guarded` searches conjunctions of Bool and enum literals. Check entry
+  and preservation separately; require a reachable active witness in
+  generated Go. See the [recovery model](../cmd/go4t/testdata/discovery/allocation/model.gt).
+- `modular` searches conserved multiples of single changing counters.
+- `balance` checks signed per-event changes, not a constant level.
+  Balance and modular searches require constant increments. With
+  `--find-exceptions`, a replayed exception is a hypothesis, not a bug.
+
+`--baseline DIR` checks old evidence, then transports each fixed law, including
+its original level, by field and event name. Reordering is allowed; renames,
+changed domains or permissions can be `INCOMPARABLE`. `LOST` requires a
+replayed first violating prefix (`[]` at entry). A newly proved law is `NEW`
+only with a violation on the old model. A discovery miss is not a loss.
+`--suggest-repairs` with a baseline proposes single ±1 edits to constant
+increments. It never edits code or decides which repair is intended.
+
+For CI, **review** the report's `selection` object and commit it separately as
+JSON. Keep the complete ordered schema, including enum ordinals; terms refer
+to zero-based field positions. Preserve signed 64-bit integers exactly. Use
+`go4t discover MODEL --require accepted-laws.json`. An empty selection fails.
+Do not regenerate the requirements from the version being checked.
+
+Exit zero means a completed search (`DISCOVERED` or `NO_LAWS_FOUND`), a
+successful `--check`/`--require` (`PROVED`), or `PRESERVED` for the baseline.
+Search is incomplete. `UNKNOWN`, `BOUNDED` and `UNSUPPORTED` are not proofs.
+Defaults: `--candidate-limit 4096 --proof-limit 256 --guard-limit 256
+--max-terms 6 --coefficient-bound 3 --replay-steps 100000 --timeout 30s`.
+Term and coefficient limits bound enumeration, not exact elimination.
+Evidence is independent of the diagnostic samples, rankings and search costs.
 
 ### Find a safety proof without enumerating detail states
 

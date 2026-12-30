@@ -47,6 +47,8 @@ func runVerification(command string, args []string) error {
 		return runAbstract(flags, args)
 	case "prove":
 		return runProve(flags, args)
+	case "discover":
+		return runDiscover(flags, args)
 	default:
 		return errors.New(usage)
 	}

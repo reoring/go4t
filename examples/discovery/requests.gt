@@ -1,0 +1,17 @@
+package requests
+
+// Count events, not real resources: negative counts and wrapping are possible.
+type State = {issued: Int, pending: Int, completed: Int, cancelled: Int}
+
+type Event = Issue | Complete | Cancel | Retry
+
+func initial() State { State(0, 0, 0, 0) }
+
+func step(s State, e Event) State {
+  match e {
+    Issue => s{issued: s.issued + 1, pending: s.pending + 1}
+    Complete => s{pending: s.pending - 1, completed: s.completed + 1}
+    Cancel => s{pending: s.pending - 1, cancelled: s.cancelled + 1}
+    Retry => s
+  }
+}

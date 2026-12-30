@@ -20,6 +20,7 @@
 | `go4t explore FILE.gt\|DIR --conformance NAME --emit-traces NEW_DIR` | [モデルと Go 実装を比較](#モデルと-go-実装を比較する)するためのトレースを生成。 |
 | `go4t prove FILE.gt\|DIR [--composition NAME] [--invariant NAME] [--strengthen auto] [--emit-proof NEW_DIR]` | [帰納法で安全性を証明](#帰納法で安全性を証明する)し、通常の `check` で再検査できる法則を出力。 |
 | `go4t prove MODEL --engine cegar` | [詳細状態を列挙せずに安全性の証明を探す](#詳細状態を列挙せずに安全性の証明を探す)。 |
+| `go4t discover MODEL` | 安全条件を指定せずに[状態遷移から法則を発見する](#状態遷移から法則を発見する)。 |
 | `go4t freshness POLICY.gt [--go DIR --func NAME]` | 観測から使用までに別の呼び出しを挟んでも、判断の根拠が成立するかを検査。 |
 | `go4t build [--full-types] [-o FILE] FILE.gt\|DIR...` | 実行ファイルをビルドし、生成した Go ソースを入力の隣に残す。 |
 | `go4t build [--full-types] --emit-go DIR [--package NAME] FILE.gt\|DIR...` | Go ソースのみ出力。パッケージ名の既定値は `main`。別名を指定すると型付き export を生成(§8.7)。 |
@@ -232,6 +233,58 @@ go4t prove "$models/delivery.gt" --composition Delivery --strengthen auto
 `--candidate` は共通の候補を指定します。どちらも検査するイベントは減らしません。
 `--composition` がなければ通常の帰納証明です。常に拒否する実装と区別するため、
 成功経路は `go4t test` で別に確認してください。
+
+### 状態遷移から法則を発見する
+
+[要求の件数を数える例](../examples/discovery/requests.gt) には `initial` と `step`
+しかありません。`safe` や等式の指定、外部ソルバーは不要です。
+
+```sh
+model=examples/discovery/requests.gt
+out=$(mktemp -d)
+go4t discover "$model" --family conservation --emit-proof "$out/proof" --emit-discovery "$out/search" > "$out/report.json"
+go4t check "$out/proof"
+go4t discover "$model" --check "$out/proof"
+go4t discover "$model" --baseline "$out/proof"
+```
+
+`findings[].formula` に `issued == pending + completed + cancelled` と表示されます。
+`Int` は64ビットで折り返すため、等式が成立しても非負性やオーバーフローしないことは
+保証しません。通常の `check` は証明を、`discover --check` はさらに元のソース、
+ツール、許可条件、命題との一致を探索なしで検査します。出力先には別々の新規
+ディレクトリを指定します。探索記録は証拠ではなく、再検査にも不要です。
+証明した法則がない場合、証明ディレクトリは作りません。
+
+入力は下記の CEGAR と同じ単独パッケージから検査対象の述語を除いたものです。
+`Int` フィールドが一つ以上必要です。`--allowed NAME` は遷移を制限します。
+`--family` は既定の `all` または次を指定します。
+
+- `conservation`：初期値と任意の状態での保存性。
+- `affine`：コピー、定数加算、リセットなどで維持される等式。
+- `guarded`：Bool・列挙値による条件と等式。[復旧の例](../cmd/go4t/testdata/discovery/allocation/model.gt)
+  のように進入時と条件内を別々に検査し、条件を満たす実行を生成Goで確認します。
+- `modular`：単独のカウンターで保存される合同関係。
+- `balance`：イベントごとの増減。`modular` と `balance` は定数加算が対象です。
+  `--find-exceptions` で見つかる例外は仮説であり、不具合の判定ではありません。
+
+`--baseline DIR` は旧証明を再検査し、旧版の初期値と命題を固定して新版で検査します。
+フィールドやイベントの順序変更には名前で対応します。改名や許可条件の変更など、
+対応できないものは `INCOMPARABLE` です。`LOST` は到達可能な違反を再生した場合だけで、
+初期状態での違反は `[]` です。逆向きの違反と新版の証明がそろえば `NEW` です。
+`--suggest-repairs` を併用すると定数増分への ±1 の修正候補を表示します。
+正しい仕様を選んだり、ソースを書き換えたりはしません。
+
+CI では、結果の `selection` を人がレビューして別の JSON として固定し、
+`go4t discover MODEL --require accepted-laws.json` で検査します。フィールド番号は
+0 始まりです。スキーマの順序と符号付き64ビット整数の精度を保ってください。
+空の指定はエラーです。検査対象の版から毎回要件を生成し直さないでください。
+
+通常探索は `DISCOVERED` または `NO_LAWS_FOUND`、`--check` と `--require` は
+`PROVED`、`--baseline` は `PRESERVED` で終了コード 0 です。探索は不完全です。
+未発見は反例ではなく、`UNKNOWN`・`BOUNDED`・`UNSUPPORTED` は証明ではありません。
+既定値は `--candidate-limit 4096 --proof-limit 256 --guard-limit 256 --max-terms 6
+--coefficient-bound 3 --replay-steps 100000 --timeout 30s` です。項数と係数の制限は
+列挙にのみ適用し、厳密な消去法で得た候補には適用しません。
 
 ### 詳細状態を列挙せずに安全性の証明を探す
 
