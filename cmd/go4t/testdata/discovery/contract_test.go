@@ -23,6 +23,19 @@ type model struct {
 	deltas []vector // deltas[event][field]; every event is enabled
 }
 
+func (m model) rectangular() bool {
+	n := len(m.fields)
+	if n == 0 || len(m.start) != n || len(m.events) == 0 || len(m.deltas) != len(m.events) {
+		return false
+	}
+	for _, d := range m.deltas {
+		if len(d) != n {
+			return false
+		}
+	}
+	return true
+}
+
 func requests(broken bool) model {
 	m := model{
 		[]string{"issued", "pending", "completed", "cancelled"}, vector{0, 0, 0, 0},
@@ -44,6 +57,37 @@ func dot(a, b vector) int64 {
 		result += x * b[i]
 	}
 	return result
+}
+
+// directions visits each nonzero bounded coefficient vector once up to
+// sign. Never divide by common factors: even factors are not units. The
+// visitor borrows c until it returns; returning false stops the search.
+func directions(n int, bound int64, visit func(c vector, width int) bool) {
+	c := make(vector, n)
+	var walk func(int, int) bool
+	walk = func(i, width int) bool {
+		if i == n {
+			return width == 0 || visit(c, width)
+		}
+		c[i] = 0
+		if !walk(i+1, width) {
+			return false
+		}
+		for x := int64(1); x <= bound; x++ {
+			c[i] = x
+			if !walk(i+1, width+1) {
+				return false
+			}
+			if width > 0 {
+				c[i] = -x
+				if !walk(i+1, width+1) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	walk(0, 0)
 }
 
 func literal(x int64) string {
