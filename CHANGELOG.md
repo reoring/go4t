@@ -6,6 +6,22 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-30
+
+### Added
+
+- [`go4t abstract`](docs/cli.md#build-a-checked-quotient) builds a minimal
+  deterministic model for selected invariants, observations, ordered effects
+  and progress properties. `--check` independently verifies correspondence
+  and the distinguishing tests against the original model.
+- `--predicates auto` explains which fields matter. `--check-safety` reports
+  safety violations separately from a successful abstraction.
+- `explore --progress NAME --using-abstraction DIR` checks progress on a
+  verified quotient and restores counterexamples on the detailed model.
+- `replay.GenerateCommands` and `replay.ConformCommands` cover commands a
+  stateful Go fixture can execute and report directly observed transitions
+  separately from those traversed inside a command.
+
 ## [0.11.0] - 2026-12-30
 
 ### Added
@@ -307,7 +323,8 @@ First tagged release: the language, standard library, `go:` imports,
 `--emit-go`, equational laws, LSP server and self-hosted compiler as described
 in `SPEC.md` at that tag.
 
-[Unreleased]: https://github.com/reoring/go4t/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/reoring/go4t/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/reoring/go4t/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/reoring/go4t/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/reoring/go4t/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/reoring/go4t/compare/v0.8.0...v0.9.0

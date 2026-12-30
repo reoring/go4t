@@ -34,7 +34,7 @@ law unconfirmed(r Bool, v Bool) { canPublish(r, v, false) == false }
 law publishWhenReady() { canPublish(true, false, true) == true }
 ```
 
-From a checkout of `v0.11.0` with Go 1.22 or newer:
+From a checkout of `v0.12.0` with Go 1.22 or newer:
 
 ```sh
 go build -o ./go4t ./cmd/go4t
@@ -84,7 +84,7 @@ and still produce the wrong replacement for your application.
 `go4t synth --against` compares the generated function with the original
 on the inputs you specify. It keeps private Go types, adds no go4t runtime
 dependency and leaves your source untouched. [Try the one-line mistake](docs/law-first.md#catch-a-wrong-law)
-or [see the v0.11.0 release notes](https://github.com/reoring/go4t/releases/tag/v0.11.0).
+or [see the v0.12.0 release notes](https://github.com/reoring/go4t/releases/tag/v0.12.0).
 
 [Verification contracts](docs/cli.md#verification-contracts) check what the
 Go inputs preserve, report external assumptions separately, and let you
@@ -146,6 +146,23 @@ The first command deliberately exits 1 with `COUNTEREXAMPLE`. Suggestions
 do not change the verdict. The second returns `EXHAUSTIVE` under the
 declared assumptions, not a guarantee about a real provider.
 [Replay the loop and check external evidence](docs/cli.md#check-eventual-completion).
+
+## Which states can cleanup tell apart?
+
+The Finalizer has 748 reachable states. Only 32 are distinguishable under
+the `Cleanup` progress contract. Build a smaller model, check its certificate
+against the original, then use it to check progress:
+
+```sh
+out=$(mktemp -d)
+go4t abstract controller/finalizer/model --preserve-progress Cleanup --emit-model "$out/review"
+go4t abstract controller/finalizer/model --preserve-progress Cleanup --check "$out/review"
+go4t explore controller/finalizer/model --progress Cleanup --using-abstraction "$out/review" --fairness declared
+```
+
+The [checked quotient](docs/cli.md#build-a-checked-quotient) preserves the
+selected behavior, not every observation. Construction still enumerates
+the original model. An exact abstraction is not a safety verdict.
 
 ## Does the Go implementation follow the model?
 
@@ -252,7 +269,7 @@ See [Laws: scope and limits](docs/laws.md) for more examples and
 ## Use go4t in your own Go project
 
 ```sh
-go install github.com/reoring/go4t/cmd/go4t@v0.11.0
+go install github.com/reoring/go4t/cmd/go4t@v0.12.0
 ```
 
 Put the install directory on `PATH`. In your Go module, start with
@@ -382,7 +399,7 @@ The [evaluation](docs/evaluation.md) includes a comparison with randomized Go te
 | [Editor setup](editors/README.md) and [agent skill](skills/go4t-dev/SKILL.md) | VS Code, LSP and coding agent instructions. |
 | [Architecture decisions](docs/adr/README.md) and [design history](docs/history/DESIGN.md) | Why the language works the way it does. |
 
-**Version:** These examples target [v0.11.0](https://github.com/reoring/go4t/tree/v0.11.0).
+**Version:** These examples target [v0.12.0](https://github.com/reoring/go4t/tree/v0.12.0).
 Pin the compiler and examples to the same version. Syntax and Go interop can change before 1.0.
 See [known limitations](SPEC.md#9-known-limitations).
 

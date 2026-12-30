@@ -19,7 +19,7 @@ the compiler from asking about it.
 ## Find a gap, then a contradiction
 
 Use the [README's `rules.gt`](../README.md#start-with-the-laws) with all four
-laws intact. Run from the root of a `v0.11.0` checkout. The first
+laws intact. Run from the root of a `v0.12.0` checkout. The first
 part needs Go 1.22 or later. Keep deliberately broken inputs in a scratch
 directory so you can compare diagnostics without changing the original.
 
