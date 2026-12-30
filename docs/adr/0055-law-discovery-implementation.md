@@ -1,7 +1,7 @@
 # ADR 0055: Discover and check laws of a transition system
 
-Implementation of [0054](0054-mathematical-law-discovery.md). Source design:
-Amethyst appthrust `30-Engineering/Engineering/testing/go4t-v0.14.0-mathematical-law-discovery-design.md`, event 127556.
+Status: Accepted for v0.14.0. Extends the [transition-table experiments](0054-mathematical-law-discovery.md)
+to typed source models without a supplied safety predicate.
 
 ## Decision and boundaries
 
@@ -29,6 +29,16 @@ is not a concrete counterexample. Only the first bad prefix replayed on
 emitted Go can establish a reachable loss, including [] at entry. Do not
 publish raw states. Non-vacuity requires a replayed active witness. Budgets
 and cancellation are cumulative; cutoffs never count as exhaustive or lost.
+
+## Consequences
+
+On the [request model](../../examples/discovery/requests.gt), ranking by
+term count and coefficient weight within each set of affected events reduced
+43 claims to four, and proof attempts from 86 to eight. This is a preference,
+not a proof that discarded observations are equivalent. The reservation
+model yielded `pending => current == request - 1`, even without a revocation
+guard. The ordinary proofs from these models, guarded allocation, an affine
+reset and a parity counter all checked on v0.13.1 without a solver.
 
 ## Worker contracts
 

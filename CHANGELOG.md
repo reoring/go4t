@@ -6,6 +6,20 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-30
+
+### Added
+
+- [`go4t discover`](docs/cli.md#discover-laws-of-a-transition-system)
+  finds conservation, affine, conditional, modular and event balance laws
+  directly from `initial` and `step`. No target predicate or solver is needed.
+- `--emit-proof` writes ordinary checkable laws. `discover --check` also
+  binds them to the model, tool and permissions. `--require` checks a
+  separately reviewed selection of laws.
+- `--baseline` compares fixed claims across revisions. A reported loss
+  includes a replayed violating prefix. `--find-exceptions` and
+  `--suggest-repairs` offer explanations, not automatic changes.
+
 ## [0.13.1] - 2026-12-30
 
 ### Added
@@ -350,7 +364,8 @@ First tagged release: the language, standard library, `go:` imports,
 `--emit-go`, equational laws, LSP server and self-hosted compiler as described
 in `SPEC.md` at that tag.
 
-[Unreleased]: https://github.com/reoring/go4t/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/reoring/go4t/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/reoring/go4t/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/reoring/go4t/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/reoring/go4t/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/reoring/go4t/compare/v0.11.0...v0.12.0

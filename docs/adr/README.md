@@ -62,6 +62,8 @@ ADRs written in Japanese carry an English summary.
 | [0051](0051-trace-conformance.md) | Compare model and implementation histories, required observations and effects | Accepted |
 | [0052](0052-checked-behavioral-abstraction.md) | Check a behavioral quotient and explain its distinctions | Accepted |
 | [0053](0053-symbolic-abstraction-and-cegar.md) | Search for a safety proof without enumerating detail states | Accepted |
+| [0054](0054-mathematical-law-discovery.md) | Test discovery, concrete loss witnesses and candidate repairs on transition tables | Experiment |
+| [0055](0055-law-discovery-implementation.md) | Discover and independently check laws from typed transitions | Accepted |
 
 The [standard-library law reach report](../laws-std-reach.md) is a generated
 snapshot maintained by `laws/taint_reach_test.go`, not a decision record.

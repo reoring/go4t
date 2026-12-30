@@ -1713,6 +1713,7 @@ go4t controller FILE.gt -o DIR
 go4t verify --against GO_PACKAGE [--func NAME] [--candidate NAME] [--engine finite|smt] [--ints LOW:HIGH] [--string VALUE]... [--limit N] [--timeout DURATION] FILE.gt|DIR
 go4t explore FILE.gt|DIR [--invariant NAME] [--states N] [--depth N] [--timeout DURATION] [--replay REPORT] [--save-test NEW_test.go]
 go4t prove FILE.gt|DIR [--invariant NAME] [--candidate NAME]... [--strengthen auto] [--pairs N] [--states N] [--timeout DURATION] [--emit-proof NEW_DIR]
+go4t discover FILE.gt|DIR [--family NAME] [--allowed NAME] [--emit-proof NEW_DIR | --check DIR | --baseline DIR | --require FILE] [--emit-discovery NEW_DIR]
 go4t freshness POLICY.gt [--go GO_PACKAGE --func NAME [--against OLD_PACKAGE]] [--timeout DURATION] [--replay REPORT]
 go4t bind IMPORT [FILE.gt|DIR...] [-o FILE.gt|DIR] [--prefix STR] [--shim DIR]
 go4t fmt [-w|-d|-l] FILE...|DIR
@@ -1892,6 +1893,23 @@ go4t lsp
     the original, without repeating discovery. Optional `--emit-discovery
     NEW_DIR` records diagnostics, not proof. These claims imply no progress,
     fairness, concrete Go implementation or external service guarantee.
+- `discover` uses the isolated flat transition profile above, with at least
+  one Int field and no required target predicate. `--family` selects `all`
+  (default), `conservation`, `affine`, `guarded`, `modular` or `balance`.
+  All arithmetic wraps at 64 bits. Conservation and modular claims fix the
+  initial observation and prove preservation on allowed steps. Balance fixes
+  the initial level and a signed change per event. Affine and guarded claims
+  require induction at the stated level; a guarded claim also checks entry
+  and needs a concrete active witness for recommendation.
+  - A completed search exits zero (`DISCOVERED` or `NO_LAWS_FOUND`), not a
+    claim of completeness. Only proved laws enter the optional proof package.
+    `--check` binds and rechecks it without search. `--require` checks a
+    nonempty reviewed selection. Both require `PROVED` for exit zero.
+  - `--baseline` requires `PRESERVED` for exit zero. Original levels are
+    fixed, and field and event positions are matched by name. `LOST` needs
+    a replayed first violating prefix, possibly empty. Failure to discover
+    or prove a law is not a refutation. Exceptions and proposed repairs do
+    not alter source or establish intent. See [ADR 0055](docs/adr/0055-law-discovery-implementation.md).
 - `prove --composition NAME` opts into a single named partition in the same
   package ([ADR 0048](docs/adr/0048-compositional-verification.md)). The
   plan uses line comments in one file: `//go4t:composition NAME`, optional
