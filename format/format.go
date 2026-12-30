@@ -975,7 +975,7 @@ func (p *printer) pattern(pat ast.Pattern) {
 			break
 		}
 		p.text(a.Name)
-		if len(a.Args) > 0 {
+		if len(a.Args) > 0 || !parser.BareConstructorPattern(a.Name) {
 			p.text("(")
 			for i, x := range a.Args {
 				p.comma(i)

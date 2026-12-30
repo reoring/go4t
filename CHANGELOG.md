@@ -20,6 +20,11 @@ the grammar, standard library and Go ABI may change between minor versions.
 - `--backend hybrid` optionally uses Z3 for discovery, not for rechecking
   generated proofs. `--emit-discovery` records search diagnostics separately.
 
+### Fixed
+
+- `go4t fmt` keeps the parentheses in a pattern such as `a()` when
+  dropping them would turn a constructor into a variable.
+
 ## [0.12.0] - 2026-12-30
 
 ### Added

@@ -1261,7 +1261,7 @@ func (p *Parser) patternAlt() (pat ast.Pattern) {
 			p.expectP(")")
 			return c
 		}
-		if isUpper(t.Text) || strings.Contains(t.Text, ".") {
+		if BareConstructorPattern(t.Text) {
 			if p.acceptP("{") {
 				record := &ast.PRecord{Pos: t.Pos, Ctor: t.Text}
 				p.skipSemis()
@@ -1349,6 +1349,12 @@ func (p *Parser) listPattern() ast.Pattern {
 	root.Pos = pos
 	root.List = true
 	return root
+}
+
+// BareConstructorPattern reports whether a pattern name without parentheses
+// denotes a constructor rather than a variable.
+func BareConstructorPattern(name string) bool {
+	return isUpper(name) || strings.Contains(name, ".")
 }
 
 func isUpper(s string) bool {
