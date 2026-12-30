@@ -1,0 +1,113 @@
+package generation
+
+// Issue grants a new request. Revoke leaves it pending but unauthorized.
+// Stop at the first transmission: compare the two generations at delivery,
+// not after a later update. Equality is modulo 2^64, not an ABA guarantee.
+type State = {current: Int, request: Int, pending: Bool, revoked: Bool, sent: Bool}
+type Event = Issue | Revoke | Advance | Deliver
+
+func initial(g Int) State { State(g, 0, false, false, false) }
+
+func safe(s State) Bool { !s.sent || (!s.revoked && s.current == s.request) }
+
+func step(s State, e Event, faulty Bool) State {
+  if s.sent {
+    s
+  } else {
+    match e {
+      Issue => s{request: s.current, pending: true, revoked: false}
+      Revoke => s{revoked: true}
+      Advance => s{current: s.current + 1}
+      Deliver => s{pending: false, sent: s.pending && !s.revoked && (faulty || s.current == s.request)}
+    }
+  }
+}
+
+// Compressed histories from initial(0): Advance^g Issue Advance^n.
+// Interpret the bit patterns as unsigned repetition counts. The base and
+// successor equations below justify the expansion without running the loop.
+func waiting(g Int, n Int) State { State(g + n, g, true, false, false) }
+
+law beforeIssue(g Int, faulty Bool) {
+  step(initial(g), Advance, faulty) == initial(g + 1)
+}
+
+law copyGeneration(g Int, faulty Bool) {
+  step(initial(g), Issue, faulty) == waiting(g, 0)
+}
+
+law advanceGeneration(g Int, n Int, faulty Bool) {
+  step(waiting(g, n), Advance, faulty) == waiting(g, n + 1)
+}
+
+// Clear includes revoked requests. Only a new Issue can re-enable one.
+type Block = Clear | Open | Fresh | Stale | Delivered | Bad deriving Eq
+
+func start() Block { Clear }
+
+func safeBlock(b Block) Bool { b != Bad }
+
+func project(s State, refined Bool) Block {
+  if !safe(s) {
+    Bad
+  } else if s.sent {
+    Delivered
+  } else if s.pending && !s.revoked {
+    if !refined { Open } else if s.current == s.request { Fresh } else { Stale }
+  } else {
+    Clear
+  }
+}
+
+// A hand-written over-approximation, not the least relation. At Open the
+// guard and safety monitor independently forget equality. Refinement shares
+// that bit between them; it still need not predict equality after Advance.
+func may(a Block, e Event, b Block, refined Bool, faulty Bool) Bool {
+  if a == Delivered || a == Bad {
+    a == b
+  } else {
+    match e {
+      Issue => b == (if refined { Fresh } else { Open })
+      Revoke => b == Clear
+      Advance => if a == Fresh || a == Stale { b == Fresh || b == Stale } else { b == a }
+      Deliver => match a {
+        Open => b == Delivered || b == Bad || (!faulty && b == Clear)
+        Fresh => b == Delivered
+        Stale => b == (if faulty { Bad } else { Clear })
+        _ => b == Clear
+      }
+    }
+  }
+}
+
+law initialIncluded(g Int, refined Bool) {
+  project(initial(g), refined) == start()
+}
+
+// Split the two equality tests, not the Int operands.
+law stepIncluded(s State, e Event, refined Bool, faulty Bool) {
+  may(project(s, refined), e, project(step(s, e, faulty), refined), refined, faulty)
+} proof {
+  match s.sent {
+    true => match safe(s)
+    false => match s.pending {
+      true | false => match s.revoked {
+        true | false => match refined {
+          true | false => match s.current == s.request {
+            true | false => match e {
+              Issue | Revoke => refl
+              Advance => match s.current + 1 == s.request
+              Deliver => match faulty
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+law safetyReflected(s State, refined Bool) {
+  safe(s) || !safeBlock(project(s, refined))
+} proof {
+  match safe(s)
+}

@@ -1814,6 +1814,28 @@ go4t lsp
     action needs a matching event dependency for adoption. An untracked
     external environment is not assumed to supply the declared fairness.
     Do not combine progress with `--population`, `--invariant` or `--save-test`.
+- `abstract MODEL` builds the reachable deterministic quotient of the finite
+  model profile above ([ADR 0052](docs/adr/0052-checked-behavioral-abstraction.md)).
+  Use `--preserve-invariant NAME` (repeatable), `--preserve-conformance NAME`
+  and/or `--preserve-progress NAME`, or `--plan NAME` referring to a standalone
+  `//go4t:abstraction NAME` with corresponding `//go4t:preserve-*` directives.
+  Preserve every input's allowedness, including refused vs silent, selected
+  state labels (including each invariant truth value), ordered checkpoints,
+  exact declared cost ceilings, and selected trigger, goal, enabled and taken
+  information. No hiding or assumed fairness. `//go4t:predicate NAME` and
+  `//go4t:explain EVENT ATTEMPT REJECTION` request diagnostic fits only.
+  An unsafe state can correspond exactly; this is not a safety proof.
+  - `EXHAUSTIVE` requires closed exploration and independent correspondence
+    to the compiled original and a separating behavioral test DAG on all
+    reachable classes. Only observation equality, allowedness, allowed output
+    equality and guarded inverse images of earlier tests are admissible.
+    A bound or unsupported profile never licenses partial publication.
+  - `--emit-model NEW_DIR` publishes checked source, quotient, certificate,
+    explanations and evidence. `--check DIR` rechecks against the source.
+    `explore --progress NAME --using-abstraction DIR` explicitly opts into
+    an independently revalidated compatible quotient; lift abstract loops
+    to concrete closed walks and replay before reporting counterexamples.
+    Model acceptance never closes external assumptions or certifies Go.
 - `prove` checks inductive safety for an isolated single-package model
   ([ADR 0047](docs/adr/0047-inductive-invariant-verification.md)). `State`
   is a nonempty monomorphic record of named Bool fields, `Event` a nonempty

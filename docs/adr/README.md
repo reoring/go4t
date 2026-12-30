@@ -60,7 +60,7 @@ ADRs written in Japanese carry an English summary.
 | [0049](0049-parameterized-verification.md) | Separate fixed-size symmetry reduction from structural proofs over arbitrary populations | Accepted |
 | [0050](0050-temporal-verification.md) | Check finite response properties and synthesize sufficient fairness assumptions | Accepted |
 | [0051](0051-trace-conformance.md) | Compare model and implementation histories, required observations and effects | Accepted |
-| [0052](0052-checked-behavioral-abstraction.md) | Check a behavioral quotient and explain its distinctions | Experiment |
+| [0052](0052-checked-behavioral-abstraction.md) | Check a behavioral quotient and explain its distinctions | Accepted |
 
 The [standard-library law reach report](../laws-std-reach.md) is a generated
 snapshot maintained by `laws/taint_reach_test.go`, not a decision record.

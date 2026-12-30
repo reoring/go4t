@@ -1,6 +1,6 @@
 # ADR 0052: Check a behavioral quotient and explain its distinctions
 
-Status: Experiment, not a language or CLI change. Reference: v0.11.0 (5c76398).
+Status: Accepted for v0.12.0. Reference experiments: v0.11.0 (5c76398).
 
 ## Question and contract
 
@@ -101,3 +101,74 @@ inputs to a partition, candidate generator or checker.
   real failure replay. Require ordinary laws for start, transition inclusion
   and safety reflection and a falsified unsound transition rule. No claim
   to solve arbitrary integer relations or to synthesize the may table.
+
+## Measurements and decision
+
+On Go 1.27.5 the independent pair oracle, reachable correspondence and
+certificate checks agreed. A found 9 Worker classes (10 with Running-only
+Send); B found 7/8/9 Release classes and 2/3/4 Ready classes across the
+repair alphabet variants. C found 1/156/43/43/32/260/428 classes for safety,
+observation, effects, safety+effects, temporal, full and full+reply. D lifted
+73/73 counterexamples, extending 69 prefixes. E covered 371 product edges,
+329 quotient edges and 440 detail edges, 251 observed directly. F rejected
+39 controls. H composed Full in either order with 207 lifted nodes vs 197
+direct. I inferred armed from attempts: without it three rejections were
+mispredicted. J found one query slower with setup (20.69 vs 12.57 ms), 81
+with replay faster (87.28 vs 122.61 ms), no peak RSS saving. DAG JSON was
+larger for Temporal but smaller for Full. Use explicit opt-in and one DAG
+format. G and K checked safety overapproximations; equality alone did not
+determine future equality after increment. Neither CEGAR nor durable caches
+belong to this exact engine.
+
+## Implementation handoffs
+
+Use `verify/abstraction/model.go` and `diagnostics.go`. Zero-based BFS IDs,
+sparse rows sorted by event, no synthetic terminal outside temporal.Check.
+Keep slices immutable. All helpers receiving ctx must check cancellation.
+Wrap ErrLimit for cuts. All algorithms are independent of the lab. No
+internal imports in embedded engines. Contracts (ctx is context.Context,
+S comparable, m Model[S], g Graph, l Limits, p Plan, a Artifact):
+
+- A `graph.go`, `partition.go`: `discover(ctx,m,p,l) (Graph,[]S,error)`
+  and `refine(ctx,g) (Graph,[]int,error)`; own structural model validation.
+- B `validate.go`: `Validate(ctx,m,a,l) Validation` independent BFS, canonical
+  total map, fresh label/output comparison, then C's checkBasis. Deep-copy
+  into CheckedModel only on both successes. `(*CheckedModel).Artifact() Artifact`
+  returns a detached copy. No calls to discovery or refinement.
+- C `certificate.go`, `distinguish.go`: `basis(ctx,g,l) ([]Predicate,error)`,
+  `checkBasis(ctx,g,tests []Predicate,l) error` (g is Graph), and
+  `Distinguish(ctx,checked *CheckedModel,left,right int,l) Contrast`.
+  StateIs uses kind "state", OutputIs "output", others "allowed"/"pre".
+  Unused fields zero. Independent reevaluation; no private facts or class
+  ID comparisons in the DAG. A successful contrast is COUNTEREXAMPLE.
+- D `explain*.go`, `relevance*.go`: `explain(ctx,m,states []S,g,a,l)
+  (*Diagnostics,error)`; g is the detail graph. No-match or candidate cuts
+  never change the partition. Use the typed Facts/Predicate callbacks.
+- E `temporal*.go`, `lift*.go`: `CheckProgress(ctx,m,checked *CheckedModel,
+  opts temporal.Options,l) temporal.Result`. Remap and replay every witness
+  including suggestions on actual callbacks. Preserve the existing result
+  and progress replay format; Checked and Transitions refer to quotient.
+- F `replay/commands*.go` and tagged controller test: bounded product first,
+  use Build on product with projected labels and ordered marks; preserve
+  capability and checked edge provenance during preflight and execution.
+- G `internal/verification/abstraction_emit*.go`: `EmitAbstraction(ctx,a)
+  ([]byte,error)` generates canonical abstract.gt, checks and recompiles
+  trusted output, compares every class/input. Never compile loaded review
+  files. Source output optional; no raw concrete projection source by default.
+- H `verify/abstraction/compose*.go`: compose compatible checked components
+  with synchronized transitions, lifted component DAGs and fresh validation;
+  internal operation, no cross-run cache. Preserve component observation scopes.
+- I `internal/verification/abstraction_{plan,driver,run}*.go`, directive
+  reader in progress_plan.go: `Abstraction(ctx,req AbstractionRequest)
+  (AbstractionReport,error)` resolves the requested Plan from source, invokes
+  `abstraction.Run(ctx,m,request) Result` in the compiled driver and binds
+  source/tool/environment/plan/limits. Progress options are supplied resolved.
+  Keep `readModelDirectives` compatible with both previous callers.
+- Main owns `Build(ctx,m,p,l) Result`, `Run(ctx,m,req Request) Result`,
+  CLI, publication/strict pinning, progressEvidence and integration. A
+  supplied Check must be revalidated, not reconstructed by the explorer.
+  For loaded artifacts bind the independently requested Plan, not just its
+  name. Keep the observation schema typed. Diagnostic facts stay private
+  except for requested symbolic explanations. Default CLI ceilings: 100000
+  states, 2000000 edges, 30s, 20000000 certificate cells, 4096 predicate
+  candidates, 2000000 lifted steps; no partial model on failed validation.
