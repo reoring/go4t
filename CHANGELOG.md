@@ -6,6 +6,20 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-30
+
+### Added
+
+- [`go4t prove --engine cegar`](docs/cli.md#find-a-safety-proof-without-enumerating-detail-states)
+  discovers inductive safety proofs for flat models with Boolean fields,
+  wrapping integers and nullary enums, without enumerating all detail states.
+  Reported counterexamples replay on the original model.
+- `--emit-proof` produces ordinary checkable laws. `--check` also binds
+  the proof to the selected model, property and input restrictions.
+  `--require-simulation` adds a separate transition coverage check.
+- `--backend hybrid` optionally uses Z3 for discovery, not for rechecking
+  generated proofs. `--emit-discovery` records search diagnostics separately.
+
 ## [0.12.0] - 2026-12-30
 
 ### Added
@@ -323,7 +337,8 @@ First tagged release: the language, standard library, `go:` imports,
 `--emit-go`, equational laws, LSP server and self-hosted compiler as described
 in `SPEC.md` at that tag.
 
-[Unreleased]: https://github.com/reoring/go4t/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/reoring/go4t/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/reoring/go4t/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/reoring/go4t/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/reoring/go4t/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/reoring/go4t/compare/v0.9.0...v0.10.0
