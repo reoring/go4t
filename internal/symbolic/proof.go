@@ -142,6 +142,12 @@ func (c certificate) source(body ast.Expr) []byte {
 	return b.Bytes()
 }
 
+// TypeProof checks a separate declaration file against this model. Callers
+// must bind its claims and verify all laws before accepting the result.
+func (m *Model) TypeProof(ctx context.Context, source []byte) (*ast.File, *types.Program, error) {
+	return checkProofFile(ctx, m, source)
+}
+
 // Keep the original module list and its file backing arrays private. The
 // qualifier in types.Check copies syntax, leaving file unqualified for edits.
 func checkProofFile(ctx context.Context, m *Model, source []byte) (*ast.File, *types.Program, error) {

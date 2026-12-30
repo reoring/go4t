@@ -20,6 +20,19 @@ import (
 // not discovery choices. Keep the unqualified modules for independent checks;
 // only the private, resolved copy in Program is suitable for lowering.
 func load(ctx context.Context, req Request) (*Model, error) {
+	if req.Target == "" {
+		return nil, fmt.Errorf("%w: missing symbolic target", ErrUnsupported)
+	}
+	return loadModel(ctx, req)
+}
+
+// LoadTransitions checks the same isolated source profile without requiring
+// an invariant. No placeholder safety predicate participates in discovery.
+func LoadTransitions(ctx context.Context, files map[string][]byte, tool, allowed string) (*Model, error) {
+	return loadModel(ctx, Request{Files: files, Tool: tool, Allowed: allowed})
+}
+
+func loadModel(ctx context.Context, req Request) (*Model, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -180,7 +193,10 @@ func (l *lowerer) resolve(hints []string) (map[string]*types.FuncInfo, error) {
 		arity  int
 		result string
 	}
-	roles := []role{{"initial", 0, "State"}, {"step", 2, "State"}, {l.Target, 1, "Bool"}}
+	roles := []role{{"initial", 0, "State"}, {"step", 2, "State"}}
+	if l.Target != "" {
+		roles = append(roles, role{l.Target, 1, "Bool"})
+	}
 	if l.Allowed != "" {
 		roles = append(roles, role{l.Allowed, 2, "Bool"})
 	}

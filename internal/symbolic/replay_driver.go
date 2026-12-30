@@ -17,7 +17,7 @@ func replayExport(name string) bool { return token.IsIdentifier(name) && token.I
 // No discovered expression participates in initial, allowed, step or target.
 func replayDriver(m *Model, x codegen.ExportTable) (string, []int64, error) {
 	fn := x.Functions
-	if !replayExport(fn["initial"]) || !replayExport(fn["step"]) || !replayExport(fn[m.Target]) ||
+	if !replayExport(fn["initial"]) || !replayExport(fn["step"]) || m.Target != "" && !replayExport(fn[m.Target]) ||
 		m.Allowed != "" && !replayExport(fn[m.Allowed]) {
 		return "", nil, errReplaySchema
 	}
@@ -110,6 +110,10 @@ var events = [...]candidate.Event{`)
 			fmt.Fprintf(&values, "ordinal%s(s.%s),", f.Type, f.Name)
 		}
 	}
+	stop := ""
+	if m.Target != "" {
+		stop = fmt.Sprintf("if !candidate.%s(s) { status = '!' }", fn[m.Target])
+	}
 	guard := ""
 	if m.Allowed != "" {
 		guard = fmt.Sprintf("if !candidate.%s(s, events[e]) { status = '-' }", fn[m.Allowed])
@@ -122,13 +126,11 @@ var events = [...]candidate.Event{`)
  for i := 0; ; i++ {
   e := -1
   if i < len(word) { e = word[i] }
-  status := '!'
-  if candidate.%s(s) {
-   status = '='
-   if e >= 0 {
-    status = '+'
-    %s
-   }
+  status := '='
+  %s
+  if status == '=' && e >= 0 {
+   status = '+'
+   %s
   }
   frame := [...]int64{int64(i),int64(e),int64(status),%s}
   if binary.Write(out, binary.LittleEndian, frame[:]) != nil { os.Exit(1) }
@@ -137,6 +139,6 @@ var events = [...]candidate.Event{`)
  }
  if out.Flush() != nil { os.Exit(1) }
 }
-`, fn["initial"], fn[m.Target], guard, values.String(), fn["step"])
+`, fn["initial"], stop, guard, values.String(), fn["step"])
 	return b.String(), domains, nil
 }

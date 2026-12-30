@@ -69,11 +69,13 @@ func (l *lowerer) lower(functions map[string]*types.FuncInfo, hints []string) er
 		l.Initial = append(l.Initial, x.N)
 		state.fields[i] = l.field(i)
 	}
-	safe, err := root(l.Target, state)
-	if err != nil {
-		return err
+	if l.Target != "" {
+		safe, err := root(l.Target, state)
+		if err != nil {
+			return err
+		}
+		l.Safe = safe.scalar
 	}
-	l.Safe = safe.scalar
 	for _, name := range hints {
 		hint, err := root(name, state)
 		if err != nil {

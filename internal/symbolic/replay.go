@@ -31,6 +31,11 @@ type detailReplayer struct {
 	domains    []int64 // exclusive upper bounds; zero means any signed Int
 }
 
+// OpenReplay builds the original program once. Each word starts from initial.
+func (m *Model) OpenReplay(ctx context.Context) (Replayer, error) {
+	return newReplayer(ctx, m)
+}
+
 func newReplayer(ctx context.Context, m *Model) (result Replayer, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
