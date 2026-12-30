@@ -1,0 +1,27 @@
+package reservation
+
+// Issue reserves the next generation. An intervening Advance must cancel
+// the reservation. All arithmetic, including the increment at delivery, wraps.
+type State = {current: Int, request: Int, pending: Bool, revoked: Bool, sent: Bool}
+type Event = Issue | Advance | Revoke | Deliver
+
+func initial() State { State(0, 0, false, false, false) }
+
+func safe(s State) Bool { !s.sent || (!s.revoked && s.current == s.request) }
+
+func step(s State, e Event) State {
+  if s.sent {
+    s
+  } else {
+    match e {
+      Issue => s{request: s.current + 1, pending: true, revoked: false}
+      Advance => s{current: s.current + 1, pending: false}
+      Revoke => s{revoked: true}
+      Deliver => if s.pending && !s.revoked {
+        s{current: s.current + 1, pending: false, sent: true}
+      } else {
+        s
+      }
+    }
+  }
+}

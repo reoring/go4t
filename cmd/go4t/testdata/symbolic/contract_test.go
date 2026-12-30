@@ -56,7 +56,11 @@ func checkGT(t *testing.T, text string) (string, int) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, cli, "check", file).CombinedOutput()
+	cmd := exec.CommandContext(ctx, cli, "check", file)
+	// Solver-assisted discovery may use Z3, but these ordinary proofs must
+	// also work in an isolated environment without an executable on PATH.
+	cmd.Env = append(os.Environ(), "PATH="+filepath.Dir(file))
+	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return string(out), 0
 	}

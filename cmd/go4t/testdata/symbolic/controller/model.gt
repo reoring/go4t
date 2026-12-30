@@ -1,0 +1,72 @@
+package controller
+
+// One name, one durable outbox entry, one atomic receiver. The cache is
+// volatile; a sent request and a successful effect survive a worker crash.
+// Int tokens and explicit reuse are model inputs, not Kubernetes semantics.
+type Phase = Idle | Cached | Flying | Reply | Lost | Recovering | Done | Rejected deriving Eq
+type Event = Observe | Dispatch | Recreate | Advance | ReuseUID | Revoke | Arrive | Ack | LoseReply | Restart | Retry
+type Fault = Correct | MissingUID | MissingVersion deriving Eq
+
+type State = {
+  phase: Phase, uid: Int, version: Int, observedUID: Int, observedVersion: Int,
+  revoked: Bool, applied: Bool, replaced: Bool, edited: Bool
+}
+
+func initial() State { State(Idle, 0, 0, 0, 0, false, false, false, false) }
+
+// applied is a one-step pulse: check the tokens at the effect, not against
+// subsequent edits. Neither the fault switch nor the acceptance test is used.
+func safe(s State) Bool {
+  !s.applied || (!s.revoked && s.uid == s.observedUID && s.version == s.observedVersion)
+}
+
+// Independent ghost history since Observe. Never consulted by the receiver.
+func sameHistory(s State) Bool { !s.applied || (!s.replaced && !s.edited) }
+
+func sameUID(s State) Bool { s.uid == s.observedUID }
+func sameVersion(s State) Bool { s.version == s.observedVersion }
+
+func step(s State, e Event, f Fault) State {
+  let q = s{applied: false}
+  match e {
+    Observe if s.phase == Idle => q{phase: Cached, observedUID: s.uid, observedVersion: s.version, replaced: false, edited: false}
+    Dispatch if s.phase == Cached => q{phase: Flying}
+    // A replacement may have the very same version, at this same name.
+    Recreate => q{uid: s.uid + 1, replaced: true}
+    Advance => q{version: s.version + 1, edited: true}
+    ReuseUID => q{uid: 0, replaced: true}
+    Revoke => q{revoked: true}
+    Arrive if s.phase == Flying => if !s.revoked && (f == MissingUID || sameUID(s)) && (f == MissingVersion || sameVersion(s)) {
+      q{phase: Reply, applied: true}
+    } else {
+      q{phase: Rejected}
+    }
+    Ack if s.phase == Reply => q{phase: Done}
+    LoseReply if s.phase == Reply => q{phase: Lost}
+    Restart if s.phase == Cached => q{phase: Idle}
+    // Only startup recovery resubmits an unacknowledged operation. Retry
+    // uses the original outbox snapshot, not the latest object at the name.
+    Restart if s.phase == Lost => q{phase: Recovering}
+    Retry if s.phase == Recovering => q{phase: Flying}
+    _ => q
+  }
+}
+
+// Compress Observe Dispatch Advance^n for positive n. The first Advance
+// latches edited; the next equation remains valid at every wrapping Int.
+func dispatched() State { step(step(initial(), Observe, Correct), Dispatch, Correct) }
+
+func aged(n Int) State {
+  let s = dispatched()
+  s{version: n, edited: true}
+}
+
+law firstChange() { step(dispatched(), Advance, Correct) == aged(1) }
+
+law nextChange(n Int) { step(aged(n), Advance, Correct) == aged(n + 1) }
+
+func wrappedArrival() State { step(step(aged(-1), Advance, Correct), Arrive, Correct) }
+
+law versionABA() {
+  wrappedArrival().applied && safe(wrappedArrival()) && !sameHistory(wrappedArrival())
+}

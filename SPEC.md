@@ -1867,6 +1867,27 @@ go4t lsp
   publishes a fresh directory containing unchanged inputs, ordinary proof
   declarations and `evidence.json` matching stdout. There is no publication
   on inconclusive, unsupported, failed or stale input.
+- `prove --engine cegar` opts into symbolic safety proof synthesis
+  ([ADR 0053](docs/adr/0053-symbolic-abstraction-and-cegar.md)) for an
+  isolated pure model with a flat record of Bool, Int and nullary enums.
+  Use the same entry functions as `prove`. Optional `--allowed NAME` selects
+  a pure `(State, Event) Bool` input restriction. `--predicate NAME` supplies
+  a Boolean state distinction, never a premise. Do not combine with
+  `--strengthen`, `--candidate`, `--pairs`, `--composition` or `--population`.
+  Arithmetic wraps at 64 bits. Unsupported dependencies are not sampled.
+  - `--backend native` is the default. `hybrid` requires Z3 for discovery.
+    A solver answer is not a proof. An unresolved edge stays possible.
+    `PROVED` requires a checked region containing the initial state, preserved
+    by every allowed transition and implying the selected safety requirement.
+    Only concrete replay of the first violating prefix can establish a
+    `COUNTEREXAMPLE`. A cut is `BOUNDED`; a stuck search is `UNKNOWN`.
+  - `--require-simulation` additionally requires checked correspondence
+    and a safe closed abstract region. Failure of this gate cannot erase a
+    direct proof. `--emit-proof NEW_DIR` writes original files, ordinary
+    proofs and bound evidence on success; `--check DIR` revalidates against
+    the original, without repeating discovery. Optional `--emit-discovery
+    NEW_DIR` records diagnostics, not proof. These claims imply no progress,
+    fairness, concrete Go implementation or external service guarantee.
 - `prove --composition NAME` opts into a single named partition in the same
   package ([ADR 0048](docs/adr/0048-compositional-verification.md)). The
   plan uses line comments in one file: `//go4t:composition NAME`, optional

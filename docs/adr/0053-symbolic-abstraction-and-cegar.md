@@ -1,6 +1,6 @@
 # ADR 0053: Search for a safety proof without enumerating detail states
 
-Status: Experiment against v0.12.0 (`1066b50914`), not a new CLI or proof rule.
+Status: Accepted for v0.13.0. Experiments against v0.12.0 (`1066b50914`).
 
 ## Question
 
@@ -65,3 +65,87 @@ The parent compares the four producers, validates coverage on emitted
 controls including wraparound, replays failures, and passes the resulting
 healthy regions to D. Run `go test -count=1 -v ./cmd/go4t/testdata/symbolic`
 with Z3 on PATH. No production code depends on these experiments.
+
+## Non-inductive control
+
+The generation guard in [0052](0052-checked-behavioral-abstraction.md) already
+enforces safety at delivery. It cannot show why strengthening is needed.
+In `reservation/model.gt`, Issue records the next generation and Advance
+cancels the reservation. Deliver uses it without comparing generations.
+Check that safety alone fails induction, then pass C's derived comparison
+to D. Compare the exact reachable DNF with a shorter safe closed region:
+newly admitted states must also preserve the region on every event.
+Replay the missing-cancellation mutation, success, revocation and signed
+wraparound. Check the resulting original model and ordinary laws without
+a solver, separately from any solver-assisted discovery. A new predicate
+alone does not establish progress: test the old path and its projected
+states, not just its event names.
+
+## Decision after experiments
+
+The reservation experiment recovered `current + 1 == request` by substitution,
+generalized six cubes to seven and checked a four-literal region on the
+unmodified compiler. The 21-edge solver relation and 22-edge native relation
+yielded the same safety proof, even though ordinary containment for the
+tighter graph remained open. Choose Route B for `prove --engine cegar`.
+Never interpret a search result as a proof. A requested Route A is an
+additional gate; no simulation claim follows from a direct proof. Simulation
+only needs coverage on the closed reachable blocks, with unconstrained
+successors elsewhere. A disabled event is not a successful step.
+
+## Production contracts and ownership
+
+`internal/symbolic/contract.go` defines the compiler boundary; `v` below is
+`verify/symbolic`. All helpers are in internal/symbolic unless noted. `ctx`
+means context.Context, `m` *Model, `active` []Predicate, `w` *v.Work. Event
+indices are zero-based. Keep bit 0 = !target, first block = actual start.
+No production imports of fixture code, no solver-backed final proof or new
+trusted reduction. Honor cancellation, use cut(reason) or wrap v.ErrLimit
+for budget cuts. Everything else must fail closed. No bit mask for field
+indices: support at least 100 unrelated fields. Run focused go tests on
+both supported toolchains; cross-check against A–H and renamed controls.
+
+- A `load*.go`, `lower*.go`: `load(ctx, req Request) (*Model,error)`. Resolve
+  pure entry points; construct interned typed scalar DAGs from the original
+  functions per event. State update expressions always read incoming fields.
+- B `predicate*.go`, `substitute*.go`: `render(m,x *Expr,binder string) string`
+  (m is *Model), `simplify(m,x *Expr) *Expr`, `postExpr(m,x *Expr,event int)
+  *Expr` (substitute only), `candidates(ctx,m,active,path v.Trace,w)
+  ([]Predicate,error)`. Backward allowed preimages, source/hint atoms, frame
+  dependencies, stable order, no duplicate active predicates.
+- C `native*.go`: `nativePost(m,active,relational bool,w) v.Post`. Compute
+  guarded updates using the typed DAG; conservative if undecided. Preserve
+  equality atoms and branch correlations. Return disjunctions of cubes.
+- D in verify/symbolic `reach*.go`, `refine*.go`: `Explore(ctx,start uint64,
+  width,events int,post Post,w *Work) (Search,error)`, `Survives(ctx,old Trace,
+  oldWidth,newWidth int,start uint64,post Post,w *Work) (bool,error)`. Lazy
+  BFS, counts cumulative including trials, no truncation as closure. Use
+  all possible lifts of the previous block path. Parent controls iteration.
+- E `replay*.go`: `newReplayer(ctx,m) (Replayer,error)` emits and builds a
+  private original model once. Re-evaluate each submitted event word in a
+  fresh process, validating transport. No reflective simulation as evidence.
+- F in verify/symbolic `region*.go`: `Regions(ctx,g Graph,w *Work)
+  ([]Region,error)` deterministic CNF candidates from closed safe graph,
+  small first, include exact fallback. Plus `ClosedSafe(ctx,g Graph)
+  ([]uint64,error)` greatest safe subset of a supplied closed domain.
+- G in laws `symbolic_search*.go`: `SuggestSymbolicProof(ctx context.Context,
+  p *types.Program,name,prefix string) (ast.Tactic,int,*types.Error)`. Like
+  SuggestInductiveProof but split Bool expressions, enum constructors and
+  record fields, not Int values. No checker changes. Plan on private draft.
+- H `certificate*.go`, `proof*.go`: `certify(ctx,m,region string) Proof`,
+  `recheckProof(ctx,m,region string,source []byte) Proof`. Parent supplies
+  an expression on s including target; generate independent ordinary laws,
+  bind typed propositions, recheck exact proof source. Use G only in certify.
+- I `simulation*.go`, `eliminate*.go`: `simulate(ctx,m,predicates []string,
+  graph v.Graph,w) Simulation` (rendered on s; validate inputs and use actual
+  target, checked original events, closed graph). `exclude(ctx,m,active,
+  from uint64,event int,targets []uint64,w) (bool,error)` proves a whole set
+  of proposed cuts with a single ordinary law. Unproved cuts never count.
+  Recheck Simulation via the same fixed graph checker, not a search.
+- J `smt*.go`: `hybridPost(m,active,native v.Post,w) v.Post` use existing
+  verify/smt on remaining uncertain cells. Never eliminate on UNKNOWN;
+  reject inconsistent witnesses. Parent handles explicit missing solver.
+- Parent owns integration, refinement selection, confirmation, region
+  rendering, CLI and atomic artifact publication, independent recheck and
+  documentation. Only D charges abstract state/edge work, B candidate work,
+  J query work, I simulation/exclusion attempts, parent replay and Route B.
