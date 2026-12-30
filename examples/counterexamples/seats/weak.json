@@ -1,0 +1,6 @@
+{
+  "properties": ["nonNegative"],
+  "mutants": [
+    {"name":"reset-used", "from":"Retry => s", "to":"Retry => s{used: 1}", "expect":["nonNegative"]}
+  ]
+}

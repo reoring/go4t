@@ -34,7 +34,7 @@ law unconfirmed(r Bool, v Bool) { canPublish(r, v, false) == false }
 law publishWhenReady() { canPublish(true, false, true) == true }
 ```
 
-Go 1.22 以上で、`v0.14.0` をチェックアウトしたリポジトリのルートから実行します。
+Go 1.22 以上で、`v0.15.0` をチェックアウトしたリポジトリのルートから実行します。
 
 ```sh
 go build -o ./go4t ./cmd/go4t
@@ -82,7 +82,7 @@ invariant canPublish(o Seen)
 
 `go4t synth --against` は、指定した入力を元の Go 関数と生成した関数の両方に渡し、戻り値を比較します。
 非公開の型をそのまま使え、go4t ランタイムへの依存は増えません。元のソースも書き換えません。
-[法則を 1 行変えて不一致を試す](docs/law-first.ja.md#法則の間違いを見つける) · [v0.14.0 リリースノート](https://github.com/reoring/go4t/releases/tag/v0.14.0)
+[法則を 1 行変えて不一致を試す](docs/law-first.ja.md#法則の間違いを見つける) · [v0.15.0 リリースノート](https://github.com/reoring/go4t/releases/tag/v0.15.0)
 
 [検証契約](docs/cli.ja.md#検証契約)を使うと、Go の入力から必要な情報が抜け落ちていないかを検査し、
 外部の前提を証明結果と分けて扱えます。モデルで見つけた反例を Go の試験でも再生できます。
@@ -160,6 +160,19 @@ go4t check "$out/proof"
 参加者の状態は互いに異なっても構いませんが、実行中に人数は変わりません。
 [人数を固定した通常探索と対称性削減の比較](docs/cli.ja.md#同じ規則に従う任意個の参加者を検証する)とは、
 保証できる範囲が異なります。
+
+## 再試行で二重に請求したか
+
+[操作履歴](examples/counterexamples/reservation/double-charge.json)には応答を失った
+確定要求があります。その要求が反映された可能性を含めても、残高 80 を説明できる
+正しい実行順序はありません。次のコマンドは意図的に終了コード 1 になります。
+
+```sh
+dir=examples/counterexamples/reservation
+go4t linearize "$dir" --history "$dir/double-charge.json" --shrink prefix
+```
+
+[並行履歴の検査・反例の縮小・要求が見逃す変異の調べ方](docs/cli.ja.md#並行履歴を検査する)
 
 ## 回収処理はいつか完了するか
 
@@ -288,7 +301,7 @@ counterexample: ready = true, confirmed = true
 ## 自分の Go プロジェクトで使う
 
 ```sh
-go install github.com/reoring/go4t/cmd/go4t@v0.14.0
+go install github.com/reoring/go4t/cmd/go4t@v0.15.0
 ```
 
 インストール先を `PATH` に追加し、対象の Go モジュールで実行します。
@@ -412,7 +425,7 @@ API が正しい所有者一覧を返すか、実際にどの Pod を退避し�
 | [エディタ設定](editors/README.md)・[エージェント向け手順](skills/go4t-dev/SKILL.md) | VS Code、LSP、コーディングエージェントでの使い方。 |
 | [設計上の決定](docs/adr/README.md)・[設計履歴](docs/history/DESIGN.md) | 設計の背景と変更の経緯。 |
 
-**バージョン**：このページの例は [v0.14.0](https://github.com/reoring/go4t/tree/v0.14.0) が対象です。
+**バージョン**：このページの例は [v0.15.0](https://github.com/reoring/go4t/tree/v0.15.0) が対象です。
 コンパイラとサンプルは同じ版に固定してください。1.0 までは文法や Go との連携方法が変わることがあります。[既知の制限](SPEC.md#9-known-limitations)
 
 ## ライセンス

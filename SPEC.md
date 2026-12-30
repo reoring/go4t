@@ -1712,6 +1712,9 @@ go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] 
 go4t controller FILE.gt -o DIR
 go4t verify --against GO_PACKAGE [--func NAME] [--candidate NAME] [--engine finite|smt] [--ints LOW:HIGH] [--string VALUE]... [--limit N] [--timeout DURATION] FILE.gt|DIR
 go4t explore FILE.gt|DIR [--invariant NAME] [--states N] [--depth N] [--timeout DURATION] [--replay REPORT] [--save-test NEW_test.go]
+go4t linearize FILE.gt|DIR --history FILE [--shrink prefix] [--configs N] [--timeout DURATION] [--emit-evidence NEW_DIR]
+go4t shrink FILE.gt|DIR --witness FILE [--invariant NAME | --progress NAME] [--budget N] [--timeout DURATION] [--emit-witness NEW_DIR]
+go4t mutate FILE.gt --plan FILE [--states N] [--timeout DURATION] [--cover-budget N] [--suggest-laws] [--emit-report NEW_DIR]
 go4t prove FILE.gt|DIR [--invariant NAME] [--candidate NAME]... [--strengthen auto] [--pairs N] [--states N] [--timeout DURATION] [--emit-proof NEW_DIR]
 go4t discover FILE.gt|DIR [--family NAME] [--allowed NAME] [--emit-proof NEW_DIR | --check DIR | --baseline DIR | --require FILE] [--emit-discovery NEW_DIR]
 go4t freshness POLICY.gt [--go GO_PACKAGE --func NAME [--against OLD_PACKAGE]] [--timeout DURATION] [--replay REPORT]
@@ -1893,6 +1896,33 @@ go4t lsp
     the original, without repeating discovery. Optional `--emit-discovery
     NEW_DIR` records diagnostics, not proof. These claims imply no progress,
     fairness, concrete Go implementation or external service guarantee.
+- `linearize` compares a single recorded history with pure `initial() State`
+  and `apply(State, Operation) (State, Reply)` functions. `Operation` is
+  a nullary enumeration. Each positive call ID is unique. Distinct positive
+  boundary ordinals give one real-time order; client labels add no edges.
+  A response before an invocation forces that order. A pending call has
+  neither response nor output and may be omitted or take effect once after
+  invocation. Only `LINEARIZABLE` exits zero. An order witnesses one history,
+  not all schedules. Exhausted resources cannot establish nonlinearity.
+  `--shrink prefix` searches response boundaries, masking all later replies
+  rather than deleting writes from a recorded execution.
+- `shrink` replays an ordinary safety counterexample against the selected
+  model. `--progress NAME` instead requires a progress report for the same
+  subject, including original `--fairness`, `--states`, `--depth`, `--edges`
+  and timeout. Contracted evidence cannot be silently rebound. The reduction
+  budget counts the initial probe, candidates and confirmation. A successful
+  exit means a reproduced reduction, **not safety**. The resulting witness
+  is not necessarily globally shortest. A change of subject, protocol or
+  violation never qualifies as a reduction.
+- `mutate` runs a nonempty plan of isolated changes to the step function
+  against named safety predicates. Only a confirmed expected violation after
+  a passing baseline counts as `CAUGHT`. Compilation errors, inconclusive
+  checks, a different failure and failed baselines do not qualify. The cover
+  counts only known detections; minimality is relative to this matrix, never
+  logical equivalence. `--suggest-laws` diagnoses surviving changes without
+  changing their outcome. Only a baseline law checked against its source and
+  lost on a concrete variant trace can be suggested. It is not adopted.
+  [Examples and input contracts](docs/cli.md#check-recorded-calls).
 - `discover` uses the isolated flat transition profile above, with at least
   one Int field and no required target predicate. `--family` selects `all`
   (default), `conservation`, `affine`, `guarded`, `modular` or `balance`.

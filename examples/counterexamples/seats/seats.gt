@@ -1,0 +1,19 @@
+package seats
+
+// Swap the two blocks of seats. Retrying must not change the total.
+type State = {free: Int, used: Int}
+
+type Event = Swap | Retry
+
+func initial() State { State(7, 0) }
+
+func step(s State, e Event) State {
+  match e {
+    Swap => State(s.used, s.free)
+    Retry => s
+  }
+}
+
+func nonNegative(s State) Bool { s.free >= 0 && s.used >= 0 }
+
+func conserve(s State) Bool { s.free + s.used == 7 }

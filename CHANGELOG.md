@@ -6,6 +6,18 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-30
+
+### Added
+
+- `go4t linearize` checks a recorded history against a sequential specification.
+  `--shrink prefix` locates the earliest response that cannot be explained.
+- `go4t shrink` reduces safety traces and progress loops while preserving the
+  violation. Go callers can also reduce typed inputs and record call boundaries.
+- `go4t mutate` checks whether declared model changes produce the expected
+  violations. `--suggest-laws` looks for checked laws lost by surviving variants.
+  [Examples and limits](docs/cli.md#check-recorded-calls).
+
 ## [0.14.0] - 2026-12-30
 
 ### Added
@@ -364,7 +376,8 @@ First tagged release: the language, standard library, `go:` imports,
 `--emit-go`, equational laws, LSP server and self-hosted compiler as described
 in `SPEC.md` at that tag.
 
-[Unreleased]: https://github.com/reoring/go4t/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/reoring/go4t/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/reoring/go4t/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/reoring/go4t/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/reoring/go4t/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/reoring/go4t/compare/v0.12.0...v0.13.0

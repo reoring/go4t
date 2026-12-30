@@ -15,6 +15,9 @@
 | `go4t extract DIR --func NAME [-o FILE.gt]` | 対応する純粋 Go 関数を型検査済みのライブラリに変換。既存ファイルは上書きしない。 |
 | `go4t verify --against DIR FILE.gt\|DIR` | 元の Go と生成 Go の返り値を比較。既定は有限領域、`--engine smt` は Z3 で Bool と int64 を検証。 |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | `initial` から `step` を幅優先で探索し、違反に至る最短のイベント列を表示。 |
+| `go4t linearize MODEL --history FILE` | [並行履歴を検査する](#並行履歴を検査する)。 |
+| `go4t shrink MODEL --witness FILE` | [同じ違反を維持して反例を縮小する](#反例を縮小する)。 |
+| `go4t mutate FILE.gt --plan FILE` | [意図的な変更を要求が検出できるか調べる](#要求の検出力を調べる)。 |
 | `go4t abstract MODEL --preserve-progress NAME` | [保存する情報を指定して商モデルを作る](#保存する情報を指定して商モデルを作る)。 |
 | `go4t explore FILE.gt\|DIR --progress NAME` | [処理がいつか完了するか](#処理がいつか完了するかを調べる)を検査し、無限に繰り返せる反例を再生。 |
 | `go4t explore FILE.gt\|DIR --conformance NAME --emit-traces NEW_DIR` | [モデルと Go 実装を比較](#モデルと-go-実装を比較する)するためのトレースを生成。 |
@@ -355,6 +358,95 @@ go4t explore controller/finalizer/model --progress Cleanup --using-abstraction "
 
 詳細モデルの全探索は省略できません。単発の検査より、同じグラフで公平性を変えて繰り返し検査する
 場合に向いています。[上限と出力形式](cli.md#build-a-checked-quotient)・[ADR 0052](adr/0052-checked-behavioral-abstraction.md)。
+
+## 並行履歴を検査する
+
+[予約モデル](../examples/counterexamples/reservation/reservation.gt)では、確定の応答を失って
+別のクライアントが再試行しても、請求は一度だけです。
+
+```sh
+dir=examples/counterexamples/reservation
+go4t check "$dir"
+go4t linearize "$dir" --history "$dir/double-charge.json" --shrink prefix
+```
+
+2 番目は残高 80 を説明できず終了 1。最初に矛盾する応答はイベント 7 です。
+履歴のコピーで両方の残高を 90 にすると、合法な逐次順序が `order` に呼び出し ID で
+返ります。終了 0 はその履歴だけの判定です。法則の検査は `check` で別に行います。
+
+履歴は `{"id":3,"client":2,"invoke":4,"return":5,"input":"Commit","output":0}`
+のような呼び出しの JSON 配列です。ID は一意な正数、開始と応答には全クライアントで
+重複しない正の通し番号を使います。異なるホストの壁時計は使いません。
+応答が不明なら `return` と `output` を両方省略します。未反映でも、呼び出し後に一度
+だけ反映されてもよく、後続の読み取りより後の反映もありえます。明示的な拒否は
+応答として記録します。操作そのものが抜けたログは使えません。
+
+モデルには `initial() State` と `apply(State, Operation) (State, Reply)` が必要です。
+`State` は不変レコードか列挙型、`Operation` は引数なしの列挙型です。応答には
+`Int`、`Bool`、列挙子名、または `OK | Value(Int)` のような和型を使えます。
+和型は `{"tag":"OK"}`、`{"tag":"Value","value":90}` のように渡し、`null` は使いません。
+履歴は通常ファイルで 1 MiB まで、検査は 4,096 操作まで。既定は `--configs 100000`
+と `--timeout 30s`（コンパイルを除く）。先頭区間の探索が打ち切られたときは、
+元の違反と `prefix_outcome` を別に読みます。`--emit-evidence NEW_DIR` は判定が
+確定した場合だけ `evidence.json` を出力します。履歴はダイジェストのみ記録されるので、
+再現用に入力も保持してください。
+
+Go では `replay.Recorder[Op, Reply]` のゼロ値を共有し、`Invoke`、`Return`、`History` で記録します。
+参照先の値は変更しません。`verify/linear` の `Check`、`Replay`、`FirstBad` は順に
+履歴の検査、逐次順序の照合、最初の違反応答の特定に使います。探索上限は違反では
+ありません。記録済みの書き込みだけを消すと正常な読み取りまで違反に見えるため、
+操作を減らしたい場合は実装を初期化し、応答を取り直します。
+
+## 反例を縮小する
+
+```sh
+out=$(mktemp -d)
+model=cmd/go4t/testdata/contract/write.gt
+go4t explore "$model" --invariant safe > "$out/bad.json"
+go4t shrink "$model" --witness "$out/bad.json" --emit-witness "$out/reduced"
+go4t explore "$model" --replay "$out/reduced/witness.json"
+```
+
+最初と最後は違反を確認して終了 1。中央は同じ違反を再現でき、これ以上単一削除
+できないと確認して終了 0。安全という意味ではありません。幅優先探索で既に最短の
+反例なら長さは変わりません。契約のない通常のレポートを使い、選択したモデルで
+検査し直します。既定は `--invariant safe --budget 10000 --timeout 30s`。
+新規出力先の `evidence.json` は縮小結果、`witness.json` は再生用です。
+
+`explore --progress Cleanup` の反例には `shrink MODEL --progress Cleanup --witness FILE`
+を使い、元と同じモデル、ツール、公平性、グラフ上限を指定します。要求の未完了、
+具体状態のループ閉包、公平性を再確認します。`--emit-witness` で出力し、
+`explore --progress Cleanup --replay` で再生できます。
+
+Go では `verify/shrink` の `Sequence`、`Int64`、`Minimize` および `verify/temporal` の
+`Shrink` が使えます。既存の `replay.Shrink` も同じ判定を利用します。対象と検証条件を
+固定し、毎回初期化してから `verify.Assessment` を返してください。違反時には
+`FailureID` 全体を照合します。極小性は候補の範囲だけで、最短とは限りません。
+
+## 要求の検出力を調べる
+
+```sh
+dir=examples/counterexamples/seats
+go4t mutate "$dir/seats.gt" --plan "$dir/weak.json" --suggest-laws
+go4t mutate "$dir/seats.gt" --plan "$dir/strong.json"
+```
+
+[弱い計画](../examples/counterexamples/seats/weak.json)は非負条件しか調べないため、
+使用数を 1 に戻す変異を見逃し、`SURVIVED` で終了 1 になります。追加の診断では
+`Retry` によって合計が 7 から 8 に変わることを示します。この保存則を人が確認して
+[強い計画](../examples/counterexamples/seats/strong.json)で `conserve` を要求すると、
+同じ変異を `CAUGHT` と判定します。提案で元の結果を変えたり自動採用したりしません。
+
+信頼できる import のないモデル 1 ファイルを使います。各変異には `step` 内で一意の
+`from` と変更後の `to`、検出を期待する性質の名前 `expect` を指定します。全変異で
+期待された違反を検出する必要があります。`results`、性質×変異の `cells`、その検出を
+被覆する `cover` は別に読みます。最小性は指定した変異についてのみで、不明なセルが
+ある場合や `--cover-budget` 打ち切り時には確定しません。`--emit-report NEW_DIR` は
+`report.json` を保存します。
+
+Go では `verify/mutation` の `Evaluate` と `Coverage` を使います。正常版・変異版を
+別々に固定し、仕様、観測方法、範囲、上限を揃えます。`ConformanceResult.Assessment`
+は元の差異を保持します。コンパイルエラー、停止した証明、別の障害は検出成功になりません。
 
 ## モデルと Go 実装を比較する
 

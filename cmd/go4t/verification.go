@@ -49,6 +49,12 @@ func runVerification(command string, args []string) error {
 		return runProve(flags, args)
 	case "discover":
 		return runDiscover(flags, args)
+	case "linearize":
+		return runLinearize(flags, args)
+	case "shrink":
+		return runShrink(flags, args)
+	case "mutate":
+		return runMutate(flags, args)
 	default:
 		return errors.New(usage)
 	}

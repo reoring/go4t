@@ -521,6 +521,11 @@ func confProbe(t *testing.T, commands []string, states []conformance.State) conf
 	return conformance.Result{Outcome: conformance.Matched, Prefix: len(commands)}
 }
 
+type confBaseline struct {
+	states []conformance.State
+	result conformance.Result
+}
+
 func TestConformanceReconcile(t *testing.T) {
 	r := conformance.LoadFinalizer(t, "../..")
 	names := []string{"committed", "queued", "async", "uid", "rv"}
@@ -545,19 +550,20 @@ func TestConformanceReconcile(t *testing.T) {
 		event string
 	}
 	expanded := make(map[edge]bool)
-	model := make(map[string][]conformance.State, len(names))
+	baselines := make(map[string]confBaseline, len(names))
 	for i, name := range names {
-		model[name] = rows[i]
 		for j, event := range paths[i] {
 			expanded[edge{rows[i][j], event}] = true
 		}
-		if got := confProbe(t, confScenarios[name], rows[i]); got.Outcome != conformance.Matched {
-			t.Fatalf("%s: %+v", name, got)
+		got := confProbe(t, confScenarios[name], rows[i])
+		if got != (conformance.Result{Outcome: conformance.Matched, Prefix: len(confScenarios[name])}) {
+			t.Fatalf("%s baseline: %+v", name, got)
 		}
+		baselines[name] = confBaseline{rows[i], got}
 	}
 	t.Logf("TESTED: %d scenarios, %d grouped model events, %d commands (%d Reconcile), %d/%d checkpoints matched including reset",
 		len(names), events, commands, passes, commands+len(names), commands+len(names))
 	t.Logf("grouped plans traverse %d/%d distinct reference edges; not intermediate implementation observations", len(expanded), len(r.States)*len(r.Events))
 	file, pin := confGenerate(t, r)
-	confMutations(t, model, file, pin)
+	confMutations(t, baselines, file, pin)
 }

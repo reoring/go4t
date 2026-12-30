@@ -1,0 +1,7 @@
+[
+  {"id":1, "client":2, "invoke":1, "return":2, "input":"Reserve", "output":0},
+  {"id":2, "client":1, "invoke":3, "input":"Commit"},
+  {"id":3, "client":2, "invoke":4, "return":5, "input":"Commit", "output":0},
+  {"id":4, "client":2, "invoke":6, "return":7, "input":"Balance", "output":80},
+  {"id":5, "client":2, "invoke":8, "return":9, "input":"Balance", "output":80}
+]

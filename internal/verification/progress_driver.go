@@ -48,6 +48,10 @@ func runProgress(ctx context.Context, module *driver.Module, exports codegen.Exp
 // Resolve only exact source keys. A colliding wrapper can have an Fn suffix,
 // and neither its spelling nor an event identifier comes from replay JSON.
 func progressDriver(exports codegen.ExportTable, plan progressPlan) (string, error) {
+	return progressProgram(exports, plan, "", "temporal.Check(m, opts)")
+}
+
+func progressProgram(exports codegen.ExportTable, plan progressPlan, imports, result string) (string, error) {
 	exported := func(s string) bool { return token.IsIdentifier(s) && token.IsExported(s) }
 	fn := exports.Functions
 	for _, name := range []string{"initial", "step", plan.Trigger, plan.Goal} {
@@ -66,6 +70,7 @@ import (
  "os"
  candidate "go4trun/candidate"
  "github.com/reoring/go4t/verify/temporal"
+` + imports + `
 )
 func main() {
  var opts temporal.Options
@@ -98,7 +103,7 @@ func main() {
 		}
 	}
 	b.WriteString(` }
- if err := json.NewEncoder(os.Stdout).Encode(temporal.Check(m, opts)); err != nil { panic(err) }
+ if err := json.NewEncoder(os.Stdout).Encode(` + result + `); err != nil { panic(err) }
 }
 `)
 	return b.String(), nil

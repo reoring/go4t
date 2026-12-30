@@ -11,6 +11,9 @@
 | `go4t extract DIR --func NAME [-o NEW_FILE.gt]` | Extract a pure Go function and its local helpers. |
 | `go4t verify --against DIR FILE.gt\|DIR` | Compare executable return values on a finite domain or validate scalar Go via Z3. |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | Check reachable states, reporting a shortest violating event path. |
+| `go4t linearize MODEL --history FILE` | [Check recorded calls](#check-recorded-calls) against a sequential specification. |
+| `go4t shrink MODEL --witness FILE` | [Reduce a counterexample](#reduce-a-counterexample) and confirm the violation. |
+| `go4t mutate FILE.gt --plan FILE` | [Test the requirements](#test-the-requirements) on deliberate variants. |
 | `go4t abstract MODEL --preserve-progress NAME` | [Build a checked quotient](#build-a-checked-quotient) of a deterministic finite model. |
 | `go4t explore FILE.gt\|DIR --progress NAME` | [Check eventual completion](#check-eventual-completion) and replay a fair infinite counterexample. |
 | `go4t explore FILE.gt\|DIR --conformance NAME --emit-traces NEW_DIR` | [Generate a transition cover](#compare-model-traces-with-go) for a Go test adapter. |
@@ -529,6 +532,114 @@ State, edge, depth and time bounds apply to the detailed model. Defaults:
 restoration. A cut graph is never published. Opt in for repeated checks;
 enumeration and correspondence can cost more than a single direct search.
 See [ADR 0052](adr/0052-checked-behavioral-abstraction.md) for scope.
+
+## Check recorded calls
+
+A lost reply is not a rollback. The [reservation](../examples/counterexamples/reservation/reservation.gt)
+charges 10 exactly once. One client lost the reply and another retried.
+No sequential ordering explains a balance of 80. Run on trusted sources:
+
+```sh
+dir=examples/counterexamples/reservation
+go4t check "$dir"
+go4t linearize "$dir" --history "$dir/double-charge.json" --shrink prefix
+```
+
+The second command exits 1. Event 7 is the first impossible **response**.
+Change both balances to 90 in a copy for a legal history. `order` gives
+call IDs, not array positions. A legal history exits zero but tests this
+history only. Check laws separately.
+
+Use a JSON array of calls like
+`{"id":3,"client":2,"invoke":4,"return":5,"input":"Commit","output":0}`.
+Use unique positive IDs and one sequence of distinct positive ordinals
+for all invocations and returns, not unsynchronized wall clocks. A client
+may have overlapping requests. Omit **both** `return` and `output` only
+for a known pending call. It may have no effect, or take effect once after
+invocation, even after a later read. Record observed refusals as replies.
+Do not use a partial log that might omit entire operations.
+
+The CLI expects `initial() State` and `apply(State, Operation) (State, Reply)`.
+Use an immutable record or enum for `State` and a nullary `Operation` enum.
+Replies are signed `Int`, `Bool`, nullary enum names, or sums with nullary
+and single-`Int` constructors such as `OK | Value(Int)`. For the latter
+encode `{"tag":"OK"}` or `{"tag":"Value","value":90}`. Use no JSON nulls.
+The regular history file is limited to 1 MiB, the engine to 4096 calls.
+`--configs 100000` and `--timeout 30s` bound execution, excluding compilation.
+For an incomplete prefix search look at `prefix_outcome` separately from
+the original violation. `--emit-evidence NEW_DIR` saves `evidence.json`
+only for a decided history. It includes the history digest, not the input
+values. Keep the original calls for replay.
+
+`replay.Recorder[Op, Reply]` records these boundaries in one process via
+`Invoke`, `Return` and `History`. Its zero value is usable concurrently.
+Keep referenced payloads immutable. Go callers can use `linear.Check`,
+`linear.Replay` (validate an order) and `linear.FirstBad` from `verify/linear`.
+Use a pure `Model` and a positive `Limits.Configs`. A cutoff is not a
+negative answer. To try fewer commands, reset and **run them again**;
+dropping a recorded write can make a valid read look impossible.
+
+## Reduce a counterexample
+
+```sh
+out=$(mktemp -d)
+model=cmd/go4t/testdata/contract/write.gt
+go4t explore "$model" --invariant safe > "$out/bad.json"
+go4t shrink "$model" --witness "$out/bad.json" --emit-witness "$out/reduced"
+go4t explore "$model" --replay "$out/reduced/witness.json"
+```
+
+The first and last commands deliberately exit 1. The middle command exits
+zero for a confirmed reduction, even if this breadth-first counterexample
+cannot get shorter. Use an ordinary uncontracted report. Its event names
+are checked before replay; the result belongs to the selected model, not
+to an unverified source named by the input. `--invariant` defaults to
+`safe`, `--budget` to 10000 probes, `--timeout` to 30s. Output directories
+must be new. `evidence.json` describes the reduction, `witness.json` is
+the replay input.
+
+For a loop from `explore --progress Cleanup`, use `shrink MODEL --progress
+Cleanup --witness FILE` with the original fairness mode and graph bounds.
+The loop must close on the concrete state, keep an obligation pending and
+satisfy fairness under replay. This requires the original model and tool.
+Use `--emit-witness` and pass `witness.json` to `explore --progress Cleanup
+--replay`. Do not substitute a finite execution for an infinite counterexample.
+
+For Go, `verify/shrink` exposes `Sequence`, `Int64` and `Minimize` with
+typed probes. `verify/temporal.Shrink` handles lassos. `replay.Shrink` retains
+its API. A probe must fix its subject and protocol, preflight, reset and
+return a `verify.Assessment` with a stable `FailureID` on failure. Only
+a complete sweep and final replay certify local minimality. A sequence
+may still have a shorter witness requiring several simultaneous deletions.
+
+## Test the requirements
+
+```sh
+dir=examples/counterexamples/seats
+go4t mutate "$dir/seats.gt" --plan "$dir/weak.json" --suggest-laws
+go4t mutate "$dir/seats.gt" --plan "$dir/strong.json"
+```
+
+The [weak plan](../examples/counterexamples/seats/weak.json) checks only
+nonnegative counts. Resetting the used count to 1 survives (exit 1).
+The optional diagnostic looks for a checked distinguishing law: `Retry`
+changes the total from 7 to 8. Only after reviewing that requirement do
+we name `conserve` in the [strong plan](../examples/counterexamples/seats/strong.json).
+The same change is then `CAUGHT`. No source or requirement is rewritten.
+
+Supply one trusted, import-free model file and a strict JSON plan. Each
+mutant names a unique substitution `from` → `to` inside `step` and an
+`expect` list of acceptable property names. All mutants have to be caught.
+Inspect `results`, the property-by-mutant `cells` and `cover`. A minimum
+applies only to these mutations. Unobserved cells and a `--cover-budget`
+cutoff cannot certify a minimum. `--emit-report NEW_DIR` saves `report.json`.
+
+Go tests can call `mutation.Evaluate` and `mutation.Coverage` in
+`verify/mutation`. Pin the baseline and variant independently; keep the
+specification, adapter, scope and limits identical. `ConformanceResult.Assessment`
+preserves the full difference. Include only public labels in failure IDs:
+their equality is exact, not a match on diagnostic text or trace position.
+Never treat a compile error, timeout or stopped proof as detection.
 
 ## Compare model traces with Go
 

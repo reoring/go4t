@@ -50,14 +50,7 @@ func Explore(ctx context.Context, req ExploreRequest) (Exploration, error) {
 	}
 	exports := generated.Exports
 	events := exports.Variants["Event"]
-	if len(events) == 0 || !events[0].Enum {
-		return Exploration{}, errors.New("UNSUPPORTED: expected a nullary Event enum")
-	}
-	initial, err := exports.Function("initial")
-	if err != nil {
-		return Exploration{}, err
-	}
-	step, err := exports.Function("step")
+	initial, step, inputs, err := safetyInputs(exports)
 	if err != nil {
 		return Exploration{}, err
 	}
@@ -65,11 +58,7 @@ func Explore(ctx context.Context, req ExploreRequest) (Exploration, error) {
 	if err != nil {
 		return Exploration{}, err
 	}
-	alphabet := make([]string, len(events))
-	for i, event := range events {
-		alphabet[i] = "candidate." + event.Name
-	}
-	args := fmt.Sprintf("candidate.%s(), []candidate.Event{%s}, candidate.%s, candidate.%s", initial, strings.Join(alphabet, ","), step, invariant)
+	args := inputs + ", candidate." + invariant
 	var evidence *contract.Report
 	var names []string
 	if req.Contract != nil {
@@ -115,6 +104,72 @@ func main(){
 		result.Test, err = regression(initial, step, invariant, report.Events, events)
 	}
 	return result, err
+}
+
+func safetyInputs(exports codegen.ExportTable) (initial, step, inputs string, err error) {
+	events := exports.Variants["Event"]
+	if len(events) == 0 || !events[0].Enum {
+		return "", "", "", errors.New("UNSUPPORTED: expected a nullary Event enum")
+	}
+	if initial, err = exports.Function("initial"); err != nil {
+		return
+	}
+	if step, err = exports.Function("step"); err != nil {
+		return
+	}
+	alphabet := make([]string, len(events))
+	for i, event := range events {
+		alphabet[i] = "candidate." + event.Name
+	}
+	inputs = fmt.Sprintf("candidate.%s(), []candidate.Event{%s}, candidate.%s", initial, strings.Join(alphabet, ","), step)
+	return
+}
+
+// ExploreProperties compiles one private binary per model, not one per cell
+// in a mutation matrix. Each property still has its own complete search and
+// execution deadline. No property name from JSON is interpolated as Go code.
+func ExploreProperties(ctx context.Context, program *types.Program, names []string, limits verify.Limits) ([]verify.Report, error) {
+	module, err := driver.New()
+	if err != nil {
+		return nil, err
+	}
+	defer module.Close()
+	pkg, err := generate(module, program)
+	if err != nil {
+		return nil, err
+	}
+	_, _, inputs, err := safetyInputs(pkg.Exports)
+	if err != nil {
+		return nil, err
+	}
+	var b strings.Builder
+	b.WriteString(driver.Head + `import "github.com/reoring/go4t/explore"
+func main() {
+ var result verify.Report
+ switch os.Args[1] {
+`)
+	for i, name := range names {
+		fn := pkg.Exports.Functions[name]
+		if fn == "" {
+			return nil, fmt.Errorf("missing exported invariant %q", name)
+		}
+		fmt.Fprintf(&b, "case %q: result = explore.Search(%s, candidate.%s, verify.Limits{States:%d,Depth:%d,Timeout:%d})\n",
+			strconv.Itoa(i), inputs, fn, limits.States, limits.Depth, limits.Timeout)
+	}
+	b.WriteString(`}
+ if err := json.NewEncoder(os.Stdout).Encode(result); err != nil { panic(err) }
+}`)
+	if err := module.Build(ctx, b.String()); err != nil {
+		return nil, err
+	}
+	reports := make([]verify.Report, len(names))
+	for i := range reports {
+		reports[i], err = module.Run(ctx, limits.Timeout, nil, strconv.Itoa(i))
+		if err != nil {
+			return nil, err
+		}
+	}
+	return reports, nil
 }
 
 // Search and replay share the same subject. Only their trace mode differs.

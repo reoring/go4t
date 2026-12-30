@@ -1,0 +1,29 @@
+package reservation
+
+// One reservation key. Repeating Commit after a lost response is harmless.
+type State = Idle | Reserved | Committed
+
+type Operation = Reserve | Commit | Balance
+
+func initial() State { Idle }
+
+func apply(s State, op Operation) (State, Int) {
+  match op {
+    Reserve => match s {
+      Idle => (Reserved, 0)
+      _ => (s, 0)
+    }
+    Commit => match s {
+      Idle => (Idle, -1)
+      _ => (Committed, 0)
+    }
+    Balance => match s {
+      Committed => (s, 90)
+      _ => (s, 100)
+    }
+  }
+}
+
+law retryDoesNotCharge() { apply(Committed, Commit) == (Committed, 0) }
+
+law committedBalance() { apply(Committed, Balance) == (Committed, 90) }

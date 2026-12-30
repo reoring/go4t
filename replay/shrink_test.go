@@ -103,6 +103,7 @@ func TestShrinkLostReply(t *testing.T) {
 		ledger.commits != [2]int{0, 2} {
 		t.Fatalf("shrunk: %+v, %v, commits %v", got, err, ledger.commits)
 	}
+	t.Logf("lost reply: %d -> %d commands in %d probes", len(path), len(got.Path), got.Calls)
 	n := resets
 	bad, err := replay.Shrink(context.Background(), append(path, "retry"), run, 64)
 	if !errors.Is(err, disabled) || bad.Minimal || bad.Calls != 1 || resets != n {

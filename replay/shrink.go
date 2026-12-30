@@ -6,6 +6,8 @@ import (
 	"slices"
 
 	"github.com/reoring/go4t/internal/contract"
+	"github.com/reoring/go4t/verify"
+	"github.com/reoring/go4t/verify/shrink"
 )
 
 // ShrinkResult contains a private copy of the last accepted path and its
@@ -26,89 +28,37 @@ type ShrinkResult struct {
 // A nonpositive or exhausted call budget, missing evidence or failure to
 // reproduce the original difference returns an error and Minimal=false.
 func Shrink(ctx context.Context, path []string, run Probe, budget int) (ShrinkResult, error) {
-	out := ShrinkResult{Path: slices.Clone(path)}
-	if ctx == nil || run == nil {
-		return out, errors.New("shrink requires a context and probe")
+	if run == nil || ctx == nil {
+		return ShrinkResult{Path: slices.Clone(path)}, errors.New("shrink requires a context and probe")
 	}
-
-	// Probe a deletion without exposing the accepted path, even to a probe
-	// that retains or overwrites its argument. [0,0) replays the whole path.
-	try := func(lo, hi int) (bool, error) {
-		if err := ctx.Err(); err != nil {
-			return false, err
-		}
-		if out.Calls >= budget {
-			return false, errors.New("shrink probe budget exhausted")
-		}
-		candidate := make([]string, len(out.Path)-(hi-lo))
-		copy(candidate, out.Path[:lo])
-		copy(candidate[lo:], out.Path[hi:])
-		out.Calls++
-		r, err := run(candidate)
+	var accepted ConformanceResult
+	first := true
+	probe := func(ctx context.Context, p []string) (verify.Assessment, error) {
+		r, err := run(p)
 		if stopped := ctx.Err(); stopped != nil {
-			return false, stopped
+			return verify.Assessment{}, stopped
 		}
-		same := r.Subject == out.Result.Subject && r.SuiteDigest == out.Result.SuiteDigest
-		// Conform reports disabled commands as Invalid with a preflight
-		// error. Only an attributed deletion may be skipped on that basis.
-		if err != nil && (lo == hi || !same || r.Outcome != Invalid ||
-			errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-			return false, err
-		}
-		if out.Calls == 1 {
-			if !contract.ValidSHA256(r.Subject) || !contract.ValidSHA256(r.SuiteDigest) {
-				return false, errors.New("shrink requires subject and suite digests")
+		if err != nil {
+			// A preflight refusal is only skippable on a deletion attributed
+			// to the original comparison. Never skip an execution error.
+			if first || r.Outcome != Invalid || r.Subject != accepted.Subject || r.SuiteDigest != accepted.SuiteDigest ||
+				errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return verify.Assessment{}, err
 			}
-		} else if !same {
-			return false, errors.New("shrink probe changed subject or suite")
 		}
-		if r.Prefix < 0 || r.Prefix > len(candidate) || (r.Outcome == Matched && r.Prefix != len(candidate)) {
-			return false, errors.New("invalid shrink probe prefix")
+		if first && (!contract.ValidSHA256(r.Subject) || !contract.ValidSHA256(r.SuiteDigest)) {
+			return verify.Assessment{}, errors.New("shrink requires subject and suite digests")
 		}
-		switch r.Outcome {
-		case Invalid, Matched:
-			return false, nil
-		case Diverged:
-			if r.Difference.Kind == "" {
-				return false, errors.New("missing shrink probe difference")
-			}
-			if out.Calls > 1 && r.Difference != out.Result.Difference {
-				return false, nil
-			}
-			out.Result = r
-			return true, nil
-		default:
-			return false, errors.New("inconclusive shrink probe")
+		if r.Prefix < 0 || r.Prefix > len(p) || r.Outcome == Matched && r.Prefix != len(p) {
+			return verify.Assessment{}, errors.New("invalid shrink probe prefix")
 		}
+		a := r.Assessment("conformance", r.SuiteDigest)
+		if a.Outcome == verify.Failed && (first || a.SameFailure(accepted.Assessment("conformance", accepted.SuiteDigest))) {
+			accepted = r
+		}
+		first = false
+		return a, nil
 	}
-
-	if ok, err := try(0, 0); err != nil {
-		return out, err
-	} else if !ok {
-		return out, errors.New("initial shrink path did not diverge")
-	}
-	// Start with the empty candidate. A successful deletion can enable an
-	// earlier one, so restart the sweep even at width one.
-	for width := len(out.Path); width > 0; width /= 2 {
-		for lo := 0; lo+width <= len(out.Path); {
-			hi := lo + width
-			ok, err := try(lo, hi)
-			if err != nil {
-				return out, err
-			}
-			if ok {
-				out.Path = slices.Delete(out.Path, lo, hi)
-				lo = 0
-			} else {
-				lo = hi
-			}
-		}
-	}
-	if ok, err := try(0, 0); err != nil {
-		return out, err
-	} else if !ok {
-		return out, errors.New("shrink difference not reproduced on final replay")
-	}
-	out.Minimal = true
-	return out, nil
+	result, err := shrink.Sequence(ctx, path, probe, budget)
+	return ShrinkResult{Path: result.Witness, Calls: result.Calls, Minimal: result.Minimal, Result: accepted}, err
 }

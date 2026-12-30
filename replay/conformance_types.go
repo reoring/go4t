@@ -73,6 +73,26 @@ type ConformanceResult struct {
 	Coverage    Coverage       `json:"coverage"`
 }
 
+// Assessment retains the full diagnostic, but not the position of a witness.
+// Protocol must pin the reference suite, adapter, plan, scope and limits when
+// comparing different builds. For one subject its suite digest suffices.
+func (r ConformanceResult) Assessment(property, protocol string) verify.Assessment {
+	a := verify.Assessment{Subject: r.Subject, Protocol: protocol, Outcome: verify.Inconclusive}
+	switch r.Outcome {
+	case Diverged:
+		d := r.Difference
+		id := verify.FailureID{Domain: "conformance", Property: property, Kind: d.Kind, Operation: d.Operation, Field: d.Field, Fault: d.Fault}
+		if id.Valid() {
+			a.Outcome, a.Failure = verify.Failed, id
+		}
+	case Matched:
+		a.Outcome = verify.Passed
+	case Invalid:
+		a.Outcome = verify.Invalid
+	}
+	return a
+}
+
 // Probe must reset and replay from scratch, preflight the entire path and
 // hold the subject/model/plan fixed. It is not a general retry function.
 type Probe func([]string) (ConformanceResult, error)
