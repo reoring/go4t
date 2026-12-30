@@ -1,6 +1,6 @@
 # ADR 0051: Compare histories, required observations and effects
 
-Status: Proposed; experiments on v0.10.0, not a new CLI or public API.
+Status: Accepted for implementation following experiments on v0.10.0.
 
 ## Evidence boundary
 
@@ -31,6 +31,53 @@ observation into a known false value. Keep the complete model denominator
 separate from mapped, executable, exercised, observed and matched transitions.
 Do not store live secrets, raw client objects or credentials. The adapter
 owns isolated reset, observation without mutation, and teardown.
+
+## Implementation contract
+
+Use `go4t explore MODEL --conformance NAME --coverage transitions
+--emit-traces NEW_DIR`. Transition cover includes reset and self-loops.
+Only a complete deterministic graph gets `EXHAUSTIVE` **model generation**.
+Use the compiled model, not an approximate simulator. Re-execute each
+prefix against the model before publication. Freeze source closure, plan,
+tool, limits, build settings and optional explore contract. Publish
+`suite.json` and `evidence.json` atomically. An optional evidence gate
+never erases a model result or establishes implementation conformance.
+Keep the suite digest outside untrusted artifacts. Never deserialize
+executable code, instructions to load a plugin, or application observations.
+
+One entry-file plan: `//go4t:conformance NAME`, `//go4t:observe FUNC` for
+a public `(State) Observation` returning a nonempty flat named record of
+Bool or nullary enum fields. Export field keys in **source spelling** and
+values as `true`, `false` or source enum constructors. Optional
+`//go4t:effects FUNC` returns `List[Effect]` on `(State, Event, State)`;
+`Effect` is a nullary enum. Optional `//go4t:reads LABEL ...` classifies
+some of these ordered marks as required observations rather than effects.
+Optional `//go4t:cost FUNC` with the same arguments returns nonnegative
+Int. `//go4t:allowed FUNC` as in progress applies to both when present.
+Reuse existing finite State, Event, initial, step. Allow progress and
+conformance declarations on the same entry; no unknown directive is ignored.
+New mode is exclusive of progress, population, invariant, replay and
+save-test. States, depth, timeout, edge and total path-step limits apply.
+Truncated generation never emits a seemingly complete suite.
+
+### Go handoffs and acceptance
+
+`verify/conformance` (alias `c`) is embedded in private drivers. No imports
+from internal packages or new dependencies there. `model.go`, `compare.go`,
+`refinement.go`, `replay/conformance_types.go`, and
+`internal/verification/conformance_types.go` fix the shared APIs.
+
+- Generation: `c.Generate[S comparable](ctx context.Context, m Model[S], id Identity, limits Limits) Generation`, `(*Suite).Validate(pin string) error`. Deterministic BFS, per-edge coverage, structural/digest checks, only projected data. Bounds are inclusive, zero unlimited except depth (-1 unlimited).
+- Compiler integration: `verification.Conformance(ctx context.Context, req ConformanceRequest) (ConformanceReport, *c.Suite, error)`. Resolve the typed profile above, private driver and metadata/contract gate. No filesystem publication here.
+- Go comparison: `replay.Conform[T any](ctx context.Context, s *c.Suite, plan Plan[T], adapter Adapter[T], paths [][]string) (ConformanceResult,error)`. Nil paths selects the entire model suite in identity mode. Explicit paths are implementation commands, not labels to guess. Validate the whole plan before reset. Grouped expansions count as traversal, not intermediate observations. Bounded history and minimization reuse the same frozen comparison. Keep `Run` unchanged.
+- Finite refinement: `c.Refine[D,A comparable](ctx context.Context, relation Refinement[D,A], limits Limits) RefinementResult` on pure deterministic systems, BFS, pre-state mapping, independent concrete safety and comparison of required observations, effects and cost. Not an implementation proof.
+- Shrinking: `replay.Shrink(ctx context.Context, path []string, run Probe, budget int) (ShrinkResult,error)` requires the same immutable subject, suite and full difference, a final reset and a completed deletion sweep. `ShrinkResult` has `Path []string`, `Calls int`, `Minimal bool`, `Result ConformanceResult`.
+- History: `replay.Distinguish[T any](ctx context.Context, s *c.Suite, plan Plan[T], adapter Adapter[T], opts HistoryOptions) (HistoryResult,error)`. Bounded fresh runs, distinct matched prefixes, common suffixes in BFS order. Never merge concrete endpoints by an abstract row. Also provide experimental `replay.Suggest` over observed Boolean contrasts, deterministic alternatives, explicit budget, no implicit spec changes.
+- Temporal: `replay.Unfold[T any](s *c.Suite, plan Plan[T], source, confirmed []byte, commands []string, repeats int) (Unfolding,error)`. Strictly validate a matched progress search and concrete model replay pair, exact finite expansion and capability boundary. It returns preflight evidence, never a claim to have executed Go; use `Conform` to execute the finite commands. Bind both model and trace identities.
+- Main owns comparison semantics, CLI routing/publication, selective integration,
+  real Finalizer acceptance and bilingual documentation. Go callers retain
+  responsibility for read-only observations, fixture cleanup and trusted pins.
+  Research suggestions are not a new proof verdict or automated abstraction.
 
 ## PoC contracts
 
