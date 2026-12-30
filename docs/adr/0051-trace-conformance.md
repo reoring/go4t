@@ -1,6 +1,6 @@
 # ADR 0051: Compare histories, required observations and effects
 
-Status: Accepted for implementation following experiments on v0.10.0.
+Status: Implemented in `f538d0c18f` for v0.11.0 after the v0.10.0 experiments below.
 
 ## Evidence boundary
 

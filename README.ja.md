@@ -34,7 +34,7 @@ law unconfirmed(r Bool, v Bool) { canPublish(r, v, false) == false }
 law publishWhenReady() { canPublish(true, false, true) == true }
 ```
 
-Go 1.22 以上で、`v0.10.0` をチェックアウトしたリポジトリのルートから実行します。
+Go 1.22 以上で、`v0.11.0` をチェックアウトしたリポジトリのルートから実行します。
 
 ```sh
 go build -o ./go4t ./cmd/go4t
@@ -82,7 +82,7 @@ invariant canPublish(o Seen)
 
 `go4t synth --against` は、指定した入力を元の Go 関数と生成した関数の両方に渡し、戻り値を比較します。
 非公開の型をそのまま使え、go4t ランタイムへの依存は増えません。元のソースも書き換えません。
-[法則を 1 行変えて不一致を試す](docs/law-first.ja.md#法則の間違いを見つける) · [v0.10.0 リリースノート](https://github.com/reoring/go4t/releases/tag/v0.10.0)
+[法則を 1 行変えて不一致を試す](docs/law-first.ja.md#法則の間違いを見つける) · [v0.11.0 リリースノート](https://github.com/reoring/go4t/releases/tag/v0.11.0)
 
 [検証契約](docs/cli.ja.md#検証契約)を使うと、Go の入力から必要な情報が抜け落ちていないかを検査し、
 外部の前提を証明結果と分けて扱えます。モデルで見つけた反例を Go の試験でも再生できます。
@@ -143,6 +143,21 @@ go4t explore "$model" --progress Cleanup --fairness declared
 変わりません。2 番目は宣言した仮定のもとで `EXHAUSTIVE` になりますが、実環境が
 その仮定を満たすかは別に確認します。
 [反例の再生と外部証拠の確認](docs/cli.ja.md#処理がいつか完了するかを調べる)
+
+## Go 実装はモデルどおりに動くか
+
+状態が変わらない操作も含めて、Finalizer モデルの全遷移を通るトレースを生成します。
+
+```sh
+out=$(mktemp -d)
+go4t explore controller/finalizer/model --conformance Cleanup \
+  --coverage transitions --emit-traces "$out/review"
+```
+
+`EXHAUSTIVE` はモデルの 11,220 遷移を網羅したという意味です。まだ Controller は
+実行していません。[Go のテスト用アダプターで比較](docs/cli.ja.md#モデルと-go-実装を比較する)すると、
+観測結果、操作の順序と対象、呼び出し回数の上限を検査できます。全件一致しても、
+実装に対する判定は実行した範囲の `TESTED` です。
 
 ## 4 本の法則から Kubernetes の Reconciler を生成する
 
@@ -225,7 +240,7 @@ counterexample: ready = true, confirmed = true
 ## 自分の Go プロジェクトで使う
 
 ```sh
-go install github.com/reoring/go4t/cmd/go4t@v0.10.0
+go install github.com/reoring/go4t/cmd/go4t@v0.11.0
 ```
 
 インストール先を `PATH` に追加し、対象の Go モジュールで実行します。
@@ -349,7 +364,7 @@ API が正しい所有者一覧を返すか、実際にどの Pod を退避し�
 | [エディタ設定](editors/README.md)・[エージェント向け手順](skills/go4t-dev/SKILL.md) | VS Code、LSP、コーディングエージェントでの使い方。 |
 | [設計上の決定](docs/adr/README.md)・[設計履歴](docs/history/DESIGN.md) | 設計の背景と変更の経緯。 |
 
-**バージョン**：このページの例は [v0.10.0](https://github.com/reoring/go4t/tree/v0.10.0) が対象です。
+**バージョン**：このページの例は [v0.11.0](https://github.com/reoring/go4t/tree/v0.11.0) が対象です。
 コンパイラとサンプルは同じ版に固定してください。1.0 までは文法や Go との連携方法が変わることがあります。[既知の制限](SPEC.md#9-known-limitations)
 
 ## ライセンス

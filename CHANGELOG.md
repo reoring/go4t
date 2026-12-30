@@ -6,6 +6,21 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-30
+
+### Added
+
+- [`go4t explore --conformance NAME --emit-traces NEW_DIR`](docs/cli.md#compare-model-traces-with-go)
+  generates a deterministic cover of reachable model transitions, including
+  self-loops, and replays each trace before publishing the suite.
+- `replay.Conform` compares Go observations, ordered reads, effects and
+  optional call budgets. `replay.Distinguish` finds differences hidden by
+  earlier histories, `replay.Shrink` minimizes a failing trace, and the
+  experimental `replay.Suggest` proposes facts that separate observed cases.
+- `replay.Unfold` and `replay.ConformLoop` map a checked temporal witness
+  to a finite test. `verify/conformance.Refine` checks the relation between
+  two finite deterministic models, independently of implementation testing.
+
 ## [0.10.0] - 2026-12-30
 
 ### Added
@@ -292,7 +307,8 @@ First tagged release: the language, standard library, `go:` imports,
 `--emit-go`, equational laws, LSP server and self-hosted compiler as described
 in `SPEC.md` at that tag.
 
-[Unreleased]: https://github.com/reoring/go4t/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/reoring/go4t/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/reoring/go4t/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/reoring/go4t/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/reoring/go4t/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/reoring/go4t/compare/v0.7.0...v0.8.0
