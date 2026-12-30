@@ -1,10 +1,13 @@
 package verification
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -25,29 +28,72 @@ type LinearRequest struct {
 	Program            *types.Program
 	SourceDigest, Tool string
 	History            []byte
+	CheckCore          []byte // original evidence.json, nil for a fresh run
 	LinearOptions
 }
 
 type LinearReport struct {
 	linear.Result
 	LinearOptions
-	Artifact       string            `json:"artifact"`
-	Scope          verify.Verdict    `json:"scope"`
-	Tool           string            `json:"tool"`
-	SourceDigest   string            `json:"model_sha256"`
-	Subject        string            `json:"subject_sha256"`
-	Protocol       string            `json:"protocol_sha256"`
-	HistoryDigest  string            `json:"history_sha256"`
-	Failure        *verify.FailureID `json:"failure,omitempty"`
-	PrefixOutcome  linear.Outcome    `json:"prefix_outcome,omitempty"`
-	PrefixReason   string            `json:"prefix_reason,omitempty"`
-	WorkIncomplete bool              `json:"work_incomplete,omitempty"`
+	Artifact       string               `json:"artifact"`
+	Scope          verify.Verdict       `json:"scope"`
+	Tool           string               `json:"tool"`
+	SourceDigest   string               `json:"model_sha256"`
+	Subject        string               `json:"subject_sha256"`
+	Protocol       string               `json:"protocol_sha256"`
+	HistoryDigest  string               `json:"history_sha256"`
+	Failure        *verify.FailureID    `json:"failure,omitempty"`
+	PrefixOutcome  linear.Outcome       `json:"prefix_outcome,omitempty"`
+	PrefixReason   string               `json:"prefix_reason,omitempty"`
+	WorkIncomplete bool                 `json:"work_incomplete,omitempty"`
+	Core           *linear.CoreEvidence `json:"core,omitempty"`
+	CoreDigest     string               `json:"core_sha256,omitempty"`
+	CoreChecked    bool                 `json:"core_checked,omitempty"`
+}
+
+// Bind the witness (including extraction work) to the exact observation
+// separately from the subject and protocol shared by other histories.
+func (r *LinearReport) bindConflict() ([]byte, error) {
+	a := r.Assessment(r.Subject, r.Protocol, "apply")
+	r.Failure = &a.Failure
+	if r.Core == nil || !r.Core.Minimal {
+		return nil, nil
+	}
+	data, err := json.Marshal(linear.Core{Result: r.Result, CoreEvidence: *r.Core})
+	if err != nil {
+		return nil, err
+	}
+	r.CoreDigest = contract.Fingerprint(r.Subject, r.Protocol, r.HistoryDigest, string(data))
+	return data, nil
+}
+
+// Rebuild the canonical envelope using current inputs, not saved settings.
+// This also rejects aliased numeric map keys such as "1" and "01".
+func (r *LinearReport) loadCore(data []byte) ([]byte, error) {
+	var saved LinearReport
+	if contract.DecodeStrict(data, &saved) != nil || saved.Core == nil || !saved.Core.Minimal || saved.Work <= 0 || saved.Work > r.Configs {
+		return nil, errors.New("expected complete conflict core evidence")
+	}
+	r.Result = linear.Result{Outcome: linear.NonLinearizable, Work: saved.Work}
+	r.Core = saved.Core
+	payload, err := r.bindConflict()
+	if err != nil {
+		return nil, err
+	}
+	canonical, err := json.Marshal(r)
+	if err != nil || !bytes.Equal(data, append(canonical, '\n')) {
+		return nil, errors.New("stale or altered conflict core evidence; expected the same model, history and limits")
+	}
+	return payload, nil
 }
 
 func Linearize(ctx context.Context, req LinearRequest) (LinearReport, error) {
 	var report LinearReport
-	if req.Configs <= 0 || req.Timeout <= 0 || req.Shrink != "" && req.Shrink != "prefix" {
-		return report, errors.New("expected positive configs and timeout, optional --shrink prefix")
+	if req.Configs <= 0 || req.Timeout <= 0 || req.Shrink != "" && req.Shrink != "prefix" && req.Shrink != "core" {
+		return report, errors.New("expected positive configs and timeout, optional --shrink prefix or core")
+	}
+	if req.CheckCore != nil && req.Shrink != "core" {
+		return report, errors.New("core evidence requires the core protocol")
 	}
 	profile, err := resolveLinear(req.Program)
 	if err != nil {
@@ -71,8 +117,18 @@ func Linearize(ctx context.Context, req LinearRequest) (LinearReport, error) {
 		Protocol: protocol, Subject: contract.Fingerprint(artifact, req.Tool, req.SourceDigest, string(env), protocol),
 	}
 	if reason := profile.invalidHistory(req.History); reason != "" {
+		if req.CheckCore != nil {
+			return report, errors.New(reason)
+		}
 		report.Result = linear.Result{Outcome: linear.Invalid, Reason: reason}
 		return report, nil
+	}
+	var payload []byte
+	if req.CheckCore != nil {
+		payload, err = report.loadCore(req.CheckCore)
+		if err != nil {
+			return report, err
+		}
 	}
 	pkg, err := generate(module, req.Program)
 	if err != nil {
@@ -90,15 +146,36 @@ func Linearize(ctx context.Context, req LinearRequest) (LinearReport, error) {
 	// out. FirstBad charges its own full recheck against the remaining work.
 	ctx, cancel := context.WithTimeout(ctx, req.Timeout)
 	defer cancel()
-	run := func(configs int, prefix bool) (linear.Result, error) {
+	if req.CheckCore != nil {
+		// The same hard subprocess deadline covers both conflict searches
+		// and every necessity replay, even a nonterminating model callback.
+		var checked struct {
+			Checked bool
+			Reason  string
+		}
+		input := bytes.Join([][]byte{req.History, payload}, []byte{'\n'})
+		err := module.RunJSON(ctx, req.Timeout, input, &checked, strconv.Itoa(req.Configs), "check-core")
+		if err != nil {
+			return report, fmt.Errorf("core validation: %w", err)
+		}
+		if !checked.Checked {
+			return report, fmt.Errorf("core validation failed: %s", checked.Reason)
+		}
+		report.CoreChecked = true
+		return report, nil
+	}
+	run := func(configs int, mode string) (linear.Result, error) {
 		if configs == 0 {
 			return linear.Result{Outcome: linear.Bounded, Reason: "configuration limit"}, nil
 		}
 		args := []string{strconv.Itoa(configs)}
-		if prefix {
-			args = append(args, "prefix")
+		if mode != "" {
+			args = append(args, mode)
 		}
-		var r linear.Result
+		var r struct {
+			linear.Result
+			Evidence *linear.CoreEvidence
+		}
 		err := module.RunJSON(ctx, req.Timeout, req.History, &r, args...)
 		if errors.Is(err, context.DeadlineExceeded) {
 			report.WorkIncomplete = true
@@ -115,16 +192,27 @@ func Linearize(ctx context.Context, req LinearRequest) (LinearReport, error) {
 		default:
 			return linear.Result{}, errors.New("invalid linearization outcome")
 		}
-		return r, nil
+		if mode == "core" && r.Outcome == linear.NonLinearizable {
+			if r.Evidence == nil {
+				return linear.Result{}, errors.New("missing conflict core result")
+			}
+			report.Core = r.Evidence
+		}
+		return r.Result, nil
 	}
-	report.Result, err = run(req.Configs, false)
+	mode := ""
+	if req.Shrink == "core" {
+		mode = "core"
+	}
+	report.Result, err = run(req.Configs, mode)
 	if err != nil || report.Outcome != linear.NonLinearizable {
 		return report, err
 	}
-	a := report.Assessment(report.Subject, report.Protocol, "apply")
-	report.Failure = &a.Failure
+	if _, err := report.bindConflict(); err != nil {
+		return report, err
+	}
 	if req.Shrink == "prefix" {
-		r, err := run(req.Configs-report.Work, true)
+		r, err := run(req.Configs-report.Work, "prefix")
 		report.Work += r.Work
 		switch {
 		case err == nil && r.Outcome == linear.NonLinearizable && r.Prefix != 0:

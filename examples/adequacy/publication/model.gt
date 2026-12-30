@@ -1,0 +1,36 @@
+package publication
+
+//go4t:reach Publication
+//go4t:reachable published
+//go4t:always published approved
+//go4t:occurs Publish
+
+//go4t:progress Delivery
+//go4t:when approved
+//go4t:eventually published
+//go4t:weak Publish
+
+//go4t:scenario Race safe
+//go4t:at 1 approve Approve
+//go4t:at 1 publish Publish
+//go4t:at 2 retry Publish fault
+
+type State = Waiting | Approved | Live deriving Eq
+
+type Event = Approve | Publish
+
+func initial() State { Waiting }
+
+func step(s State, e Event) State {
+  match (s, e) {
+    (Waiting, Approve) => Approved
+    (Approved, Publish) => Live
+    _ => s
+  }
+}
+
+func published(s State) Bool { s == Live }
+
+func approved(s State) Bool { s != Waiting }
+
+func safe(s State) Bool { !published(s) || approved(s) }

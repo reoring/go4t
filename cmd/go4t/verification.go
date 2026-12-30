@@ -55,6 +55,10 @@ func runVerification(command string, args []string) error {
 		return runShrink(flags, args)
 	case "mutate":
 		return runMutate(flags, args)
+	case "simulate":
+		return runSimulate(flags, args)
+	case "test":
+		return runProperty(flags, args)
 	default:
 		return errors.New(usage)
 	}
@@ -176,6 +180,8 @@ func runExplore(flags *flag.FlagSet, args []string) error {
 	pop.register(flags, true)
 	var options contractOptions
 	options.register(flags)
+	reach := flags.String("reach", "", "named reachability plan")
+	evidence := flags.String("emit-evidence", "", "new directory for reachability evidence")
 	flags.StringVar(&req.Invariant, "invariant", "safe", "go4t invariant")
 	flags.IntVar(&req.Limits.Depth, "depth", -1, "maximum event depth")
 	flags.IntVar(&req.Limits.States, "states", 100000, "maximum visited states")
@@ -192,6 +198,18 @@ func runExplore(flags *flag.FlagSet, args []string) error {
 		return errors.New("invalid verification bound")
 	}
 	input := flags.Arg(0)
+	var reachMode bool
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "reach" || f.Name == "emit-evidence" {
+			reachMode = true
+		}
+	})
+	if reachMode {
+		if !validName(*reach) {
+			return errors.New("explore: --emit-evidence requires --reach NAME")
+		}
+		return runReach(flags, input, *reach, *evidence, req.Limits)
+	}
 	if err := progress.validateAbstraction(flags); err != nil {
 		return err
 	}

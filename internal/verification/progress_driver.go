@@ -52,19 +52,14 @@ func progressDriver(exports codegen.ExportTable, plan progressPlan) (string, err
 }
 
 func progressProgram(exports codegen.ExportTable, plan progressPlan, imports, result string) (string, error) {
-	exported := func(s string) bool { return token.IsIdentifier(s) && token.IsExported(s) }
-	fn := exports.Functions
-	for _, name := range []string{"initial", "step", plan.Trigger, plan.Goal} {
-		if !exported(fn[name]) {
-			return "", fmt.Errorf("no exported go4t function %q", name)
-		}
+	if plan.Trigger == "" || plan.Goal == "" {
+		return "", errors.New("missing progress trigger or goal")
 	}
-	events := exports.Variants["Event"]
-	if len(events) == 0 || len(events) != len(plan.Events) {
-		return "", errors.New("Event mirror does not cover the progress alphabet")
+	binding, err := temporalBinding(exports, plan)
+	if err != nil {
+		return "", err
 	}
-	var b strings.Builder
-	b.WriteString(`package main
+	return `package main
 import (
  "encoding/json"
  "os"
@@ -75,7 +70,28 @@ import (
 func main() {
  var opts temporal.Options
  if err := json.NewDecoder(os.Stdin).Decode(&opts); err != nil { panic(err) }
- events := [...]candidate.Event{`)
+` + binding + `
+ if err := json.NewEncoder(os.Stdout).Encode(` + result + `); err != nil { panic(err) }
+}
+`, nil
+}
+
+// Reachability and liveness must bind the same event alphabet and credit
+// predicates. Reachability alone does not require a response obligation.
+func temporalBinding(exports codegen.ExportTable, plan progressPlan) (string, error) {
+	exported := func(s string) bool { return token.IsIdentifier(s) && token.IsExported(s) }
+	fn := exports.Functions
+	for _, name := range []string{"initial", "step", plan.Trigger, plan.Goal} {
+		if name != "" && !exported(fn[name]) {
+			return "", fmt.Errorf("no exported go4t function %q", name)
+		}
+	}
+	events := exports.Variants["Event"]
+	if len(events) == 0 || len(events) != len(plan.Events) {
+		return "", errors.New("Event mirror does not cover the progress alphabet")
+	}
+	var b strings.Builder
+	b.WriteString(` events := [...]candidate.Event{`)
 	for i, event := range events {
 		if !event.Enum || event.Source != plan.Events[i] || !exported(event.Name) {
 			return "", fmt.Errorf("invalid Event mirror for constructor %q", plan.Events[i])
@@ -87,8 +103,13 @@ func main() {
  m := temporal.Model[state]{
   Initial: candidate.%s(), Names: %#v,
   Step: func(s state, i int) state { return candidate.%s(s, events[i]) },
-  Trigger: candidate.%s, Goal: candidate.%s,
-`, fn["initial"], plan.Events, fn["step"], fn[plan.Trigger], fn[plan.Goal])
+`, fn["initial"], plan.Events, fn["step"])
+	if plan.Trigger != "" {
+		fmt.Fprintf(&b, "  Trigger: candidate.%s,\n", fn[plan.Trigger])
+	}
+	if plan.Goal != "" {
+		fmt.Fprintf(&b, "  Goal: candidate.%s,\n", fn[plan.Goal])
+	}
 	for _, pred := range []struct{ field, name string }{{"Allowed", plan.Allowed}, {"Enabled", plan.Enabled}, {"Taken", plan.Taken}} {
 		if pred.name == "" {
 			continue
@@ -102,10 +123,7 @@ func main() {
 			fmt.Fprintf(&b, "  %s: func(s state, i int) bool { return candidate.%s(s, events[i]) },\n", pred.field, fn[pred.name])
 		}
 	}
-	b.WriteString(` }
- if err := json.NewEncoder(os.Stdout).Encode(` + result + `); err != nil { panic(err) }
-}
-`)
+	b.WriteString(" }\n")
 	return b.String(), nil
 }
 

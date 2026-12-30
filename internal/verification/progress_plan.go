@@ -72,6 +72,27 @@ func readModelPlans(entry *ast.Module, mode, requested string, p *progressPlan, 
 			group := "progress"
 			repeat := false
 			switch kind {
+			case "property":
+				// Generated tests do not change the model transition relation.
+				continue
+			case "reach", "scenario":
+				// The owning command binds these declarations. Track their
+				// files here so a shared edge predicate is never ignored.
+				source[kind] = file
+				continue
+			case "reachable", "unreachable", "always", "alwaysOrUnreachable", "sometimes", "occurs", "at":
+				header := "reach"
+				if kind == "at" {
+					header = "scenario"
+				}
+				if source[header] != file {
+					return fmt.Errorf("%s:%s: expected //go4t:%s before //go4t:%s", file.Name, comment.Pos, header, kind)
+				}
+				continue
+			case "taken", "enabled":
+				if source["progress"] != file && source["reach"] == file {
+					group = "reach"
+				}
 			case "conformance", "observe", "effects", "reads", "cost":
 				group = "conformance"
 			case "preserve-invariant", "predicate", "explain":
@@ -87,6 +108,10 @@ func readModelPlans(entry *ast.Module, mode, requested string, p *progressPlan, 
 					group = "progress"
 				case source["abstraction"] == file:
 					group = "abstraction"
+				case source["reach"] == file:
+					group = "reach"
+				case source["scenario"] == file:
+					group = "scenario"
 				case mode == "abstraction" && requested == "":
 					// An inline invariant-only profile has no plan header.
 					group = "allowed"
@@ -134,7 +159,7 @@ func readModelPlans(entry *ast.Module, mode, requested string, p *progressPlan, 
 		return fmt.Errorf("missing //go4t:preserve-* in abstraction plan")
 	}
 	c.Allowed = p.Allowed
-	if mode == "abstraction" && requested == "" {
+	if requested == "" && (mode == "abstraction" || mode == "reach" || mode == "scenario") {
 		return nil
 	}
 	if source[mode] == nil {
@@ -154,6 +179,12 @@ type modelRole struct {
 }
 
 func bindFiniteModel(prog *types.Program, owner, allowed string, extra ...modelRole) ([]string, error) {
+	return bindModel(prog, owner, allowed, true, extra...)
+}
+
+// A bounded execution can carry Int or String even though exhaustively
+// exploring such a model is outside the finite progress profile.
+func bindModel(prog *types.Program, owner, allowed string, finite bool, extra ...modelRole) ([]string, error) {
 	// Shadowing a prelude declaration can qualify its internal name. Resolve
 	// entry spellings first, then use only canonical identities for types and roots.
 	var state, event *types.DataType
@@ -168,8 +199,11 @@ func bindFiniteModel(prog *types.Program, owner, allowed string, extra ...modelR
 			event = data
 		}
 	}
-	if !finiteProgressData(prog, state, make(map[*types.DataType]bool)) {
+	if finite && !finiteProgressData(prog, state, make(map[*types.DataType]bool)) {
 		return nil, fmt.Errorf("expected a finite comparable State: a nullary enum or named record of Bool, enums and records")
+	}
+	if state == nil || len(state.TParams) != 0 || len(state.Ctors) == 0 {
+		return nil, fmt.Errorf("expected a concrete State type")
 	}
 	if event == nil || len(event.TParams) != 0 || len(event.Ctors) == 0 {
 		return nil, fmt.Errorf("expected a nonempty monomorphic Event enum")
@@ -216,6 +250,9 @@ func bindFiniteModel(prog *types.Program, owner, allowed string, extra ...modelR
 			return nil, fmt.Errorf("expected public monomorphic function %q in the model package", role.name)
 		}
 		sig, want := f.Scheme.Type, params[:role.arity]
+		if !finite && role.name == "initial" && !linearState(prog, sig.Ret, make(map[*types.DataType]bool)) {
+			return nil, fmt.Errorf("expected a comparable State of Bool, Int, String, enums and nonrecursive records")
+		}
 		if !slices.EqualFunc(sig.Params, want, matches) || role.bind == nil && !matches(sig.Ret, role.result) {
 			return nil, fmt.Errorf("wrong signature: expected %s(%s) %s", role.name, strings.Join(want, ", "), role.result)
 		}

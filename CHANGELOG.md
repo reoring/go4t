@@ -6,6 +6,19 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-31
+
+### Added
+
+- `linearize --shrink core` isolates conflicting responses without erasing
+  possible writes. `--check-core` rechecks the conflict and its necessity evidence.
+- `simulate` schedules declared model actions with virtual time. `test --property`
+  generates typed inputs. Both can record and replay their choices.
+- `explore --reach` distinguishes an inactive requirement from one exercised
+  on reachable states. `mutate --analyze-survivors` diagnoses missed changes
+  without treating an unobserved difference as equivalence.
+  [Usage and limits](docs/cli.md#check-activation).
+
 ## [0.15.0] - 2026-12-30
 
 ### Added
@@ -376,7 +389,8 @@ First tagged release: the language, standard library, `go:` imports,
 `--emit-go`, equational laws, LSP server and self-hosted compiler as described
 in `SPEC.md` at that tag.
 
-[Unreleased]: https://github.com/reoring/go4t/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/reoring/go4t/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/reoring/go4t/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/reoring/go4t/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/reoring/go4t/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/reoring/go4t/compare/v0.13.0...v0.13.1

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/reoring/go4t/internal/verification"
@@ -17,11 +18,12 @@ import (
 
 func runLinearize(f *flag.FlagSet, args []string) error {
 	var req verification.LinearRequest
-	var history, output string
+	var history, output, checkCore string
 	f.StringVar(&history, "history", "", "recorded calls in JSON")
 	f.StringVar(&output, "emit-evidence", "", "new directory for the decided history report")
-	f.StringVar(&req.Shrink, "shrink", "", "prefix: find the first violating response")
-	f.IntVar(&req.Configs, "configs", 100000, "maximum configurations across all searches")
+	f.StringVar(&checkCore, "check-core", "", "validate a conflict core directory against the same history, model and limits")
+	f.StringVar(&req.Shrink, "shrink", "", "prefix: first violating response; core: inclusion-minimal conflicting responses")
+	f.IntVar(&req.Configs, "configs", 100000, "maximum configurations across searches and core replays")
 	f.DurationVar(&req.Timeout, "timeout", 30*time.Second, "shared execution timeout")
 	if err := f.Parse(args); err != nil {
 		return fmt.Errorf("linearize: %w", err)
@@ -39,6 +41,9 @@ func runLinearize(f *flag.FlagSet, args []string) error {
 		return fmt.Errorf("linearize: empty --%s", invalid)
 	}
 	input := f.Arg(0)
+	if checkCore != "" && (output != "" || req.Shrink != "") {
+		return errors.New("linearize: --check-core cannot be combined with --emit-evidence or --shrink")
+	}
 	if output != "" {
 		if err := reviewDestination("linearize", input, output); err != nil {
 			return err
@@ -48,6 +53,13 @@ func runLinearize(f *flag.FlagSet, args []string) error {
 	req.History, err = readLinearHistory(history)
 	if err != nil {
 		return err
+	}
+	if checkCore != "" {
+		req.Shrink = "core"
+		req.CheckCore, err = readLinearCore(checkCore, req.Configs)
+		if err != nil {
+			return err
+		}
 	}
 	files, err := parseFiles([]string{input})
 	if err != nil {
@@ -85,9 +97,18 @@ func runLinearize(f *flag.FlagSet, args []string) error {
 		if after, err := readLinearHistory(history); err != nil || !bytes.Equal(after, req.History) {
 			return errors.New("linearize: history changed during verification")
 		}
+		if checkCore != "" {
+			if after, err := readLinearCore(checkCore, req.Configs); err != nil || !bytes.Equal(after, req.CheckCore) {
+				return errors.New("linearize: core evidence changed during verification")
+			}
+		}
 		return nil
 	}
-	if output != "" && (r.Outcome == linear.Linearizable || r.Outcome == linear.NonLinearizable) {
+	publish := r.Outcome == linear.Linearizable || r.Outcome == linear.NonLinearizable
+	if req.Shrink == "core" {
+		publish = r.Core != nil && r.Core.Minimal
+	}
+	if output != "" && publish {
 		if err := publishReview("linearize", output, map[string][]byte{"evidence.json": data}, recheck); err != nil {
 			return err
 		}
@@ -97,20 +118,36 @@ func runLinearize(f *flag.FlagSet, args []string) error {
 	if _, err := os.Stdout.Write(data); err != nil {
 		return err
 	}
-	if r.Outcome != linear.Linearizable {
+	// A successful recheck certifies only the supplied conflict evidence.
+	// A fresh NON_LINEARIZABLE result still exits 1.
+	if !r.CoreChecked && r.Outcome != linear.Linearizable {
 		return exitStatus(1)
 	}
 	return nil
 }
 
 func readLinearHistory(path string) ([]byte, error) {
-	const limit = 1 << 20
+	return readLinearFile(path, "history", 1<<20, "1 MiB")
+}
+
+func readLinearCore(dir string, configs int) ([]byte, error) {
+	dir = filepath.Clean(dir)
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return nil, errors.New("linearize: expected a core evidence directory")
+	}
+	// Each replayed ID costs one configuration and at most 21 bytes of
+	// compact JSON. At most 4096 orders of 4096 calls can ever be legal.
+	limit := 1<<20 + 21*min(max(configs, 0), 4096*4096)
+	return readLinearFile(filepath.Join(dir, "evidence.json"), "core evidence", int64(limit), fmt.Sprintf("%d bytes", limit))
+}
+
+func readLinearFile(path, kind string, limit int64, size string) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > limit {
-		return nil, errors.New("linearize: expected a regular history file of at most 1 MiB")
+		return nil, fmt.Errorf("linearize: expected a regular %s file of at most %s", kind, size)
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -121,8 +158,8 @@ func readLinearHistory(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > limit {
-		return nil, errors.New("linearize: history exceeds 1 MiB")
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("linearize: %s exceeds %s", kind, size)
 	}
 	return data, nil
 }

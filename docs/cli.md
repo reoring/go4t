@@ -25,6 +25,9 @@
 | `go4t build [--full-types] --emit-go DIR [--package NAME] FILE.gt\|DIR...` | Emit Go sources only; package defaults to `main`. Other package names produce typed exports (§8.7). |
 | `go4t run [--full-types] FILE.gt\|DIR... [-- args...]` | Build and execute; inherits stdin; preserves exit status. |
 | `go4t test FILE.gt\|DIR...` | Run zero-arg `testName` functions returning `Bool` or `IO[Bool]`. |
+| `go4t test MODEL --property NAME` | [Generate inputs and replay failures](#generate-and-replay-inputs) for a named predicate. |
+| `go4t simulate MODEL --scenario NAME` | [Run a virtual schedule](#replay-a-schedule) and record its decisions. |
+| `go4t explore MODEL --reach NAME` | [Check activation](#check-activation) and reachability on a finite graph. |
 | `go4t eval 'EXPR' [FILE.gt\|DIR...]` | Evaluate a pure value or IO result; imports come from the first file. |
 | `go4t bind IMPORT [FILE.gt\|DIR...] [-o FILE.gt\|DIR] [--prefix STR] [--shim DIR]` | Generate declarations and optional Go shims for inspection or legacy use. |
 | `go4t fmt [-w\|-d\|-l] FILE...\|DIR` | Canonical formatting; `-l` exits 1 on differences. |
@@ -533,6 +536,106 @@ restoration. A cut graph is never published. Opt in for repeated checks;
 enumeration and correspondence can cost more than a single direct search.
 See [ADR 0052](adr/0052-checked-behavioral-abstraction.md) for scope.
 
+## Check activation
+
+A service that never publishes trivially satisfies “publication requires
+approval.” The [publication model](../examples/adequacy/publication/model.gt)
+also requires a reachable publication.
+
+```sh
+model=examples/adequacy/publication
+go4t explore "$model" --reach Publication
+go4t explore "$model" --progress Delivery --fairness declared
+```
+
+The first command checks all sites under `//go4t:reach Publication` on
+one finite graph. `reachable P` and `unreachable P` ask about existence
+and absence. `sometimes P Q` needs both predicates in the **same** state.
+`always P Q` requires at least one P and no P without Q. Only
+`alwaysOrUnreachable P Q` accepts an inactive guard. `occurs E` requires
+an allowed, credited transition: select a `taken` predicate if a no-op
+should not count. By default every allowed edge counts, including loops.
+
+See `sites` for individual witnesses, hits and checks. `traversal` describes
+graph closure, **not** whether the sites passed. `VACUOUS`, `VIOLATED`
+and incomplete checks are not success. `--states`, `--depth` and `--timeout`
+bound exploration. `--emit-evidence NEW_DIR` writes `evidence.json`.
+The second command separately checks eventual delivery under the declared
+fairness. Reaching publication once does not establish progress.
+
+Go adapters can collect named samples via `verify/reach.NewPlan`, `Sample`,
+`Observe`, `Edge` and `Merge`. Use one plan per observation protocol and
+distinct run IDs. Never credit an internal transition just because a grouped
+command returned successfully. A missing sample is `NOT_OBSERVED`, not
+proof that the state is unreachable.
+
+## Replay a schedule
+
+```sh
+out=$(mktemp -d)
+model=examples/adequacy/publication
+go4t simulate "$model" --scenario Race --seed 42 --emit-evidence "$out/run"
+go4t simulate "$model" --replay "$out/run"
+```
+
+`//go4t:scenario Race safe` selects the invariant (`safe` by default).
+Each `//go4t:at T ID EVENT [fault]` schedules a unique action at a
+nonnegative virtual tick. In the example approval and publication are
+both ready at tick 1; the retry at tick 2 counts against the fault budget.
+A `fault` marker accounts for the event, not an implicit change to its
+effect: the model defines what happens. One completed run is only `TESTED`.
+Scenarios support immutable scalar records and enum states. Simulation
+rejects `allowed`, `taken` and `enabled` selectors rather than bypassing
+a declared guard. The defaults are seed 1, 1000 steps, 1000 pending
+actions, 1000 fault actions, quantum 1, and a 30-second execution timeout.
+
+Use `--time-mode idle` to jump when nothing is ready, `explicit` to include
+advancing in the choices, or `bounded` to force advancement after `--quantum`
+ready actions when a later timer exists. `--steps`, `--max-time`,
+`--max-pending`, `--max-faults` and `--timeout` cap execution. A cutoff is
+not a passing run. Reuse `evidence.json` via its directory, not as commands.
+The model and tool must match. The replay consumes decisions, **not** stored
+responses. Changed choices are drift; different fresh observations under
+unchanged decisions indicate nondeterminism.
+
+For Go tests, `verify/simulation.Run` controls explicit callback boundaries
+and `Enumerate` explores the ready choices by resetting actors. They do not
+preempt arbitrary goroutines. `Network` models independent requests and
+replies. The adapter owns durable data and any previously recorded snapshots.
+Losing a reply, restarting a client or canceling a wait does not undo a commit.
+
+## Generate and replay inputs
+
+```sh
+out=$(mktemp -d)
+model=examples/adequacy/postage
+go4t test "$model" --property memberRate --trials 100 --shrink --emit-witness "$out/bug"
+go4t test "$model" --replay "$out/bug"
+```
+
+Both commands deliberately fail: [checkout](../examples/adequacy/postage/model.gt)
+charges members. The standalone `//go4t:property memberRate requires validOrder`
+selects a public monomorphic Bool predicate and an optional same-signature
+guard. The guard rejects nonpositive quantities; rejecting all inputs does
+not count as a pass. `--seed` makes generation repeatable; `--shrink` tries
+smaller inputs within the declared domain. Replay the emitted `witness.json`
+via its directory with the same source and tool. Treat witnesses as test
+inputs: they may contain private values. Do not commit them indiscriminately.
+
+The default is 100 trials (1–100000), seed `0x674f3474`, and a 30-second
+execution timeout. `--shrink` allows 4096 probes. Inputs can include
+`Int`, `Bool`, `String`, `Float`, nullary enums, records and bounded lists
+(length 0–3). The compiler caps the expanded input at 1024 nodes. The
+witness file must fit in 8 MiB. Use the Go API for custom domains and
+bounded recursive trees.
+
+This path is separate from ordinary `go4t test` and `sample(N)`. Passing
+generated cases is `TESTED`, never a rewrite lemma or mathematical proof.
+The `verify/property` Go API also accepts regression tapes before new draws,
+typed codecs and a differential check. `verify/decision` encodes each
+choice with its site, kind and ordered alternatives or exact bit width.
+Always check `Finish` for a stale suffix.
+
 ## Check recorded calls
 
 A lost reply is not a rollback. The [reservation](../examples/counterexamples/reservation/reservation.gt)
@@ -578,6 +681,23 @@ Keep referenced payloads immutable. Go callers can use `linear.Check`,
 Use a pure `Model` and a positive `Limits.Configs`. A cutoff is not a
 negative answer. To try fewer commands, reset and **run them again**;
 dropping a recorded write can make a valid read look impossible.
+
+### Isolate conflicting responses
+
+```sh
+out=$(mktemp -d)
+dir=examples/counterexamples/reservation
+go4t linearize "$dir" --history "$dir/double-charge.json" --shrink core --emit-evidence "$out/core"
+go4t linearize "$dir" --history "$dir/double-charge.json" --check-core "$out/core"
+```
+
+The search exits 1 on a conflict. A successful **certificate check** exits
+zero because it verified the conflict, not because the history became legal.
+Use the same history, model, tool and limits. `core.required` holds response
+IDs; all other calls may still take effect after invocation. Each entry in
+`core.necessity` is a legal order after relaxing one more response.
+This is inclusion minimal, not necessarily smallest. A balance of 80 is
+impossible by itself. That does not tell you how to trigger the double charge.
 
 ## Reduce a counterexample
 
@@ -633,6 +753,18 @@ mutant names a unique substitution `from` → `to` inside `step` and an
 Inspect `results`, the property-by-mutant `cells` and `cover`. A minimum
 applies only to these mutations. Unobserved cells and a `--cover-budget`
 cutoff cannot certify a minimum. `--emit-report NEW_DIR` saves `report.json`.
+
+Use `--analyze-survivors` to diagnose why a declared change escaped the
+gate. Interpret the result only at the instrumented boundary: a branch
+might not execute, a local difference may be masked, or the observation
+may miss it. Incomplete evidence is `UNKNOWN`, not equivalence. With both
+diagnostic flags, only `MISSING_PROPERTY` triggers a law search.
+The CLI compares the model states supplied to predicates after a direct,
+unguarded event-arm change on a flat Bool, Int or String record. If it
+cannot establish which fields were read, it returns `UNKNOWN`. For an
+instrumented implementation, `mutation.Diagnose` accepts paired traces
+including the local, final and actually observed values. A diagnosis
+explains that pair, not all executions of the implementation.
 
 Go tests can call `mutation.Evaluate` and `mutation.Coverage` in
 `verify/mutation`. Pin the baseline and variant independently; keep the

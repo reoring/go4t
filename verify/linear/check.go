@@ -210,6 +210,10 @@ func (s *search[S, Op, Reply]) run(n int) Result {
 // placed as early as possible after its invocation and all previous calls.
 // As in Check, histories are limited to 4096 calls.
 func Replay[S comparable, Op, Reply any](m Model[S, Op, Reply], h []Call[Op, Reply], order []uint64) error {
+	return replay(context.Background(), m, h, order)
+}
+
+func replay[S comparable, Op, Reply any](ctx context.Context, m Model[S, Op, Reply], h []Call[Op, Reply], order []uint64) error {
 	remaining, r := validate(m, h)
 	if r.Outcome != "" {
 		return errors.New(r.Reason)
@@ -238,11 +242,17 @@ func Replay[S comparable, Op, Reply any](m Model[S, Op, Reply], h []Call[Op, Rep
 	}
 	state := m.Initial
 	for _, c := range resolved {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		next, reply := m.Apply(state, c.Input)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if c.Return != nil && !m.EqualReply(reply, *c.Output) {
 			return fmt.Errorf("reply mismatch at call %d", c.ID)
 		}
 		state = next
 	}
-	return nil
+	return ctx.Err()
 }

@@ -50,13 +50,14 @@ type mutationCheck struct {
 }
 
 type mutationResult struct {
-	Name            string            `json:"name"`
-	Expect          []string          `json:"expect"`
-	Outcome         mutation.Outcome  `json:"outcome"`
-	Checks          []mutationCheck   `json:"checks"`
-	Error           string            `json:"error,omitempty"`
-	Suggestions     *discovery.Advice `json:"suggestions,omitempty"`
-	SuggestionError string            `json:"suggestion_error,omitempty"`
+	Name            string                          `json:"name"`
+	Expect          []string                        `json:"expect"`
+	Outcome         mutation.Outcome                `json:"outcome"`
+	Checks          []mutationCheck                 `json:"checks"`
+	Error           string                          `json:"error,omitempty"`
+	Diagnosis       *verification.MutationDiagnosis `json:"diagnosis,omitempty"`
+	Suggestions     *discovery.Advice               `json:"suggestions,omitempty"`
+	SuggestionError string                          `json:"suggestion_error,omitempty"`
 }
 
 type mutationReport struct {
@@ -78,6 +79,7 @@ func runMutate(f *flag.FlagSet, args []string) error {
 	planFile := f.String("plan", "", "mutation plan JSON")
 	out := f.String("emit-report", "", "new directory for report.json")
 	suggest := f.Bool("suggest-laws", false, "look for lost laws on survivors")
+	analyze := f.Bool("analyze-survivors", false, "diagnose a concrete paired trace without changing the gate")
 	budget := f.Int("cover-budget", 100000, "maximum property sets to consider")
 	limits := verify.Limits{Depth: -1}
 	f.IntVar(&limits.States, "states", 100000, "maximum visited states per search")
@@ -138,9 +140,12 @@ func runMutate(f *flag.FlagSet, args []string) error {
 		for i, check := range result.Checks {
 			r.Cells[i][j] = check.Outcome
 		}
-		if *suggest && result.Outcome == mutation.Survived {
+		if *analyze {
+			result.Diagnosis = edit.diagnose(ctx, base, variant, result, scope)
+		}
+		if *suggest && result.Outcome == mutation.Survived && (!*analyze || result.Diagnosis.Status == mutation.MissingProperty) {
 			search, cancel := context.WithTimeout(ctx, limits.Timeout)
-			advice, err := advisor.Suggest(search, files, map[string][]byte{name: []byte(variant)}, tool)
+			advice, err := advisor.Suggest(search, files, map[string][]byte{name: []byte(variant.source)}, tool)
 			cancel()
 			if err != nil {
 				result.SuggestionError = err.Error()
@@ -362,7 +367,7 @@ func (edit mutationEdit) rewrite(base mutationModel, tool string) (mutationModel
 	return loadMutationModel(base.name, src[:i]+*edit.To+src[end:], tool, nil, &base)
 }
 
-func (edit mutationEdit) compare(ctx context.Context, base mutationModel, baseline []mutationCheck, scope mutationScope, tool string) (mutationResult, string) {
+func (edit mutationEdit) compare(ctx context.Context, base mutationModel, baseline []mutationCheck, scope mutationScope, tool string) (mutationResult, mutationModel) {
 	trial := mutation.Mutation{Name: edit.Name, Baseline: base.subject}
 	for _, property := range edit.Expect {
 		trial.Expected = append(trial.Expected, mutationFailure(property))
@@ -406,5 +411,5 @@ func (edit mutationEdit) compare(ctx context.Context, base mutationModel, baseli
 		rank = max(rank, slices.Index(priority, check.Outcome))
 	}
 	result.Outcome = priority[rank]
-	return result, variant.source
+	return result, variant
 }

@@ -11,7 +11,11 @@ func FirstBad[S comparable, Op, Reply any](ctx context.Context, m Model[S, Op, R
 	if full.Outcome != NonLinearizable {
 		return full
 	}
+	return s.firstBad(full)
+}
 
+// Share the confirmed full probe and its budget with conflict reduction.
+func (s *search[S, Op, Reply]) firstBad(full Result) Result {
 	// A legal order projects to any earlier cut by stopping after the last
 	// required operation, retaining any earlier pending effects. Since a new
 	// invocation alone can be omitted, the last response is a known bad cut.

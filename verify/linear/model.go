@@ -24,7 +24,8 @@ type Model[S comparable, Op, Reply any] struct {
 	EqualReply func(Reply, Reply) bool
 }
 
-// Limits caps unique search configurations. Prefix searches share one budget.
+// Limits caps configurations across all probes of a check. For conflict
+// cores this includes the root and each step of every necessity replay.
 type Limits struct {
 	Configs int `json:"configs"`
 }

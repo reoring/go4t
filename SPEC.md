@@ -1702,6 +1702,10 @@ go4t check [--full-types] [--trace-rewrites[=LAW]] FILE.gt|DIR...
 go4t build [--full-types] [-o FILE | --emit-go DIR [--package NAME]] FILE.gt|DIR...
 go4t run [--full-types] FILE.gt|DIR... [-- args...]
 go4t test FILE.gt|DIR...
+go4t test MODEL --property NAME [--trials N] [--seed N] [--shrink] [--timeout DURATION] [--emit-witness NEW_DIR]
+go4t test MODEL --replay DIR
+go4t simulate MODEL (--scenario NAME [--seed N] [--steps N] [--emit-evidence NEW_DIR] | --replay DIR)
+go4t explore MODEL --reach NAME [--states N] [--depth N] [--timeout DURATION] [--emit-evidence NEW_DIR]
 go4t eval 'EXPR' [FILE.gt|DIR...]
 go4t analyze DIR|DIR/...
 go4t check [--full-types] [--trace-rewrites[=LAW]] DIR/...
@@ -1712,9 +1716,9 @@ go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] 
 go4t controller FILE.gt -o DIR
 go4t verify --against GO_PACKAGE [--func NAME] [--candidate NAME] [--engine finite|smt] [--ints LOW:HIGH] [--string VALUE]... [--limit N] [--timeout DURATION] FILE.gt|DIR
 go4t explore FILE.gt|DIR [--invariant NAME] [--states N] [--depth N] [--timeout DURATION] [--replay REPORT] [--save-test NEW_test.go]
-go4t linearize FILE.gt|DIR --history FILE [--shrink prefix] [--configs N] [--timeout DURATION] [--emit-evidence NEW_DIR]
+go4t linearize FILE.gt|DIR --history FILE [--shrink prefix|core] [--configs N] [--timeout DURATION] [--emit-evidence NEW_DIR | --check-core DIR]
 go4t shrink FILE.gt|DIR --witness FILE [--invariant NAME | --progress NAME] [--budget N] [--timeout DURATION] [--emit-witness NEW_DIR]
-go4t mutate FILE.gt --plan FILE [--states N] [--timeout DURATION] [--cover-budget N] [--suggest-laws] [--emit-report NEW_DIR]
+go4t mutate FILE.gt --plan FILE [--states N] [--timeout DURATION] [--cover-budget N] [--analyze-survivors] [--suggest-laws] [--emit-report NEW_DIR]
 go4t prove FILE.gt|DIR [--invariant NAME] [--candidate NAME]... [--strengthen auto] [--pairs N] [--states N] [--timeout DURATION] [--emit-proof NEW_DIR]
 go4t discover FILE.gt|DIR [--family NAME] [--allowed NAME] [--emit-proof NEW_DIR | --check DIR | --baseline DIR | --require FILE] [--emit-discovery NEW_DIR]
 go4t freshness POLICY.gt [--go GO_PACKAGE --func NAME [--against OLD_PACKAGE]] [--timeout DURATION] [--replay REPORT]
@@ -1902,10 +1906,39 @@ go4t lsp
   boundary ordinals give one real-time order; client labels add no edges.
   A response before an invocation forces that order. A pending call has
   neither response nor output and may be omitted or take effect once after
-  invocation. Only `LINEARIZABLE` exits zero. An order witnesses one history,
+  invocation. Only `LINEARIZABLE` exits zero in search mode. An order witnesses one history,
   not all schedules. Exhausted resources cannot establish nonlinearity.
   `--shrink prefix` searches response boundaries, masking all later replies
   rather than deleting writes from a recorded execution.
+  `--shrink core` instead removes response constraints. An optional call
+  can still take effect once after invocation. The certificate names an
+  inclusion-minimal conflicting set, not necessarily a smallest one. For
+  each necessary response it supplies a legal order when that response
+  is also relaxed. `--check-core DIR` exits zero for a verified conflict
+  certificate, **not** a legal history. It rechecks the conflicting history
+  and the relaxed conflict, then validates the individual orders.
+- `test --property NAME` selects a `//go4t:property NAME` declaration and a
+  public monomorphic Bool predicate. `//go4t:property NAME requires GUARD`
+  filters inputs with a separate same-signature predicate. This is not
+  `law requires`; the eligibility and proof rules of `sample(N)` are unchanged.
+  Only trials with accepted inputs can pass. Generated inputs and reduced
+  failures are tests, never proof terms. `--replay DIR` is a strict retest of
+  the recorded choices against the pinned subject; it never silently generates
+  replacements. See [generated tests](docs/cli.md#generate-and-replay-inputs).
+- `simulate` executes the selected model scenario under a cooperative virtual
+  clock. It controls explicit action boundaries only. Equal tick values do not
+  select a fixed winner; the chosen ready action is recorded. A replay must
+  consume the recorded choices and compare newly observed results. A cutoff
+  does not certify safety. A completed safe run is `TESTED`, not exhaustive.
+- `explore --reach NAME` evaluates all sites in a named finite-state plan.
+  Its traversal verdict reports graph closure separately from the requirements.
+  `always P Q` requires an active P as well as Q whenever P holds;
+  `alwaysOrUnreachable P Q` permits no active P. `reachable P`, `unreachable P`,
+  `sometimes P Q` (P and Q in one state) and `occurs E` (a credited edge)
+  are state or transition obligations, not temporal progress. An incomplete
+  traversal can supply a concrete witness but cannot establish absence.
+  Exit zero requires an exhaustive traversal with all obligations satisfied
+  or explicitly optional. See [reachability](docs/cli.md#check-activation).
 - `shrink` replays an ordinary safety counterexample against the selected
   model. `--progress NAME` instead requires a progress report for the same
   subject, including original `--fairness`, `--states`, `--depth`, `--edges`
@@ -1922,6 +1955,10 @@ go4t lsp
   logical equivalence. `--suggest-laws` diagnoses surviving changes without
   changing their outcome. Only a baseline law checked against its source and
   lost on a concrete variant trace can be suggested. It is not adopted.
+  `--analyze-survivors` attributes a miss only at the instrumented model
+  boundary. Missing evidence is unknown, not an equivalence claim. When
+  combined with `--suggest-laws`, only confirmed missing-property cases
+  trigger discovery. Neither option changes the gate decision.
   [Examples and input contracts](docs/cli.md#check-recorded-calls).
 - `discover` uses the isolated flat transition profile above, with at least
   one Int field and no required target predicate. `--family` selects `all`

@@ -29,6 +29,9 @@
 | `go4t build [--full-types] --emit-go DIR [--package NAME] FILE.gt\|DIR...` | Go ソースのみ出力。パッケージ名の既定値は `main`。別名を指定すると型付き export を生成(§8.7)。 |
 | `go4t run [--full-types] FILE.gt\|DIR... [-- args...]` | ビルドして実行。stdin を継承、終了コードを保持。 |
 | `go4t test FILE.gt\|DIR...` | `Bool` または `IO[Bool]` を返す引数なしの `testName` 関数を実行。 |
+| `go4t test MODEL --property NAME` | [入力の生成と反例の再生](#入力の生成と反例の再生)。 |
+| `go4t simulate MODEL --scenario NAME` | [仮想時刻で実行して再生](#仮想時刻で実行して再生)。 |
+| `go4t explore MODEL --reach NAME` | [条件が実際に成立するか確認](#条件が実際に成立するか確認)。 |
 | `go4t eval 'EXPR' [FILE.gt\|DIR...]` | 純粋値または IO 結果を評価。import は最初のファイルから。 |
 | `go4t bind IMPORT [FILE.gt\|DIR...] [-o FILE.gt\|DIR] [--prefix STR] [--shim DIR]` | 確認用または従来の連携用に宣言と任意の Go shim を生成。 |
 | `go4t fmt [-w\|-d\|-l] FILE...\|DIR` | 正規整形。`-l` は差分があれば 1 で終了。 |
@@ -359,6 +362,88 @@ go4t explore controller/finalizer/model --progress Cleanup --using-abstraction "
 詳細モデルの全探索は省略できません。単発の検査より、同じグラフで公平性を変えて繰り返し検査する
 場合に向いています。[上限と出力形式](cli.md#build-a-checked-quotient)・[ADR 0052](adr/0052-checked-behavioral-abstraction.md)。
 
+## 条件が実際に成立するか確認
+
+一度も公開しない実装でも「公開時は承認済み」を満たします。
+[公開モデル](../examples/adequacy/publication/model.gt)では公開状態に到達できることも要求します。
+
+```sh
+model=examples/adequacy/publication
+go4t explore "$model" --reach Publication
+go4t explore "$model" --progress Delivery --fairness declared
+```
+
+最初のコマンドは `//go4t:reach Publication` 以下の条件を一つの有限グラフで検査します。
+`reachable P` は到達例、`unreachable P` は到達不能を要求します。`sometimes P Q`
+では同じ状態で P と Q が成立する必要があります。`always P Q` では P が成立する
+状態が一つ以上あり、どの P でも Q が必要です。前件が成立しなくてもよい場合のみ
+`alwaysOrUnreachable P Q` を使います。`occurs E` は許可され、実行として数えた遷移を
+要求します。自己ループも既定では数えるので、必要なら `taken` で条件を指定します。
+
+`traversal` は探索の完了を示し、各条件の成否と証拠は `sites` にあります。`VACUOUS`、
+`VIOLATED`、未完了は成功になりません。探索上限は `--states`、`--depth`、`--timeout`。
+`--emit-evidence NEW_DIR` で `evidence.json` を保存します。2 番目は公平性を仮定した
+進行性の検査です。一度到達できることと、いつか必ず完了することは違います。
+
+Go からは `verify/reach.NewPlan`、`Sample`、`Observe`、`Edge`、`Merge` を使います。
+同じ計画で実行 ID を区別してください。処理前後の一致だけでは途中の遷移を観測した
+ことになりません。試験での `NOT_OBSERVED` は到達不能の証明ではありません。
+
+## 仮想時刻で実行して再生
+
+```sh
+out=$(mktemp -d)
+model=examples/adequacy/publication
+go4t simulate "$model" --scenario Race --seed 42 --emit-evidence "$out/run"
+go4t simulate "$model" --replay "$out/run"
+```
+
+`//go4t:scenario Race safe` で不変条件を指定します（省略時 `safe`）。
+`//go4t:at T ID EVENT [fault]` は非負の仮想時刻に一意な ID の操作を予約します。
+例では時刻 1 に承認と公開が競合し、時刻 2 に再試行します。`fault` は障害の予算に
+数える印で、動作はモデル側で定義します。正常に終わってもその実行だけの `TESTED` です。
+不変のスカラーを含むレコードと列挙型の状態に対応します。`allowed`、`taken`、`enabled`
+を指定したモデルは、制約を無視せず拒否します。既定はシード 1、実行・保留・障害の
+各上限 1,000、`quantum` 1、実行時間 30 秒です。
+
+`--time-mode idle` は実行可能な操作がないときに、`explicit` は明示的な選択で、
+`bounded` は `--quantum` 回の実行後にも、次のタイマーまで時間を進めます。
+`--steps`、`--max-time`、`--max-pending`、`--max-faults`、`--timeout` は上限です。
+同じツールとモデルで記録先を指定すると、観測値ではなく選択を再生します。
+候補のずれと、同じ選択で観測値が異なる場合は区別します。
+
+Go の `verify/simulation.Run` は明示した操作境界だけを制御します。`Enumerate` は
+初期化して選び直せる順序を探索します。任意の goroutine は制御しません。
+`Network` では要求と応答が別々に配送されます。永続データと過去の観測値はアダプター
+が保持します。応答消失・再起動・待機の取り消しは確定済みの書き込みを戻しません。
+
+## 入力の生成と反例の再生
+
+```sh
+out=$(mktemp -d)
+model=examples/adequacy/postage
+go4t test "$model" --property memberRate --trials 100 --shrink --emit-witness "$out/bug"
+go4t test "$model" --replay "$out/bug"
+```
+
+[送料の例](../examples/adequacy/postage/model.gt)は会員にも課金するため、どちらも
+意図的に失敗します。独立したコメント `//go4t:property memberRate requires validOrder`
+は公開された単相の Bool 述語と、同じ引数を取る任意の事前条件を指定します。
+数量が正でない入力は除外します。すべて除外された試験は成功ではありません。
+`--seed` で生成を再現し、`--shrink` で反例を縮小できます。`witness.json` を含む
+ディレクトリを同じツールとソースで再生してください。入力値を含みうるため扱いに注意してください。
+
+既定は 100 試行（指定範囲 1〜100000）、シード `0x674f3474`、実行上限 30 秒です。
+`--shrink` は 4096 回まで再検査します。入力は `Int`、`Bool`、`String`、`Float`、
+引数なしの列挙型、レコード、長さ 0〜3 のリストに対応します。展開後の入力の上限は
+1024 ノード、証拠ファイルは 8 MiB です。独自の入力や深さを制限した再帰木は
+Go API を使います。
+
+通常の `go4t test` と `sample(N)` の意味は変わりません。成功は `TESTED` であり、
+証明や書き換えの補題にはなりません。Go の `verify/property` は保存した反例を先に
+再生する検査や差分比較にも使えます。`verify/decision` は候補の識別子と順序、
+または正確なビット幅を記録します。未消費の選択を `Finish` で確認します。
+
 ## 並行履歴を検査する
 
 [予約モデル](../examples/counterexamples/reservation/reservation.gt)では、確定の応答を失って
@@ -396,6 +481,22 @@ Go では `replay.Recorder[Op, Reply]` のゼロ値を共有し、`Invoke`、`Re
 履歴の検査、逐次順序の照合、最初の違反応答の特定に使います。探索上限は違反では
 ありません。記録済みの書き込みだけを消すと正常な読み取りまで違反に見えるため、
 操作を減らしたい場合は実装を初期化し、応答を取り直します。
+
+### 矛盾する応答を切り分ける
+
+```sh
+out=$(mktemp -d)
+dir=examples/counterexamples/reservation
+go4t linearize "$dir" --history "$dir/double-charge.json" --shrink core --emit-evidence "$out/core"
+go4t linearize "$dir" --history "$dir/double-charge.json" --check-core "$out/core"
+```
+
+矛盾を確認した探索は終了 1、証拠の再検査に成功すると終了 0 です。履歴が正しくなった
+意味ではありません。同じ履歴、モデル、ツール、上限で再検査します。`core.required`
+には必須の応答 ID が入ります。他の呼び出しも、実行された可能性は残します。
+`core.necessity` は必須の応答を一つずつ緩和したときの合法な順序です。これ以上一つも
+緩和できないことを確認しますが、件数が最小とは限りません。残高 80 だけでも矛盾を
+示せますが、それだけでは二重請求の再現手順になりません。
 
 ## 反例を縮小する
 
@@ -443,6 +544,15 @@ go4t mutate "$dir/seats.gt" --plan "$dir/strong.json"
 被覆する `cover` は別に読みます。最小性は指定した変異についてのみで、不明なセルが
 ある場合や `--cover-budget` 打ち切り時には確定しません。`--emit-report NEW_DIR` は
 `report.json` を保存します。
+
+`--analyze-survivors` では変異を見逃した理由を調べられます。変更箇所を通らなかった、
+途中で差が消えた、差を観測しなかった、要求が差を識別しなかった場合を、計測した
+境界で区別します。証拠不足は `UNKNOWN` で、同値性の証明ではありません。
+`--suggest-laws` と併用すると `MISSING_PROPERTY` のときだけ法則を探索します。
+CLI の計測対象は Bool・Int・String の平坦な状態と、イベントを直接照合するガードなしの
+分岐です。述語がどのフィールドを読んだか確定できなければ `UNKNOWN` です。
+実装側では変更直後・外部境界・実際の観測値を含むペアを `mutation.Diagnose` に渡します。
+判定はその実行ペアについてのみです。
 
 Go では `verify/mutation` の `Evaluate` と `Coverage` を使います。正常版・変異版を
 別々に固定し、仕様、観測方法、範囲、上限を揃えます。`ConformanceResult.Assessment`

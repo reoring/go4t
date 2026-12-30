@@ -1,0 +1,15 @@
+package postage
+
+// The checkout forgot the member discount. A single item is enough to
+// expose the overcharge. Reject nonsensical quantities before comparing.
+//go4t:property memberRate requires validOrder
+
+func validOrder(units Int, member Bool) Bool { units > 0 }
+
+func charge(units Int, member Bool) Int {
+  if units == 1 { 300 } else { 500 }
+}
+
+func memberRate(units Int, member Bool) Bool {
+  !member || charge(units, member) == 0
+}
