@@ -15,6 +15,7 @@
 | `go4t explore FILE.gt\|DIR --progress NAME` | [Check eventual completion](#check-eventual-completion) and replay a fair infinite counterexample. |
 | `go4t explore FILE.gt\|DIR --conformance NAME --emit-traces NEW_DIR` | [Generate a transition cover](#compare-model-traces-with-go) for a Go test adapter. |
 | `go4t prove FILE.gt\|DIR [--composition NAME] [--invariant NAME] [--strengthen auto] [--emit-proof NEW_DIR]` | [Prove inductive safety](#prove-inductive-safety) and emit ordinary, independently checkable laws. |
+| `go4t prove MODEL --engine cegar` | [Find a safety proof](#find-a-safety-proof-without-enumerating-detail-states) by refining a predicate abstraction. |
 | `go4t freshness POLICY.gt [--go DIR --func NAME]` | Check whether an observed fact still holds after interfering calls. |
 | `go4t build [--full-types] [-o FILE] FILE.gt\|DIR...` | Build an executable; retain generated Go sources beside the input. |
 | `go4t build [--full-types] --emit-go DIR [--package NAME] FILE.gt\|DIR...` | Emit Go sources only; package defaults to `main`. Other package names produce typed exports (§8.7). |
@@ -310,6 +311,65 @@ The diagnostic budgets are `--pairs 1000000` across selection rounds,
 excluding compilation. At most 256 helpers are considered. `BOUNDED` and
 `UNSUPPORTED` do not establish safety. The [proof contract](adr/0047-inductive-invariant-verification.md)
 covers neither eventual progress nor arbitrarily many participants.
+
+### Find a safety proof without enumerating detail states
+
+The [reservation model](../cmd/go4t/testdata/symbolic/reservation/model.gt)
+reserves the next generation. `Advance` cancels the reservation. Delivery
+increments the generation without testing the reserved number. The safety
+condition is not inductive by itself: an unreachable pending request for
+the wrong number could still be delivered.
+
+```sh
+model=cmd/go4t/testdata/symbolic/reservation/model.gt
+out=$(mktemp -d)
+go4t prove "$model" --engine cegar --invariant safe --emit-proof "$out/proof" --emit-discovery "$out/search"
+go4t check "$out/proof"
+go4t prove "$model" --engine cegar --invariant safe --check "$out/proof"
+```
+
+The first command tries the property directly. If necessary it uses
+counterexample-guided abstraction refinement (CEGAR) to discover a
+stronger region. `check` replays the ordinary laws. `prove --check` also
+binds them to the original files, tool, target and any `--allowed NAME`
+restriction. Keep the proof directory unchanged. The optional discovery
+directory is separate: it describes the candidate graph and traces,
+predicates, refinement history, region and work. It is not evidence of
+safety and is unnecessary for rechecking.
+
+Use one isolated, import-free package with a flat `State` record of Bool,
+wrapping Int or nullary enums, a nullary `Event` enum, pure nonrecursive
+`initial() State`, `step(State, Event) State` and `safe(State) Bool`.
+Use `--invariant NAME` to select a different property. `--allowed NAME`
+restricts the claim to transitions admitted by a `(State, Event) Bool`
+function. `--predicate NAME` (repeatable) suggests a Boolean distinction;
+its truth is never assumed. Do not combine this engine with `--pairs`,
+`--strengthen`, `--candidate`, `--composition` or `--population`.
+
+`--backend native` is the default. `--backend hybrid` requires `z3` on PATH
+for discovery; it cannot turn an unanswered query into an impossible edge.
+Neither backend uses a solver to certify the generated induction proof.
+`--require-simulation` adds a separate gate: verify the selected relation
+covers all permitted successors on its closed safe region. Only a checked
+simulation can be reused as such. A direct proof does not certify the
+relation, temporal properties, external systems or an implementation.
+
+`PROVED` requires checked base, preservation and consequence. A top-level
+`COUNTEREXAMPLE` contains the first violating prefix of the replayed word
+(`[]` at start), not necessarily a shortest concrete counterexample. A
+spurious path or failed proof is never a counterexample. `UNKNOWN` means
+the search did not establish the claim, `BOUNDED` a resource cutoff, and
+`UNSUPPORTED` an input outside this profile. Only `PROVED` exits zero.
+An additional failed simulation gate keeps the proof result separate.
+
+Default ceilings across the run: `--states 100000 --edges 2000000
+--predicates-limit 16 --candidate-limit 4096 --refinements 32
+--replay-steps 100000 --smt-queries 2048 --proof-limit 256 --timeout 30s`.
+At most 64 active predicates including the violation bit. Optional simulation
+checking is limited to 1,024 block/event rows and 1 MiB of generated source.
+An `auto` or `sample` proof in the input is outside the solver-free profile.
+Programs can take
+more time to prove than to explore. See [ADR 0053](adr/0053-symbolic-abstraction-and-cegar.md).
 
 ### Compose guarantees on one model
 

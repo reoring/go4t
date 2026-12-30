@@ -19,6 +19,7 @@
 | `go4t explore FILE.gt\|DIR --progress NAME` | [処理がいつか完了するか](#処理がいつか完了するかを調べる)を検査し、無限に繰り返せる反例を再生。 |
 | `go4t explore FILE.gt\|DIR --conformance NAME --emit-traces NEW_DIR` | [モデルと Go 実装を比較](#モデルと-go-実装を比較する)するためのトレースを生成。 |
 | `go4t prove FILE.gt\|DIR [--composition NAME] [--invariant NAME] [--strengthen auto] [--emit-proof NEW_DIR]` | [帰納法で安全性を証明](#帰納法で安全性を証明する)し、通常の `check` で再検査できる法則を出力。 |
+| `go4t prove MODEL --engine cegar` | [詳細状態を列挙せずに安全性の証明を探す](#詳細状態を列挙せずに安全性の証明を探す)。 |
 | `go4t freshness POLICY.gt [--go DIR --func NAME]` | 観測から使用までに別の呼び出しを挟んでも、判断の根拠が成立するかを検査。 |
 | `go4t build [--full-types] [-o FILE] FILE.gt\|DIR...` | 実行ファイルをビルドし、生成した Go ソースを入力の隣に残す。 |
 | `go4t build [--full-types] --emit-go DIR [--package NAME] FILE.gt\|DIR...` | Go ソースのみ出力。パッケージ名の既定値は `main`。別名を指定すると型付き export を生成(§8.7)。 |
@@ -225,6 +226,33 @@ go4t prove "$models/delivery.gt" --composition Delivery --strengthen auto
 `--candidate` は共通の候補を指定します。どちらも検査するイベントは減らしません。
 `--composition` がなければ通常の帰納証明です。常に拒否する実装と区別するため、
 成功経路は `go4t test` で別に確認してください。
+
+### 詳細状態を列挙せずに安全性の証明を探す
+
+[予約配送モデル](../cmd/go4t/testdata/symbolic/reservation/model.gt) は次の世代への配送を予約し、
+世代が進んだら予約を取り消します。配送時には番号を比較しないので、安全条件だけでは
+到達不能な誤予約を排除できません。次の例では探索して見つけた補助条件を通常の法則として検査します。
+
+```sh
+model=cmd/go4t/testdata/symbolic/reservation/model.gt
+out=$(mktemp -d)
+go4t prove "$model" --engine cegar --invariant safe --emit-proof "$out/proof" --emit-discovery "$out/search"
+go4t check "$out/proof"
+go4t prove "$model" --engine cegar --invariant safe --check "$out/proof"
+```
+
+`check` は法則を、`prove --check` は元のソース・対象関数・入力制約との対応も検査します。
+探索記録は再検査に不要です。`--backend hybrid` は探索時に Z3 を使える環境で指定します。
+既定の `native` と同様、帰納的証明の再検査には Z3 を使いません。
+
+`State` は Bool・64 ビットで折り返す Int・引数なし列挙型の平坦なレコードです。
+`--predicate NAME` は状態を区別する候補であり、前提ではありません。`--allowed NAME` で
+入力を制限した場合は、その関数が許可する遷移だけが証明対象です。`--require-simulation` を
+指定すると、安全性の証明に加えて抽象遷移が詳細遷移を含むことも要求します。
+
+`PROVED` のときだけ成功です。`COUNTEREXAMPLE` は初期状態から再生した実際の違反です。
+抽象経路だけでは違反としません。上限に達した場合は `BOUNDED`、証明できなければ `UNKNOWN`、
+非対応の入力には `UNSUPPORTED` を返します。[上限と対応範囲](cli.md#find-a-safety-proof-without-enumerating-detail-states)。
 
 ## 保存する情報を指定して商モデルを作る
 

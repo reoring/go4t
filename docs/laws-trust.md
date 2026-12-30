@@ -94,6 +94,16 @@ cannot supply a proof or establish a feasible execution of the original Go.
   checked quotient nor a replay establishes external fairness or closes a law.
   See [ADR 0052](adr/0052-checked-behavioral-abstraction.md).
 
+- **Symbolic safety.** The symbolic transfer, SAT answers, abstract trace
+  and inferred region are search aids, not proof rules. `prove --engine
+  cegar` binds generated laws to the original initial state, every allowed
+  transition and the selected safety predicate. Its checked induction proof
+  can outlive the search and does not depend on the optional Z3 discovery
+  backend. This still trusts typed statement binding, the ordinary native
+  checker and its dependence checks. A separate simulation check is needed
+  to claim coverage by a particular may relation. Concrete violations depend
+  on replay through the compiler and Go value mirrors ([ADR 0053](adr/0053-symbolic-abstraction-and-cegar.md)).
+
 ## 3. What a proved law does not say
 
 - Nothing about `IO`, externs outside the whitelist, `Float`, `std/set`,

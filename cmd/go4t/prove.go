@@ -20,6 +20,8 @@ import (
 
 func runProve(flags *flag.FlagSet, args []string) error {
 	var req induction.Request
+	var sym symbolicOptions
+	sym.register(flags)
 	var pop populationOptions
 	pop.register(flags, false)
 	flags.StringVar(&req.Target, "invariant", "safe", "public State predicate")
@@ -58,6 +60,15 @@ func runProve(flags *flag.FlagSet, args []string) error {
 		return fmt.Errorf("prove: expected positive limits and at most %d pairs", engine.MaxPairs)
 	}
 	input := flags.Arg(0)
+	if err := sym.validate(flags); err != nil {
+		return fmt.Errorf("prove: %w", err)
+	}
+	if sym.enabled {
+		sym.request.Target = req.Target
+		sym.request.Limits.States = req.Limits.States
+		sym.request.Limits.Timeout = req.Limits.Timeout
+		return sym.run(input, *out)
+	}
 	if pop.name != "" {
 		if err := pop.validate(flags); err != nil {
 			return err
