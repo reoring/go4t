@@ -62,3 +62,42 @@ Run `go test -count=1 -v ./cmd/go4t/testdata/abstraction` and, in `controller`,
 `go test -tags conformancepoc -count=1 -v ./finalizer -run '^TestAbstraction'`.
 These are finite development experiments. No claim about live scheduling,
 external storage, arbitrary Go programs or a new proof rule.
+
+## Follow-up experiment contracts
+
+Keep the A–G fixtures as independent controls. H–J are private `package lab`
+tests staged by `TestAbstraction`; K is an independent `package abstraction`
+test using the same checkout compiler. No changes to public evidence, runtime,
+language or CLI. The initial run used Go 1.27.5 on Linux amd64: 748 reachable
+Finalizer states, 11,220 edges, 260 Full classes, 32 Temporal classes and
+eight sufficient assignments among 81. These are comparison targets, not
+inputs to a partition, candidate generator or checker.
+
+- H (`lab/composition*_test.go`): take only reachable tuples of classes from
+  Safety, Observation, Effects and Temporal. Join synchronized component
+  outputs and successors and lift their behavioral tests by restricting
+  observations to each component, not by testing class IDs. Compare the
+  resulting relation and behavior with direct Full refinement, validate
+  against fresh source callbacks and reject incompatible evidence. This
+  reuse presupposes the same concrete domain, initial state, alphabet and
+  transition semantics; adding a command is not adding an observation.
+- I (`lab/guard*_test.go`): recover both applicability and rejection from
+  Patch traces, with all raw Boolean fields eligible, no preselected armed
+  subset. Check on all reachable Release states, including the two repair
+  variants. Distinguish a guard supported by evidence of an attempt from a
+  non-unique factorization of the rejection bit alone. Include a restricted
+  vocabulary control and report equivalent candidates.
+- J (`lab/measure*_test.go`): separate graph discovery/materialization,
+  refinement, certificate construction, verification and one vs 81 temporal
+  checks. Use the same engine and fairness vectors on both sides. Report
+  actual encoded evidence bytes and isolated peak memory; distinguish the
+  exhaustive pair oracle from normal certificate checking. Compare costs
+  including setup, not just state counts. Timings are observations, never
+  pass criteria. Exclude compiler startup from model timings.
+- K (`generation*` beside `cegar/`): keep two wrapping Int generations in
+  the concrete model and use equality in the actual delivery decision.
+  Contrast copying a generation with incrementing it: test loss of exactness,
+  a sound may relation, feasibility, refinement or explicit unknown, and
+  real failure replay. Require ordinary laws for start, transition inclusion
+  and safety reflection and a falsified unsound transition rule. No claim
+  to solve arbitrary integer relations or to synthesize the may table.

@@ -1,0 +1,90 @@
+package cegar
+
+// A delivery queued before revocation must be cancelled. The faulty
+// implementation instead leaves a stale delivery in the queue.
+type Phase = Idle | Queued | Stale | Leaked deriving Eq
+type Event = Issue | Revoke | Deliver | Zero | One
+type State = {phase: Phase, history: Int}
+
+func initial() State { State(Idle, 0) }
+
+func safe(s State) Bool { s.phase != Leaked }
+
+// Int wraps at 64 bits. At any reachable phase, appending the bits of an
+// arbitrary word, high bit first, reaches that history without changing phase.
+func step(s State, e Event, faulty Bool) State {
+  match e {
+    Issue => if s.phase == Leaked { s } else { s{phase: Queued} }
+    Revoke => if s.phase != Queued { s } else if faulty { s{phase: Stale} } else { s{phase: Idle} }
+    Deliver => if s.phase == Stale || s.phase == Leaked { s{phase: Leaked} } else { s{phase: Idle} }
+    Zero => s{history: s.history * 2}
+    One => s{history: s.history * 2 + 1}
+  }
+}
+
+// Bad is always visible. Clear also contains each untracked safe phase.
+type View = {queued: Bool, stale: Bool}
+type Block = Clear | Pending | Expired | Bad deriving Eq
+
+func start() Block { Clear }
+
+func safeBlock(b Block) Bool { b != Bad }
+
+func _queued(v View) Block { if v.queued { Pending } else { Clear } }
+
+func _stale(v View) Block { if v.stale { Expired } else { Clear } }
+
+func project(s State, v View) Block {
+  match s.phase {
+    Idle => Clear
+    Queued => _queued(v)
+    Stale => _stale(v)
+    Leaked => Bad
+  }
+}
+
+// A separate, nondeterministic transition table. In particular, a hidden
+// stale delivery gives Clear two successors on Deliver: Clear and Bad.
+func may(a Block, e Event, b Block, v View, faulty Bool) Bool {
+  if a == Bad {
+    b == Bad
+  } else {
+    match e {
+      Issue => b == _queued(v)
+      Revoke => (a != Pending && b == a) || (a == _queued(v) && b == (if faulty { _stale(v) } else { Clear }))
+      Deliver => (a != Expired && b == Clear) || (a == _stale(v) && b == Bad)
+      Zero | One => a == b
+    }
+  }
+}
+
+law initialIncluded(v View) {
+  project(initial(), v) == start()
+}
+
+// Split only the controls. The history remains symbolic in every branch.
+law stepIncluded(e Event, s State, v View, faulty Bool) {
+  may(project(s, v), e, project(step(s, e, faulty), v), v, faulty)
+} proof {
+  match s.phase {
+    Leaked => match e
+    Idle | Queued | Stale => match v.queued {
+      true | false => match v.stale {
+        true | false => match e {
+          Revoke => match faulty
+          Issue | Deliver | Zero | One => refl
+        }
+      }
+    }
+  }
+}
+
+law safetyReflected(s State, v View) {
+  !safeBlock(project(s, v)) || safe(s)
+} proof {
+  match s.phase {
+    Idle | Leaked => refl
+    Queued => match v.queued
+    Stale => match v.stale
+  }
+}
