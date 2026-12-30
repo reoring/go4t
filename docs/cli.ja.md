@@ -16,6 +16,7 @@
 | `go4t verify --against DIR FILE.gt\|DIR` | 元の Go と生成 Go の返り値を比較。既定は有限領域、`--engine smt` は Z3 で Bool と int64 を検証。 |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | `initial` から `step` を幅優先で探索し、違反に至る最短のイベント列を表示。 |
 | `go4t explore FILE.gt\|DIR --progress NAME` | [処理がいつか完了するか](#処理がいつか完了するかを調べる)を検査し、無限に繰り返せる反例を再生。 |
+| `go4t explore FILE.gt\|DIR --conformance NAME --emit-traces NEW_DIR` | [モデルと Go 実装を比較](#モデルと-go-実装を比較する)するためのトレースを生成。 |
 | `go4t prove FILE.gt\|DIR [--composition NAME] [--invariant NAME] [--strengthen auto] [--emit-proof NEW_DIR]` | [帰納法で安全性を証明](#帰納法で安全性を証明する)し、通常の `check` で再検査できる法則を出力。 |
 | `go4t freshness POLICY.gt [--go DIR --func NAME]` | 観測から使用までに別の呼び出しを挟んでも、判断の根拠が成立するかを検査。 |
 | `go4t build [--full-types] [-o FILE] FILE.gt\|DIR...` | 実行ファイルをビルドし、生成した Go ソースを入力の隣に残す。 |
@@ -223,6 +224,68 @@ go4t prove "$models/delivery.gt" --composition Delivery --strengthen auto
 `--candidate` は共通の候補を指定します。どちらも検査するイベントは減らしません。
 `--composition` がなければ通常の帰納証明です。常に拒否する実装と区別するため、
 成功経路は `go4t test` で別に確認してください。
+
+## モデルと Go 実装を比較する
+
+```sh
+out=$(mktemp -d)
+go4t explore controller/finalizer/model --conformance Cleanup \
+  --coverage transitions --emit-traces "$out/review"
+```
+
+ここでの `EXHAUSTIVE` は**モデルの遷移**が対象です。748 状態、自己ループ 7,174 件を
+含む 11,220 遷移を、10,473 本のトレースで網羅します。`--states`、`--edges`、
+`--depth`、`--steps`（全トレースの合計長）、`--timeout` で上限を指定できます。
+出力先は入力ディレクトリの外の新規ディレクトリです。探索が途中で打ち切られた場合は
+不完全な結果を出力先に残しません。
+
+[Finalizer モデル](../controller/finalizer/model/lifecycle.gt)の宣言例です。
+観測値には、成果物に含めてよい情報だけを選んでください。
+
+```go4t
+//go4t:conformance Cleanup
+//go4t:observe boundary
+//go4t:effects required
+//go4t:reads Primary Database ObserveProvider Current
+```
+
+`boundary(State) Observation` は Bool と列挙型からなる平坦なレコードを返します。
+任意の `required(State, Event, State) List[Effect]` で、必須の観測と副作用を
+順番に列挙します。`//go4t:reads` の項目は必須観測です。`//go4t:cost` には同じ引数で
+非負の `Int` を返す関数を指定でき、呼び出し回数の上限を別に検査できます。
+余分な読み取りを省くときも、再認可の確認や書き込みを比較から落としてはいけません。
+
+Go テストでは `suite.json` を `replay.DecodeSuite` に渡し、信頼できる生成元から
+別途取得した `suite_sha256` と照合します。同じ未検証のファイルから取り出した
+ハッシュだけでは出所を保証できません。テスト、対象実装、アダプター、対応規則の版を
+固定し、変更した場合は識別子も変更します。
+
+`replay.Conform` はテストが用意した操作だけを実行します。1 対 1 の全件比較では
+経路に nil を指定します。複数イベントを一つの実装操作にまとめる場合は、操作列と、
+事前状態から展開を決める `Expand` を明示します。初期化、障害注入、対象を変更しない
+観測、撤去はテスト側の責務です。既存の `replay.Run` の契約は変わりません。
+
+[Reconciler の例](../controller/finalizer/conformance_api_test.go)では、Kubernetes
+の fake client と実際の永続 Store で 5 シナリオを比較します。1 回の Reconcile が
+複数のモデル遷移に対応しても、途中のすべてを観測できたことにはなりません。
+`mapped`、`traversed`、`observed`、`matched` とモデル全体の件数を区別します。
+`MATCHED` は実行した範囲の `TESTED` です。Controller モジュールの Go 版で実行します。
+
+```sh
+(cd controller && go test -tags conformancepoc ./finalizer -run '^TestConformanceAPI$')
+```
+
+- `verify/conformance.Refine` は有限な詳細モデルと抽象モデルの対応を検査します。
+  全到達遷移に対する `EXHAUSTIVE` は実装全体の同値証明ではありません。
+- `replay.Distinguish` は異なる履歴の後に同じ操作列を試します。`replay.Shrink` は
+  同じ不一致を保って縮約します。1 件ずつ削れなくても最短とは限りません。
+  実験的な `replay.Suggest` の候補は別の履歴と元の安全条件で再検査してください。
+  [組み合わせ例](../cmd/go4t/testdata/conformance/api_test.go)
+- `replay.Unfold` は時相検査の反例と再生結果を照合します。`PREPARED` は実行前の判定です。
+  `replay.ConformLoop` は固定した対応で実装を実行します。有限回の比較が一致しても
+  無限実行の活性を証明したことにはなりません。
+- `--contract` と `--receipt` はモデル側の証拠を検査します。採用が `BLOCKED` でも
+  モデルの検査結果は残り、終了コードは 1 です。[ADR 0051](adr/0051-trace-conformance.md)
 
 ## 処理がいつか完了するかを調べる
 

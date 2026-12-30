@@ -17,7 +17,7 @@ import (
 // Each overlay starts from the real source, removes or changes one guard or
 // operation, and runs only the indicated scenario with the original oracle.
 // The prefix is checked separately; it is not part of Difference identity.
-func confMutations(t *testing.T, model map[string][]conformance.State) {
+func confMutations(t *testing.T, model map[string][]conformance.State, file, pin string) {
 	source, err := os.ReadFile("reconciler.go")
 	must(t, err)
 	harness, err := os.ReadFile("conformance_mutation_test.go")
@@ -71,7 +71,8 @@ func confMutations(t *testing.T, model map[string][]conformance.State) {
 			dir := t.TempDir()
 			result := filepath.Join(dir, "result.json")
 			// Limit the child to the original fixtures and this scenario.
-			child := fmt.Sprintf("\nfunc TestConformanceOverlay(t *testing.T) { confChild(t, %q, %#v, %q) }\n", m.scenario, model[m.scenario], result)
+			child := fmt.Sprintf("\nfunc TestConformanceOverlay(t *testing.T) { confChild(t, %q, %#v, %q, %q, %q, %q) }\n",
+				m.scenario, model[m.scenario], result, file, pin, "mutant-"+m.name)
 			files := map[string][]byte{
 				"reconciler.go":                bytes.Replace(source, []byte(m.from), []byte(m.to), 1),
 				"conformance_mutation_test.go": append(harness, child...),
@@ -88,7 +89,7 @@ func confMutations(t *testing.T, model map[string][]conformance.State) {
 			overlay := filepath.Join(dir, "overlay.json")
 			must(t, os.WriteFile(overlay, data, 0600))
 			cmd := exec.CommandContext(t.Context(), "go", "test", "-count=1", "-tags=conformancepoc", "-overlay="+overlay,
-				"-run=^TestConformanceOverlay$", "-v", "reconciler_test.go", "races_test.go", "conformance_test.go", "conformance_mutation_test.go")
+				"-run=^TestConformanceOverlay$", "-v", "reconciler_test.go", "races_test.go", "conformance_test.go", "conformance_api_test.go", "conformance_mutation_test.go")
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("overlay execution, not a divergence: %v\n%s", err, out)
@@ -106,8 +107,12 @@ func confMutations(t *testing.T, model map[string][]conformance.State) {
 	}
 }
 
-func confChild(t *testing.T, scenario string, row []conformance.State, path string) {
+func confChild(t *testing.T, scenario string, row []conformance.State, path, suite, pin, build string) {
 	got := confProbe(t, confScenarios[scenario], row)
+	viaAPI := confRunAPI(t, suite, pin, build, [][]string{confScenarios[scenario]})
+	if string(viaAPI.Outcome) != string(got.Outcome) || viaAPI.Prefix != got.Prefix || viaAPI.Difference.Kind == "" {
+		t.Fatalf("comparison disagrees with independent oracle: API=%+v, oracle=%+v", viaAPI, got)
+	}
 	data, err := json.Marshal(got)
 	must(t, err)
 	must(t, os.WriteFile(path, data, 0600))

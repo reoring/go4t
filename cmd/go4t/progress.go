@@ -36,7 +36,7 @@ func (o *progressOptions) register(f *flag.FlagSet) {
 		return nil
 	})
 	f.BoolVar(&o.suggest, "suggest-fairness", false, "find sufficient fairness without changing the requested verdict")
-	f.IntVar(&o.edges, "edges", 2000000, "maximum progress graph transitions (0 for unlimited)")
+	f.IntVar(&o.edges, "edges", 2000000, "maximum progress or conformance graph transitions (0 for unlimited)")
 }
 
 func (o *progressOptions) validate(f *flag.FlagSet) error {

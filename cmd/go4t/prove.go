@@ -71,7 +71,7 @@ func runProve(flags *flag.FlagSet, args []string) error {
 		return err
 	}
 	if *out != "" {
-		if err := proofDestination(input, *out); err != nil {
+		if err := reviewDestination("prove", input, *out); err != nil {
 			return err
 		}
 	}
@@ -160,8 +160,8 @@ func modelFiles(input string) (map[string][]byte, error) {
 
 // Resolve the nearest existing ancestor before creating anything. A symlink
 // to the input directory must not turn an external output into a nested one.
-func proofDestination(input, output string) error {
-	if err := freshOutput("prove", output); err != nil {
+func reviewDestination(command, input, output string) error {
+	if err := freshOutput(command, output); err != nil {
 		return err
 	}
 	base, err := filepath.EvalSymlinks(input)
@@ -184,7 +184,7 @@ func proofDestination(input, output string) error {
 				return err
 			}
 			if filepath.IsLocal(rel) {
-				return errors.New("prove: output must be outside the model directory")
+				return fmt.Errorf("%s: output must be outside the model directory", command)
 			}
 			return nil
 		}

@@ -20,22 +20,34 @@ func resolveProgress(req ProgressRequest) (progressPlan, error) {
 		return progressPlan{}, fmt.Errorf("progress directives and checked model must have the same entry module")
 	}
 	var plan progressPlan
-	if err := plan.readDirectives(entry, req.Name); err != nil {
+	if err := readModelDirectives(entry, "progress", req.Name, &plan, &conformancePlan{}); err != nil {
 		return progressPlan{}, err
 	}
-	if err := plan.bindModel(req.Program, entry.Path); err != nil {
+	events, err := bindFiniteModel(req.Program, entry.Path, plan.Allowed,
+		modelRole{plan.Trigger, 1, "Bool", nil}, modelRole{plan.Goal, 1, "Bool", nil},
+		modelRole{plan.Enabled, 2, "Bool", nil}, modelRole{plan.Taken, 3, "Bool", nil})
+	if err == nil {
+		plan.Events = events
+		err = plan.orderActions()
+	}
+	if err != nil {
 		return progressPlan{}, fmt.Errorf("progress %s: %w", plan.Name, err)
 	}
 	return plan, nil
 }
 
-func (p *progressPlan) readDirectives(entry *ast.Module, requested string) error {
+// Each plan lives in one entry file. Both use the very same edge guard,
+// regardless of which plan declares it or which plan is being executed.
+func readModelDirectives(entry *ast.Module, mode, requested string, p *progressPlan, c *conformancePlan) error {
 	selectors := map[string]*string{
 		"progress": &p.Name, "when": &p.Trigger, "eventually": &p.Goal,
 		"allowed": &p.Allowed, "enabled": &p.Enabled, "taken": &p.Taken,
+		"conformance": &c.Name, "observe": &c.Observe, "effects": &c.Effects, "cost": &c.Cost,
 	}
-	lists := map[string]*[]string{"weak": &p.Declared.Weak, "strong": &p.Declared.Strong, "candidates": &p.Candidates}
-	var source *ast.File
+	lists := map[string]*[]string{
+		"weak": &p.Declared.Weak, "strong": &p.Declared.Strong, "candidates": &p.Candidates, "reads": &c.Reads,
+	}
+	source := make(map[string]*ast.File)
 	for _, file := range entry.Files {
 		for _, comment := range file.Comments {
 			text := strings.TrimSpace(strings.TrimPrefix(comment.Text, "//"))
@@ -44,48 +56,70 @@ func (p *progressPlan) readDirectives(entry *ast.Module, requested string) error
 				continue
 			}
 			if comment.Trailing {
-				return fmt.Errorf("%s:%s: progress directives must be standalone comments", file.Name, comment.Pos)
+				return fmt.Errorf("%s:%s: %s directives must be standalone comments", file.Name, comment.Pos, mode)
 			}
-			if source != nil && source != file {
-				return fmt.Errorf("%s:%s: all progress directives must be in %s", file.Name, comment.Pos, source.Name)
-			}
-			source = file
 			args := strings.Fields(line)
 			if len(args) < 2 || line != strings.TrimSpace(line) {
-				return fmt.Errorf("%s:%s: invalid progress directive //go4t:%s", file.Name, comment.Pos, line)
+				return fmt.Errorf("%s:%s: invalid %s directive //go4t:%s", file.Name, comment.Pos, mode, line)
 			}
 			kind, names := args[0], args[1:]
 			sel, list := selectors[kind], lists[kind]
+			group := "progress"
+			switch kind {
+			case "conformance", "observe", "effects", "reads", "cost":
+				group = "conformance"
+			case "allowed":
+				if source["conformance"] == file || source["progress"] == nil && mode == "conformance" {
+					group = "conformance"
+				}
+			}
 			switch {
 			case sel == nil && list == nil:
-				return fmt.Errorf("%s:%s: unknown progress directive //go4t:%s", file.Name, comment.Pos, kind)
-			case kind != "progress" && p.Name == "":
-				return fmt.Errorf("%s:%s: expected //go4t:progress before //go4t:%s", file.Name, comment.Pos, kind)
+				return fmt.Errorf("%s:%s: unknown %s directive //go4t:%s", file.Name, comment.Pos, mode, kind)
+			case source[group] != nil && source[group] != file:
+				return fmt.Errorf("%s:%s: all %s directives must be in %s", file.Name, comment.Pos, group, source[group].Name)
+			case kind != group && source[group] == nil:
+				return fmt.Errorf("%s:%s: expected //go4t:%s before //go4t:%s", file.Name, comment.Pos, group, kind)
 			case sel != nil && *sel != "" || list != nil && *list != nil:
 				return fmt.Errorf("%s:%s: duplicate //go4t:%s", file.Name, comment.Pos, kind)
 			case list != nil:
 				*list = names
 			// Only the plan name is free-standing. Selectors must resolve to
 			// actual source declarations, which can use Go keywords.
-			case len(names) != 1 || kind == "progress" && (!token.IsIdentifier(names[0]) || names[0] == "_"):
-				return fmt.Errorf("%s:%s: invalid progress directive //go4t:%s", file.Name, comment.Pos, line)
+			case len(names) != 1 || kind == group && (!token.IsIdentifier(names[0]) || names[0] == "_"):
+				return fmt.Errorf("%s:%s: invalid %s directive //go4t:%s", file.Name, comment.Pos, group, line)
 			default:
 				*sel = names[0]
 			}
+			source[group] = file
 		}
 	}
-	for _, kind := range []string{"progress", "when", "eventually"} {
-		if *selectors[kind] == "" {
-			return fmt.Errorf("missing //go4t:%s in progress plan", kind)
+	for _, required := range [][]string{{"progress", "when", "eventually"}, {"conformance", "observe"}} {
+		group := required[0]
+		if group != mode && source[group] == nil {
+			continue
+		}
+		for _, kind := range required {
+			if *selectors[kind] == "" {
+				return fmt.Errorf("missing //go4t:%s in %s plan", kind, group)
+			}
 		}
 	}
-	if p.Name != requested {
-		return fmt.Errorf("%s: requested progress %q, found %q", source.Name, requested, p.Name)
+	if name := *selectors[mode]; name != requested {
+		return fmt.Errorf("%s: requested %s %q, found %q", source[mode].Name, mode, requested, name)
 	}
+	c.Allowed = p.Allowed
 	return nil
 }
 
-func (p *progressPlan) bindModel(prog *types.Program, owner string) error {
+type modelRole struct {
+	name   string
+	arity  int
+	result string
+	bind   func(types.Type) error // plan-specific result shape, if any
+}
+
+func bindFiniteModel(prog *types.Program, owner, allowed string, extra ...modelRole) ([]string, error) {
 	// Shadowing a prelude declaration can qualify its internal name. Resolve
 	// entry spellings first, then use only canonical identities for types and roots.
 	var state, event *types.DataType
@@ -101,23 +135,20 @@ func (p *progressPlan) bindModel(prog *types.Program, owner string) error {
 		}
 	}
 	if !finiteProgressData(prog, state, make(map[*types.DataType]bool)) {
-		return fmt.Errorf("expected a finite comparable State: a nullary enum or named record of Bool, enums and records")
+		return nil, fmt.Errorf("expected a finite comparable State: a nullary enum or named record of Bool, enums and records")
 	}
 	if event == nil || len(event.TParams) != 0 || len(event.Ctors) == 0 {
-		return fmt.Errorf("expected a nonempty monomorphic Event enum")
+		return nil, fmt.Errorf("expected a nonempty monomorphic Event enum")
 	}
 	if _, handle := prog.ForeignHandleKeys[event.Name]; handle {
-		return fmt.Errorf("expected an Event enum, not a foreign handle")
+		return nil, fmt.Errorf("expected an Event enum, not a foreign handle")
 	}
-	p.Events = make([]string, len(event.Ctors))
+	events := make([]string, len(event.Ctors))
 	for i, ctor := range event.Ctors {
-		p.Events[i] = prog.ModuleNames[ctor.Name]
-		if len(ctor.Fields) != 0 {
-			return fmt.Errorf("expected nullary Event constructor %s", p.Events[i])
+		events[i] = prog.ModuleNames[ctor.Name]
+		if len(ctor.Fields) != 0 || ctor.FieldNames != nil {
+			return nil, fmt.Errorf("expected nullary Event constructor %s", events[i])
 		}
-	}
-	if err := p.orderActions(); err != nil {
-		return err
 	}
 
 	functions := make(map[string]*types.FuncInfo)
@@ -128,22 +159,19 @@ func (p *progressPlan) bindModel(prog *types.Program, owner string) error {
 	}
 	matches := func(t types.Type, want string) bool {
 		t = types.Unalias(t)
-		if want == "Bool" {
+		switch want {
+		case "Bool":
 			return t == types.Bool
+		case "Int":
+			return t == types.Int
 		}
 		con, ok := t.(*types.TCon)
 		return ok && (want == "State" && con.Name == state.Name || want == "Event" && con.Name == event.Name)
 	}
 	params := []string{"State", "Event", "State"}
-	roles := []struct {
-		name   string
-		arity  int
-		result string
-	}{
-		{"initial", 0, "State"}, {"step", 2, "State"},
-		{p.Trigger, 1, "Bool"}, {p.Goal, 1, "Bool"},
-		{p.Allowed, 2, "Bool"}, {p.Enabled, 2, "Bool"}, {p.Taken, 3, "Bool"},
-	}
+	roles := append([]modelRole{
+		{"initial", 0, "State", nil}, {"step", 2, "State", nil}, {allowed, 2, "Bool", nil},
+	}, extra...)
 	roots := make([]string, 0, len(roles))
 	for _, role := range roles {
 		if role.name == "" {
@@ -151,15 +179,20 @@ func (p *progressPlan) bindModel(prog *types.Program, owner string) error {
 		}
 		f := functions[role.name]
 		if f == nil || strings.HasPrefix(role.name, "_") || f.Constant != nil || f.Decl.Extern != nil || len(f.Scheme.TParams) != 0 || len(f.Scheme.Constraints) != 0 {
-			return fmt.Errorf("expected public monomorphic function %q in the model package", role.name)
+			return nil, fmt.Errorf("expected public monomorphic function %q in the model package", role.name)
 		}
 		sig, want := f.Scheme.Type, params[:role.arity]
-		if !slices.EqualFunc(sig.Params, want, matches) || !matches(sig.Ret, role.result) {
-			return fmt.Errorf("wrong signature: expected %s(%s) %s", role.name, strings.Join(want, ", "), role.result)
+		if !slices.EqualFunc(sig.Params, want, matches) || role.bind == nil && !matches(sig.Ret, role.result) {
+			return nil, fmt.Errorf("wrong signature: expected %s(%s) %s", role.name, strings.Join(want, ", "), role.result)
+		}
+		if role.bind != nil {
+			if err := role.bind(types.Unalias(sig.Ret)); err != nil {
+				return nil, fmt.Errorf("expected %s(%s) %s: %w", role.name, strings.Join(want, ", "), role.result, err)
+			}
 		}
 		roots = append(roots, f.Name)
 	}
-	return laws.CheckModelDependencies(prog, roots)
+	return events, laws.CheckModelDependencies(prog, roots)
 }
 
 // Only value mirrors with finite structural equality can be graph keys. Mark

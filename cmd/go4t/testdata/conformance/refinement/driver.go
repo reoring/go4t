@@ -14,6 +14,8 @@ import (
 	c "github.com/reoring/go4t/cmd/go4t/testdata/conformance"
 	"github.com/reoring/go4t/replay"
 	"github.com/reoring/go4t/rt"
+	"github.com/reoring/go4t/verify"
+	api "github.com/reoring/go4t/verify/conformance"
 	m "go4trun/model"
 )
 
@@ -225,6 +227,70 @@ func (r refRelation[I, M, C, A]) replay(f m.Fault, path []string) c.Result {
 	}
 }
 
+// Cross-check the public engine against the independent exhaustive fixture.
+// The alphabet adapters below only encode inputs and checkpoints, not verdicts.
+func (r refRelation[I, M, C, A]) checkAPI(events []A, f m.Fault, expected refReport) {
+	label := func(s M) api.Fields { return api.Fields{"projected": fmt.Sprint(s)} }
+	project := func(s I) M { return r.project(s, f) }
+	marks := func(t m.Trace) ([]api.Mark, *uint64) {
+		cost := uint64(t.Calls)
+		out := make([]api.Mark, len(t.Marks))
+		for i, mark := range t.Marks {
+			kind := api.Effect
+			switch mark {
+			case m.MarkFreshOpen, m.MarkFreshClosed, m.MarkReadPrimary:
+				kind = api.Read
+			}
+			out[i] = api.Mark{Kind: kind, Name: mark.String()}
+		}
+		return out, &cost
+	}
+	d := api.Model[I]{
+		Initial:     r.detail(),
+		Observe:     func(s I) api.Fields { return label(project(s)) },
+		Step:        func(s I, i int) I { return r.apply(s, r.commands[i], f).F0 },
+		Checkpoints: func(s I, i int, _ I) ([]api.Mark, *uint64) { return marks(r.apply(s, r.commands[i], f).F1) },
+	}
+	for _, cmd := range r.commands {
+		d.Events = append(d.Events, cmd.String())
+	}
+	a := api.Model[M]{
+		Initial: r.model(), Observe: label,
+		Allowed:     func(s M, i int) bool { return r.allowed(s, events[i]) },
+		Step:        func(s M, i int) M { return r.step(s, events[i]).F0 },
+		Checkpoints: func(s M, i int, _ M) ([]api.Mark, *uint64) { return marks(r.step(s, events[i]).F1) },
+	}
+	for _, e := range events {
+		a.Events = append(a.Events, fmt.Sprint(e))
+	}
+	expand := func(s M, i int) []int {
+		var ids []int
+		for _, e := range r.beta(s, r.commands[i]) {
+			ids = append(ids, slices.Index(a.Events, fmt.Sprint(e)))
+		}
+		return ids
+	}
+	got := api.Refine(context.Background(), api.Refinement[I, M]{
+		Detail: d, Abstract: a, Project: project, Expand: expand, SafeDetail: r.safeI, SafeAbstract: r.safeM,
+	}, api.Limits{Depth: -1, States: 100, Edges: 1000, Steps: 1000})
+	if f == m.FaultCorrect {
+		if got.Verdict != verify.Exhaustive || got.States != expected.States || got.Transitions != expected.Edges || got.Projections != expected.Projections || got.Stutters != expected.Stutters || got.Groups != expected.Groups {
+			panic(fmt.Sprintf("%s public refinement: %+v; expected %+v", r.name, got, expected))
+		}
+		return
+	}
+	kind := map[string]string{
+		"projection": "PROJECTION_MISMATCH", "safety reflection": "SAFETY_REFLECTION",
+		"effect": "UNEXPECTED_EFFECT", "cost": "COST_REGRESSION", "observation": "MISSING_OBSERVATION",
+	}[expected.Difference.Kind]
+	if f == m.FaultReorderedRead {
+		kind = "ORDER_MISMATCH"
+	}
+	if got.Verdict != verify.Counterexample || got.Path == nil || !slices.Equal(*got.Path, expected.Path) || got.Difference.Kind != kind {
+		panic(fmt.Sprintf("%s %s public refinement: %+v; expected %s %v", r.name, f, got, kind, expected.Path))
+	}
+}
+
 func (r refRelation[I, M, C, A]) run(f m.Fault) refReport {
 	out := r.search(f)
 	if out.Difference != (c.Difference{}) {
@@ -274,14 +340,19 @@ func main() {
 		safeI: m.SafeLocal, safeM: m.SafeSummary, apply: m.LocalStep, beta: m.LocalBeta, allowed: m.Enabled, step: m.SummaryStep,
 	}
 	results := map[string]refReport{"release": release.run(m.FaultCorrect), "worker": worker.run(m.FaultCorrect)}
+	releaseEvents := []m.Event{m.EventBeginDelete, m.EventObservePrimary, m.EventObserveProvider, m.EventClose, m.EventInterfere, m.EventReleasePatch}
+	release.checkAPI(releaseEvents, m.FaultCorrect, results["release"])
+	worker.checkAPI(worker.commands, m.FaultCorrect, results["worker"])
 	for _, f := range []m.Fault{
 		m.FaultMissingUID, m.FaultMissingVersion, m.FaultWrongJoin, m.FaultMissingRead, m.FaultReorderedRead,
 		m.FaultRedundantRead, m.FaultExtraPatch, m.FaultLostSibling, m.FaultWrongInitial,
 	} {
 		results[f.String()] = release.run(f)
+		release.checkAPI(releaseEvents, f, results[f.String()])
 	}
 	for _, f := range []m.Fault{m.FaultLostStop, m.FaultLostSeal} {
 		results[f.String()] = worker.run(f)
+		worker.checkAPI(worker.commands, f, results[f.String()])
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(results); err != nil {
 		panic(err)

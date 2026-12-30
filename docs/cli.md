@@ -12,6 +12,7 @@
 | `go4t verify --against DIR FILE.gt\|DIR` | Compare executable return values on a finite domain or validate scalar Go via Z3. |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | Check reachable states, reporting a shortest violating event path. |
 | `go4t explore FILE.gt\|DIR --progress NAME` | [Check eventual completion](#check-eventual-completion) and replay a fair infinite counterexample. |
+| `go4t explore FILE.gt\|DIR --conformance NAME --emit-traces NEW_DIR` | [Generate a transition cover](#compare-model-traces-with-go) for a Go test adapter. |
 | `go4t prove FILE.gt\|DIR [--composition NAME] [--invariant NAME] [--strengthen auto] [--emit-proof NEW_DIR]` | [Prove inductive safety](#prove-inductive-safety) and emit ordinary, independently checkable laws. |
 | `go4t freshness POLICY.gt [--go DIR --func NAME]` | Check whether an observed fact still holds after interfering calls. |
 | `go4t build [--full-types] [-o FILE] FILE.gt\|DIR...` | Build an executable; retain generated Go sources beside the input. |
@@ -338,6 +339,75 @@ uses owned fields plus optional `//go4t:reads` for candidate generation only;
 Omitting `--composition` asks only the ordinary induction question.
 A successful safety proof does not establish progress: run the positive
 examples separately.
+
+## Compare model traces with Go
+
+```sh
+out=$(mktemp -d)
+go4t explore controller/finalizer/model --conformance Cleanup \
+  --coverage transitions --emit-traces "$out/review"
+```
+
+`EXHAUSTIVE` covers the **model**: 748 states, 11,220 labeled edges including
+7,174 self-loops. The shortest access paths are shared across a suite of
+10,473 traces. `--states`, `--edges`, `--depth`, `--steps` (total path
+length) and `--timeout` bound generation. Use a new destination outside
+the input directory. An incomplete search produces no suite.
+
+[The model](../controller/finalizer/model/lifecycle.gt) declares the safe
+projection explicitly. Only include information you can share in a report.
+
+```go4t
+//go4t:conformance Cleanup
+//go4t:observe boundary
+//go4t:effects required
+//go4t:reads Primary Database ObserveProvider Current
+```
+
+`boundary(State) Observation` returns a flat record of Booleans and enum
+values. Optional `required(State, Event, State) List[Effect]` returns
+ordered checkpoints, including reads. Missing, reordered and extra operations
+are distinct from the final state. `//go4t:cost` can name a function with the
+same inputs returning a nonnegative `Int` call ceiling. Filtering optional
+reads must not drop an authorization check or hide a write.
+
+In a Go test, pass `suite.json` to `replay.DecodeSuite` with the
+`suite_sha256` from a **trusted** producer report. Pin that value independently;
+a digest from an untrusted bundle does not authenticate it. Keep the test,
+target, adapter, and plan build IDs current. `replay.Conform` runs only
+test-owned commands. A nil path list requests the complete one-to-one
+cover. For a grouped plan, supply explicit command paths and a pre-state
+`Expand` function. The test owns reset, fault injection, read-only observation
+and cleanup. The existing one-to-one `replay.Run` contract is unchanged.
+
+The [Reconciler example](../controller/finalizer/conformance_api_test.go)
+compares five scenarios using a fake Kubernetes client and the real disk
+Store. One `Reconcile` can cover several model events. A match at its return
+is **not** evidence that each intermediate state was observed. See the
+separate `mapped`, `traversed`, `observed`, `matched` and `model` counts.
+`MATCHED` means `TESTED` on those paths only. Run the example in the
+controller module with its own Go version:
+
+```sh
+(cd controller && go test -tags conformancepoc ./finalizer -run '^TestConformanceAPI$')
+```
+
+Other checks use the same comparison boundary:
+
+- `verify/conformance.Refine` compares two finite deterministic transition
+  systems; only a closed detail graph can give `EXHAUSTIVE` for that relation.
+- `replay.Distinguish` tries the same suffix after different histories.
+  `replay.Shrink` rechecks a difference after deletions; one-minimal does
+  not mean shortest. Experimental `replay.Suggest` returns possible extra
+  facts, not proof that an abstraction is sufficient. See the [combined
+  example](../cmd/go4t/testdata/conformance/api_test.go).
+- `replay.Unfold` checks a progress search and its matching model replay
+  against a finite, predeclared command expansion. `PREPARED` does not run
+  Go. `replay.ConformLoop` also executes the frozen mapping. Even a
+  matching finite run does not prove implementation liveness.
+- `--contract` and `--receipt` apply to the reference model. The report
+  remains available with a blocked gate (exit 1); a Go match cannot
+  discharge a scheduling assumption. See [ADR 0051](adr/0051-trace-conformance.md).
 
 ## Check eventual completion
 

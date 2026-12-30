@@ -88,7 +88,7 @@ func runPopulation(input string, req population.Request, search *engine.Search, 
 		return err
 	}
 	if out != "" {
-		if err := proofDestination(input, out); err != nil {
+		if err := reviewDestination("prove", input, out); err != nil {
 			return err
 		}
 	}

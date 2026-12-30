@@ -1744,6 +1744,39 @@ go4t lsp
   against a Boolean invariant (default `safe`). The event domain is the
   nullary `Event` enum in declaration order. Breadth-first search returns
   a shortest violation. A trace may be replayed or saved as a regression test.
+- `explore --conformance NAME --emit-traces NEW_DIR` generates a deterministic
+  **model** transition cover. `--coverage transitions` is the default and
+  only coverage mode. Use the finite `State`, nullary `Event`, `initial`,
+  `step` and optional `//go4t:allowed` profile of progress exploration.
+  The standalone comments `//go4t:conformance NAME` and `//go4t:observe P`
+  identify one plan and a pure public `P(State) Observation`. Observation
+  is a nonempty flat record of Bool and nullary enum fields. Only those
+  projections, not concrete states, enter the suite. Optional
+  `//go4t:effects F` declares `F(State, Event, State) List[Effect]` with a
+  nullary `Effect` enum. Preserve order and multiplicity. Names listed by
+  `//go4t:reads` are required observations; other marks are effects. Optional
+  `//go4t:cost C` declares `C(State, Event, State) Int`, a nonnegative upper
+  bound on calls, not a measurement. Progress and conformance declarations
+  may coexist. Apply bounds to state discovery, edges and total path steps
+  (`--edges` and `--steps` each default to 2,000,000, zero unlimited).
+  Count self-loops and distinct labels independently of destination identity.
+  `--depth` limits shortest access to model states, not the last outgoing
+  step of an emitted trace. Do not publish a partial cover.
+  - `EXHAUSTIVE` here means a closed model graph and a checked transition
+    cover, not safety, implementation correctness, or exhaustive histories.
+    `suite.json` holds the projected graph and paths; `evidence.json` binds
+    the model, plan and suite digest. A specified contract controls the
+    adoption gate, never the projected transitions. Protect the digest
+    separately from the untrusted suite. Neither file runs application code.
+  - The application supplies an isolated `replay.Adapter`, an immutable
+    plan, and trusted build identities. Command expansion is chosen before
+    execution. It may group model events, but only directly observed
+    boundaries count as such. Missing evidence is not equality. A complete
+    match on the selected Go paths is `TESTED`, not a proof. History
+    contrasts and proposed facts are scoped to the checked samples.
+    Finite unfolding of a temporal loop never establishes Go liveness.
+    [ADR 0051](docs/adr/0051-trace-conformance.md) distinguishes these
+    claims from exhaustive refinement of two finite deterministic models.
 - `explore --progress NAME` checks the response property `G(P -> F Q)`
   over a finite reachable graph ([ADR 0050](docs/adr/0050-temporal-verification.md)).
   `F` includes now. A trigger remains outstanding until Q, even if P becomes

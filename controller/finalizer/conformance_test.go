@@ -558,5 +558,6 @@ func TestConformanceReconcile(t *testing.T) {
 	t.Logf("TESTED: %d scenarios, %d grouped model events, %d commands (%d Reconcile), %d/%d checkpoints matched including reset",
 		len(names), events, commands, passes, commands+len(names), commands+len(names))
 	t.Logf("grouped plans traverse %d/%d distinct reference edges; not intermediate implementation observations", len(expanded), len(r.States)*len(r.Events))
-	confMutations(t, model)
+	file, pin := confGenerate(t, r)
+	confMutations(t, model, file, pin)
 }

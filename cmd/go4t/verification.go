@@ -160,6 +160,8 @@ func runExplore(flags *flag.FlagSet, args []string) error {
 	var req verification.ExploreRequest
 	var progress progressOptions
 	progress.register(flags)
+	var traces traceOptions
+	traces.register(flags)
 	var pop populationOptions
 	pop.register(flags, true)
 	var options contractOptions
@@ -180,6 +182,12 @@ func runExplore(flags *flag.FlagSet, args []string) error {
 		return errors.New("invalid verification bound")
 	}
 	input := flags.Arg(0)
+	if err := traces.validate(flags); err != nil {
+		return err
+	}
+	if traces.name != "" {
+		return traces.run(input, req.Limits, progress.edges, options)
+	}
 	if err := progress.validate(flags); err != nil {
 		return err
 	}

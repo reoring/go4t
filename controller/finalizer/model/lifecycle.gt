@@ -9,6 +9,11 @@ import "policy"
 //go4t:weak Observe DeliverClose FinishClose
 //go4t:strong Submit
 
+//go4t:conformance Cleanup
+//go4t:observe boundary
+//go4t:effects required
+//go4t:reads Primary Database ObserveProvider Current
+
 // One original UID, one grant and at most one outstanding request of each
 // kind. Deletion here starts after protection. A replacement is a distinct
 // UID at the same name; only the original operation is modeled.
@@ -99,6 +104,48 @@ func _controller(s State, e Event) State {
 func step(s State, e Event) State {
   let next = _controller(s, e)
   next{receipt: _receiver(s, e)}
+}
+
+// Project only the externally visible boundary; plan and stale are private.
+type Observation = {
+  owner: Owner,
+  receipt: policy.Receipt,
+  database: Bool,
+  valid: Bool,
+  held: Bool,
+  queued: Bool,
+  binding: Bool
+}
+
+func boundary(s State) Observation {
+  Observation(s.owner, s.receipt, s.database, s.valid,
+    s.owner != Bare && s.owner != Released, s.applying, s.receipt == policy.Applied)
+}
+
+// An effect here is an attempt; delivery and commitment are checked separately
+// by the implementation's adapter. "ReadFailed" injects a provider read error.
+type Effect = Primary | Database | ObserveProvider | Current | Patch | SendApply | SendClose deriving Debug
+
+func required(s State, e Event, _next State) List[Effect] {
+  match e {
+    Observe => match s.owner {
+      Bare => if s.valid { [Primary, Database] } else { [Primary] }
+      Protected => if !s.valid { [Primary] } else if !s.database {
+        [Primary, Database]
+      } else { [Primary, Database, ObserveProvider] }
+      Deleting => [Primary, ObserveProvider]
+      Released | Replacement => [Primary]
+    }
+    StaleRead if s.owner == Replacement => [Primary, ObserveProvider]
+    ReadFailed if s.owner == Deleting => [Primary, ObserveProvider]
+    Submit => match s.plan {
+      policy.Protect | policy.Release => [Patch]
+      policy.Apply => [Current, SendApply]
+      policy.Close => [SendClose]
+      _ => []
+    }
+    _ => []
+  }
 }
 
 func deleting(s State) Bool {

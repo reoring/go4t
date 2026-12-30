@@ -79,6 +79,27 @@ from internal packages or new dependencies there. `model.go`, `compare.go`,
   responsibility for read-only observations, fixture cleanup and trusted pins.
   Research suggestions are not a new proof verdict or automated abstraction.
 
+### Integrated acceptance
+
+The production CLI regenerated the same Finalizer denominator and 10,473
+paths on Go 1.22.12 and 1.27.5. `TestConformanceAPI` on Go 1.27.5 consumed
+the pinned suite using the real Reconciler and disk Store with a fake
+Kubernetes client. The five plans traverse 59 distinct reference edges.
+Only 13 distinct edges were observed as individual transitions; all 13
+matched. The other grouped operations are covered by command-boundary
+comparisons, not by invented intermediate observations. All 45 checkpoints
+matched. The public runner reported the same first divergent command as
+the independent oracle on all eight isolated source mutations.
+
+`TestHistoryAPI` covered all ten abstract edges before finding the stale
+grant separator in 401 bounded fixture runs. The public minimizer retained
+the six-command witness and the guarded target passed it. The public
+finite relation checker matched the independent explorer's closed graph
+counts and all eleven first-failure paths and categories. A separate CLI
+fixture uses `ConformLoop` to execute three actual Poll commands for a
+validated model loop; substituting a different loop failed before reset.
+These are finite tests, not a promotion of the external evidence gate.
+
 ## PoC contracts
 
 Root fixtures live in `cmd/go4t/testdata/conformance` (package `conformance`).
