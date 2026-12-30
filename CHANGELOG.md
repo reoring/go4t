@@ -6,6 +6,14 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-30
+
+### Added
+
+- `go4t check --trace-rewrites[=LAW]` prints both sides of the goal after
+  each explicit `rewrite`. If neither side changes, it also shows the
+  instantiated pattern. Filtering the trace never skips other proofs.
+
 ## [0.13.0] - 2026-12-30
 
 ### Added
@@ -342,7 +350,8 @@ First tagged release: the language, standard library, `go:` imports,
 `--emit-go`, equational laws, LSP server and self-hosted compiler as described
 in `SPEC.md` at that tag.
 
-[Unreleased]: https://github.com/reoring/go4t/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/reoring/go4t/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/reoring/go4t/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/reoring/go4t/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/reoring/go4t/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/reoring/go4t/compare/v0.10.0...v0.11.0

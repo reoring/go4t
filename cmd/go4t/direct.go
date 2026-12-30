@@ -12,14 +12,28 @@ import (
 	"github.com/reoring/go4t/parser"
 )
 
-// Only check opts into source imports. Ordinary go: paths still use the same
-// Go bindings as before, including when mixed with a source import.
-func checkDirect(inputs []string, fullTypes bool) error {
-	var session extract.Session
-	return checkDirectWithSession(inputs, fullTypes, &session)
+type checkOptions struct {
+	fullTypes     bool
+	traceRewrites bool
+	traceLaw      string
 }
 
-func checkDirectWithSession(inputs []string, fullTypes bool, session *extract.Session) error {
+func (o *checkOptions) parseFlag(arg string) bool {
+	if arg == "--full-types" {
+		o.fullTypes = true
+		return true
+	}
+	flag, name, filtered := strings.Cut(arg, "=")
+	if flag != "--trace-rewrites" || o.traceRewrites || filtered && !validName(name) {
+		return false
+	}
+	o.traceRewrites, o.traceLaw = true, name
+	return true
+}
+
+// Only check opts into source imports. Ordinary go: paths still use the same
+// Go bindings as before, including when mixed with a source import.
+func (o checkOptions) checkDirect(inputs []string, session *extract.Session) error {
 	base, err := inputDirectory(inputs)
 	if err != nil {
 		return err
@@ -29,11 +43,11 @@ func checkDirectWithSession(inputs []string, fullTypes bool, session *extract.Se
 	if err != nil {
 		return err
 	}
-	program, err := checkFiles(files, fullTypes)
+	program, err := checkFiles(files, o.fullTypes)
 	if err != nil {
 		return err
 	}
-	return checkProgram(program)
+	return o.checkProgram(program)
 }
 
 type directGoBinder struct {

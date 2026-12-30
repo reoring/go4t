@@ -63,6 +63,27 @@ func CheckProgram(p *types.Program) []*types.Error {
 // goals share a compilation without changing one another's search or fuel.
 // Explicit rewrite dependencies are still checked normally.
 func CheckIndependent(p *types.Program, independent map[string]bool) []*types.Error {
+	return checkProgram(p, independent, "", nil)
+}
+
+// RewriteStep shows the goal passed to the next tactic, not a proof verdict.
+type RewriteStep struct {
+	File, Law, Lemma          string
+	Pos                       ast.Pos
+	LHS, RHS                  string
+	LeftChanged, RightChanged bool
+	// Pattern is the instantiated left side sought by an unchanged rewrite.
+	Pattern string
+}
+
+// CheckWithRewriteTrace checks the entire program and reports explicit
+// rewrites in execution order, even if the next tactic fails. A nonempty
+// law restricts output by source name, not which proofs are checked.
+func CheckWithRewriteTrace(p *types.Program, law string, emit func(RewriteStep)) []*types.Error {
+	return checkProgram(p, nil, law, emit)
+}
+
+func checkProgram(p *types.Program, independent map[string]bool, filter string, emit func(RewriteStep)) []*types.Error {
 	if p == nil {
 		return []*types.Error{{Msg: "nil checked program"}}
 	}
@@ -151,6 +172,10 @@ func CheckIndependent(p *types.Program, independent map[string]bool) []*types.Er
 			continue
 		}
 		e := newEvaluator(p)
+		if emit != nil && (filter == "" || filter == sourceName(p, name)) {
+			e.trace = emit
+			e.proofFile = files[proof.Decl]
+		}
 		law, err := e.extractLaw(name)
 		dependencies := proof
 		if err == nil && automatic[name] {
@@ -377,6 +402,7 @@ func (e *evaluator) prove(law lawGoal, proof ast.Tactic, env *environment, vars 
 		if err != nil {
 			return err
 		}
+		beforeLeft, beforeRight := left, right
 		left, err = e.replace(left, rule.left, rule.right)
 		if err != nil {
 			return err
@@ -387,6 +413,25 @@ func (e *evaluator) prove(law lawGoal, proof ast.Tactic, env *environment, vars 
 		}
 		parent := e.currentGoal
 		e.currentGoal = &rewriteRule{left: left, right: right}
+		// Induction inserts self-rewrites with no source identifier.
+		// Observe the actual result here, before the nested tactic can
+		// branch or fail. Never normalize again or spend proof fuel.
+		if e.trace != nil && tactic.Law.GetPos().Line != 0 {
+			step := RewriteStep{
+				File: e.proofFile, Pos: tactic.Pos, Law: sourceName(e.p, law.Name), Lemma: tactic.Law.DisplayName(),
+				LeftChanged: !alphaEqual(beforeLeft, left, nil), RightChanged: !alphaEqual(beforeRight, right, nil),
+			}
+			var pattern *term
+			if !step.LeftChanged && !step.RightChanged {
+				pattern = rule.left
+			}
+			d := e.displayTerms(left, right, pattern)
+			step.LHS, step.RHS = d.display(left), d.display(right)
+			if pattern != nil {
+				step.Pattern = d.display(pattern)
+			}
+			e.trace(step)
+		}
 		err = e.prove(law, tactic.Body, env, vars)
 		e.currentGoal = parent
 		return err

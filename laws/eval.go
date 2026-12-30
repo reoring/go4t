@@ -60,6 +60,8 @@ type evaluator struct {
 	decreasingMethods map[*ast.InstMethod][]decreasingPosition
 	lawEdges          []terminationEdge
 	currentGoal       *rewriteRule
+	trace             func(RewriteStep)
+	proofFile         string
 	// admissible, when set, further restricts counterexample candidates that
 	// already satisfy the law's precondition. Production code leaves it nil;
 	// tests use it to observe that a candidate sees no proof state.

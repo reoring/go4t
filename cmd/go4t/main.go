@@ -15,6 +15,7 @@ import (
 
 	"github.com/reoring/go4t/ast"
 	"github.com/reoring/go4t/codegen"
+	"github.com/reoring/go4t/extract"
 	"github.com/reoring/go4t/internal/driver"
 	"github.com/reoring/go4t/laws"
 	"github.com/reoring/go4t/lsp"
@@ -33,7 +34,7 @@ func main() {
 	}
 }
 
-const usage = "go4t:1:1: usage: go4t init <module-path> | go4t get <path>@<version> | go4t check [--full-types] FILE.gt|DIR... | go4t build [--full-types] [-o FILE | --emit-go DIR [--package NAME]] FILE.gt|DIR... | go4t run [--full-types] FILE.gt|DIR... [-- args...] | go4t test FILE.gt|DIR... | go4t eval 'EXPR' [FILE.gt|DIR...] | go4t bind IMPORT [FILE.gt|DIR...] [-o FILE.gt|DIR] [--prefix STR] [--shim DIR] | go4t lsp | go4t fmt [-w|-d|-l] FILE...|DIR | go4t extract DIR --func NAME [-o FILE.gt] | go4t verify --against DIR FILE.gt|DIR | go4t verify --base REV [--head REV] [./...] | go4t analyze ./... | go4t abstract FILE.gt|DIR (--plan NAME | --preserve-invariant NAME | --preserve-conformance NAME | --preserve-progress NAME) [--emit-model DIR | --check DIR] | go4t explore FILE.gt|DIR --invariant NAME [--contract FILE [--receipt FILE]...] | go4t explore FILE.gt|DIR --conformance NAME [--coverage transitions] --emit-traces DIR | go4t explore FILE.gt|DIR --progress NAME [--using-abstraction DIR] [--fairness none|declared] [--suggest-fairness] [--replay REPORT] | go4t explore FILE.gt|DIR --population NAME --size N [--symmetry auto] [--replay REPORT] | go4t prove FILE.gt|DIR [--population NAME | --composition NAME] [--invariant NAME] [--candidate NAME]... [--strengthen auto] [--emit-proof DIR] | go4t prove FILE.gt|DIR --engine cegar [--backend native|hybrid] [--predicate NAME]... [--invariant NAME] [--allowed NAME] [--require-simulation] [--emit-proof DIR | --check DIR] [--emit-discovery DIR] | go4t freshness POLICY.gt [--go DIR --func NAME [--against DIR]] [--replay REPORT] | go4t synth FILE.gt [--plan auto] [-o FILE.gt | --against DIR --func NAME [--domain FILE.json] [--contract FILE [--receipt FILE]...] --emit-go DIR] | go4t controller FILE.gt -o DIR"
+const usage = "go4t:1:1: usage: go4t init <module-path> | go4t get <path>@<version> | go4t check [--full-types] [--trace-rewrites[=LAW]] FILE.gt|DIR... | go4t build [--full-types] [-o FILE | --emit-go DIR [--package NAME]] FILE.gt|DIR... | go4t run [--full-types] FILE.gt|DIR... [-- args...] | go4t test FILE.gt|DIR... | go4t eval 'EXPR' [FILE.gt|DIR...] | go4t bind IMPORT [FILE.gt|DIR...] [-o FILE.gt|DIR] [--prefix STR] [--shim DIR] | go4t lsp | go4t fmt [-w|-d|-l] FILE...|DIR | go4t extract DIR --func NAME [-o FILE.gt] | go4t verify --against DIR FILE.gt|DIR | go4t verify --base REV [--head REV] [./...] | go4t analyze ./... | go4t abstract FILE.gt|DIR (--plan NAME | --preserve-invariant NAME | --preserve-conformance NAME | --preserve-progress NAME) [--emit-model DIR | --check DIR] | go4t explore FILE.gt|DIR --invariant NAME [--contract FILE [--receipt FILE]...] | go4t explore FILE.gt|DIR --conformance NAME [--coverage transitions] --emit-traces DIR | go4t explore FILE.gt|DIR --progress NAME [--using-abstraction DIR] [--fairness none|declared] [--suggest-fairness] [--replay REPORT] | go4t explore FILE.gt|DIR --population NAME --size N [--symmetry auto] [--replay REPORT] | go4t prove FILE.gt|DIR [--population NAME | --composition NAME] [--invariant NAME] [--candidate NAME]... [--strengthen auto] [--emit-proof DIR] | go4t prove FILE.gt|DIR --engine cegar [--backend native|hybrid] [--predicate NAME]... [--invariant NAME] [--allowed NAME] [--require-simulation] [--emit-proof DIR | --check DIR] [--emit-discovery DIR] | go4t freshness POLICY.gt [--go DIR --func NAME [--against DIR]] [--replay REPORT] | go4t synth FILE.gt [--plan auto] [-o FILE.gt | --against DIR --func NAME [--domain FILE.json] [--contract FILE [--receipt FILE]...] --emit-go DIR] | go4t controller FILE.gt -o DIR"
 
 func run(args []string) error {
 	if len(args) > 1 {
@@ -94,7 +95,7 @@ func run(args []string) error {
 		}
 	}
 	var inputs, progArgs []string
-	fullTypes := false
+	var opts checkOptions
 	rest := args[1:]
 	for i, arg := range rest {
 		if arg == "--" {
@@ -104,8 +105,7 @@ func run(args []string) error {
 			progArgs = rest[i+1:]
 			break
 		}
-		if arg == "--full-types" {
-			fullTypes = true
+		if (command == "check" || arg == "--full-types") && opts.parseFlag(arg) {
 			continue
 		}
 		if strings.HasPrefix(arg, "-") {
@@ -117,7 +117,7 @@ func run(args []string) error {
 		return errors.New(usage)
 	}
 	if command == "check" {
-		return checkDirect(inputs, fullTypes)
+		return opts.checkDirect(inputs, new(extract.Session))
 	}
 	file := inputs[0]
 	if command == "build" && build.emitGo == "" {
@@ -164,7 +164,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	program, err := checkFiles(files, fullTypes)
+	program, err := checkFiles(files, opts.fullTypes)
 	if err != nil {
 		return err
 	}
@@ -180,7 +180,7 @@ func run(args []string) error {
 	if err != nil {
 		var generated *types.Error
 		if errors.As(err, &generated) {
-			generated.Msg = generated.Message(fullTypes)
+			generated.Msg = generated.Message(opts.fullTypes)
 		}
 		return diagnostic(file, err)
 	}
@@ -209,9 +209,30 @@ func run(args []string) error {
 	return execute(module.Dir, source, file, progArgs)
 }
 
-func checkProgram(program *types.Program) error {
+func printRewrite(s laws.RewriteStep) {
+	changed := "unchanged"
+	switch {
+	case s.LeftChanged && s.RightChanged:
+		changed = "both"
+	case s.LeftChanged:
+		changed = "LHS"
+	case s.RightChanged:
+		changed = "RHS"
+	}
+	fmt.Fprintf(os.Stderr, "%s:%s: law %s: rewrite %s [%s]\n", s.File, s.Pos, s.Law, s.Lemma, changed)
+	if s.Pattern != "" {
+		fmt.Fprintf(os.Stderr, "  pattern: %s\n", s.Pattern)
+	}
+	fmt.Fprintf(os.Stderr, "  LHS: %s\n  RHS: %s\n", s.LHS, s.RHS)
+}
+
+func (o checkOptions) checkProgram(program *types.Program) error {
 	warningsBefore := len(program.Warnings)
-	failures := laws.CheckProgram(program)
+	var trace func(laws.RewriteStep)
+	if o.traceRewrites {
+		trace = printRewrite
+	}
+	failures := laws.CheckWithRewriteTrace(program, o.traceLaw, trace)
 	for _, warning := range program.Warnings[warningsBefore:] {
 		printWarning("go4t", warning)
 	}

@@ -4,7 +4,7 @@
 
 | Command | Purpose |
 | --- | --- |
-| `go4t check [--full-types] FILE.gt\|DIR...` | Load, type-check and verify laws/proofs; warnings do not fail; foreign ABI is not checked here. |
+| `go4t check [--full-types] [--trace-rewrites[=LAW]] FILE.gt\|DIR...` | Load, type-check and verify laws/proofs; warnings do not fail; foreign ABI is not checked here. |
 | `go4t synth FILE.gt [--plan auto] [-o FILE.gt]` | [Derive a finite function from its laws](#synthesize-a-decision) and check its proof. |
 | `go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR` | [Compare a replacement with the original Go function](#keep-the-original-go-signature) before publishing a review bundle. |
 | `go4t controller FILE.gt -o DIR` | [Generate an OwnedConfigMap or WebApplication reconciler](#generate-a-controller) for a typed Kubernetes API. |
@@ -26,6 +26,13 @@
 | `go4t fmt [-w\|-d\|-l] FILE...\|DIR` | Canonical formatting; `-l` exits 1 on differences. |
 | `go4t init <module-path>` / `go4t get <path>@<version>` | Project and dependency management. |
 | `go4t lsp` | Stdio language server (diagnostics, hover, definition, symbols). |
+
+`go4t check --trace-rewrites=compileContext stack.gt` prints the goal on
+stderr after each explicit `rewrite` in `compileContext`. Use `--trace-rewrites`
+without a name to see all laws. `LHS`, `RHS` or `both` identifies the side
+that changed; `unchanged` also shows the instantiated pattern to look for.
+The filter only affects tracing. The checker still checks the whole package
+and reports failures even after a successful rewrite.
 
 `check`, `synth`, `prove` and `controller` verify proofs; `freshness` also uses the law checker for its policy.
 `build`, `run`, `test` and `eval` omit laws/proofs

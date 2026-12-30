@@ -4,7 +4,7 @@
 
 | コマンド | 目的 |
 | --- | --- |
-| `go4t check [--full-types] FILE.gt\|DIR...` | 読み込み・型検査・法則と証明の検証。warning では失敗しない。foreign ABI はここでは検査しない。 |
+| `go4t check [--full-types] [--trace-rewrites[=LAW]] FILE.gt\|DIR...` | 読み込み・型検査・法則と証明の検証。warning では失敗しない。foreign ABI はここでは検査しない。 |
 | `go4t synth FILE.gt [--plan auto] [-o FILE.gt]` | [有限型の法則から関数と証明を生成](#法則から実装を生成する)し、検査。 |
 | `go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR` | [元の Go 型で候補を生成](#既存の-go-型を使って合成する)し、比較に合格した場合だけ出力。 |
 | `go4t controller FILE.gt -o DIR` | [OwnedConfigMap または WebApplication の Reconciler](../controller/example) を生成。 |
@@ -30,6 +30,12 @@
 | `go4t fmt [-w\|-d\|-l] FILE...\|DIR` | 正規整形。`-l` は差分があれば 1 で終了。 |
 | `go4t init <module-path>` / `go4t get <path>@<version>` | プロジェクトと依存の管理。 |
 | `go4t lsp` | stdio 言語サーバ(診断、hover、定義、シンボル)。 |
+
+`go4t check --trace-rewrites=compileContext stack.gt` は `compileContext` の各 `rewrite` の直後に、
+残ったゴールの両辺を標準エラー出力に表示します。`[LHS]` は左辺、`[RHS]` は右辺、`[both]` は
+両辺が変わった印です。`[unchanged]` のときは、実引数を代入して探した式も `pattern` に表示します。
+`--trace-rewrites` だけなら全法則の明示的な書き換えが対象です。表示を絞っても全法則を検査し、
+途中で証明が失敗しても、それまでの書き換えを確認できます。
 
 `verify` と `explore` は法則を検査しない。信頼できる純粋なコードだけに使う。
 終了コードが 0 なのは `EXHAUSTIVE`（宣言した領域を網羅）か `PROVED`（対応する意味論で差なし）のみ。

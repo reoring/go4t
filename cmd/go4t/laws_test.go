@@ -58,6 +58,63 @@ func TestLawCheckAndRun(t *testing.T) {
 	}
 }
 
+func TestTraceRewritesCLI(t *testing.T) {
+	dir := toolsModule(t)
+	const lemmas = `package nested
+law assoc[A](a List[A], b List[A], c List[A]) {
+  append(append(a, b), c) == append(a, append(b, c))
+} proof { induction a }
+law nilRight[A](a List[A]) { append(a, Nil) == a } proof { induction a }
+`
+	const goal = `package nested
+law nested(a List[Int], b List[Int], c List[Int], d List[Int]) {
+  append(append(append(a, b), c), d) == append(a, append(b, append(c, d)))
+} proof {
+  rewrite assoc(append(a, b), c, d) {
+    rewrite assoc(a, b, append(c, d)) { refl }
+  }
+}
+law other(xs List[Int], ys List[Int]) {
+  append(xs, Nil) == append(xs, Nil)
+} proof {
+  rewrite nilRight(ys) { rewrite nilRight(xs) { refl } }
+}
+`
+	toolsWrite(t, filepath.Join(dir, "lemmas.gt"), lemmas)
+	file := toolsWrite(t, filepath.Join(dir, "nested.gt"), goal)
+	out, diag, status := toolsCommand(t, dir, "", "check", ".")
+	if status != 0 || out != "" || diag != "" {
+		t.Fatalf("plain check: %d %q %q", status, out, diag)
+	}
+	out, diag, status = toolsCommand(t, dir, "", "check", "--trace-rewrites=nested", ".", "--full-types")
+	const first = "nested.gt:5:3: law nested: rewrite assoc [LHS]\n  LHS: append(append(a, b), append(c, d))\n  RHS: append(a, append(b, append(c, d)))\n"
+	const second = "nested.gt:6:5: law nested: rewrite assoc [LHS]\n  LHS: append(a, append(b, append(c, d)))\n  RHS: append(a, append(b, append(c, d)))\n"
+	i, j := strings.Index(diag, first), strings.Index(diag, second)
+	if status != 0 || out != "" || i < 0 || j <= i || strings.Count(diag, ": rewrite ") != 2 {
+		t.Fatalf("intermediate goals: %d %q %s", status, out, diag)
+	}
+	out, diag, status = toolsCommand(t, dir, "", "check", "./...", "--trace-rewrites")
+	if status != 0 || out != "" || strings.Count(diag, ": rewrite ") != 4 ||
+		!strings.Contains(diag, "law other: rewrite nilRight [unchanged]\n  pattern: append(ys, Nil)\n") ||
+		!strings.Contains(diag, "law other: rewrite nilRight [both]\n  LHS: xs\n  RHS: xs\n") {
+		t.Fatalf("all rewrites: %d %q %s", status, out, diag)
+	}
+
+	// Omitting one reassociation leaves a real intermediate goal. Filtering
+	// must neither hide the subsequent failure nor skip other laws.
+	toolsWrite(t, file, strings.Replace(goal, "rewrite assoc(a, b, append(c, d)) { refl }", "refl", 1))
+	_, plain, code := toolsCommand(t, dir, "", "check", ".")
+	if code != 1 || !strings.Contains(plain, "law nested: stuck normal forms differ") {
+		t.Fatal(plain)
+	}
+	for _, name := range []string{"nested", "other"} {
+		out, diag, status = toolsCommand(t, dir, "", "check", ".", "--trace-rewrites="+name)
+		if status != code || out != "" || !strings.HasSuffix(diag, plain) || strings.Contains(diag, first) != (name == "nested") || strings.Contains(diag, second) {
+			t.Fatalf("failed proof with filter %s: %d %q %s", name, status, out, diag)
+		}
+	}
+}
+
 func TestCounterexampleLawCLI(t *testing.T) {
 	source, err := os.ReadFile("../../laws/testdata/counterexample_cli.gt")
 	if err != nil {

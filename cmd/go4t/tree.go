@@ -16,9 +16,9 @@ import (
 )
 
 type treeRun struct {
-	call      []string // original command and flags, replacing only the pattern
-	target    int
-	fullTypes bool
+	call   []string // original command and flags, replacing only the pattern
+	target int
+	checkOptions
 	recursive bool
 	session   extract.Session
 	checked   int
@@ -38,10 +38,9 @@ func runTree(command string, args []string) error {
 			}
 			t.target, t.recursive = i+1, pattern
 		} else if command == "check" {
-			if arg != "--full-types" {
+			if !t.parseFlag(arg) {
 				return errors.New(usage)
 			}
-			t.fullTypes = true
 		}
 	}
 	if t.target < 0 || command == "explore" && t.target != 1 && t.target != len(args) {
@@ -119,7 +118,7 @@ func (t *treeRun) walk(dir string, root bool) {
 				fmt.Fprintf(os.Stderr, "explore %s\n", dir)
 				err = run(t.call)
 			} else {
-				err = checkDirectWithSession([]string{t.call[t.target]}, t.fullTypes, &t.session)
+				err = t.checkDirect([]string{t.call[t.target]}, &t.session)
 			}
 			if err != nil {
 				t.fail(err)

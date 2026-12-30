@@ -1698,13 +1698,13 @@ and linear conversion space; the old quadratic `insertBy` helper is removed.
 ```text
 go4t init <module-path>
 go4t get <path>@<version>
-go4t check [--full-types] FILE.gt|DIR...
+go4t check [--full-types] [--trace-rewrites[=LAW]] FILE.gt|DIR...
 go4t build [--full-types] [-o FILE | --emit-go DIR [--package NAME]] FILE.gt|DIR...
 go4t run [--full-types] FILE.gt|DIR... [-- args...]
 go4t test FILE.gt|DIR...
 go4t eval 'EXPR' [FILE.gt|DIR...]
 go4t analyze DIR|DIR/...
-go4t check [--full-types] DIR/...
+go4t check [--full-types] [--trace-rewrites[=LAW]] DIR/...
 go4t verify --base REV [--head REV] [--func NAME] [--engine auto|finite|smt] [DIR|DIR/...]
 go4t extract GO_PACKAGE --func NAME [-o NEW_FILE.gt]
 go4t synth FILE.gt [--plan auto] [-o FILE.gt]
@@ -1719,6 +1719,10 @@ go4t fmt [-w|-d|-l] FILE...|DIR
 go4t lsp
 ```
 
+- `check --trace-rewrites[=LAW]` displays both sides of the goal on stderr
+  after each explicit rewrite, before checking the nested tactic. The optional
+  source law name filters output only. Implicit induction rewrites are not
+  traced. Display does not consume proof fuel or change the verdict.
 - `analyze` classifies Go declarations by extractability, not correctness.
   `check` alone accepts relative `go:./` or `go:../` source imports in laws.
   `//go4t:verify` on a named Go function selects it as a root; helpers remain
