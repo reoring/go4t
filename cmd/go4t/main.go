@@ -33,7 +33,7 @@ func main() {
 	}
 }
 
-const usage = "go4t:1:1: usage: go4t init <module-path> | go4t get <path>@<version> | go4t check [--full-types] FILE.gt|DIR... | go4t build [--full-types] [-o FILE | --emit-go DIR [--package NAME]] FILE.gt|DIR... | go4t run [--full-types] FILE.gt|DIR... [-- args...] | go4t test FILE.gt|DIR... | go4t eval 'EXPR' [FILE.gt|DIR...] | go4t bind IMPORT [FILE.gt|DIR...] [-o FILE.gt|DIR] [--prefix STR] [--shim DIR] | go4t lsp | go4t fmt [-w|-d|-l] FILE...|DIR | go4t extract DIR --func NAME [-o FILE.gt] | go4t verify --against DIR FILE.gt|DIR | go4t verify --base REV [--head REV] [./...] | go4t analyze ./... | go4t explore FILE.gt|DIR --invariant NAME [--contract FILE [--receipt FILE]...] | go4t explore FILE.gt|DIR --conformance NAME [--coverage transitions] --emit-traces DIR | go4t explore FILE.gt|DIR --progress NAME [--fairness none|declared] [--suggest-fairness] [--replay REPORT] | go4t explore FILE.gt|DIR --population NAME --size N [--symmetry auto] [--replay REPORT] | go4t prove FILE.gt|DIR [--population NAME | --composition NAME] [--invariant NAME] [--candidate NAME]... [--strengthen auto] [--emit-proof DIR] | go4t freshness POLICY.gt [--go DIR --func NAME [--against DIR]] [--replay REPORT] | go4t synth FILE.gt [--plan auto] [-o FILE.gt | --against DIR --func NAME [--domain FILE.json] [--contract FILE [--receipt FILE]...] --emit-go DIR] | go4t controller FILE.gt -o DIR"
+const usage = "go4t:1:1: usage: go4t init <module-path> | go4t get <path>@<version> | go4t check [--full-types] FILE.gt|DIR... | go4t build [--full-types] [-o FILE | --emit-go DIR [--package NAME]] FILE.gt|DIR... | go4t run [--full-types] FILE.gt|DIR... [-- args...] | go4t test FILE.gt|DIR... | go4t eval 'EXPR' [FILE.gt|DIR...] | go4t bind IMPORT [FILE.gt|DIR...] [-o FILE.gt|DIR] [--prefix STR] [--shim DIR] | go4t lsp | go4t fmt [-w|-d|-l] FILE...|DIR | go4t extract DIR --func NAME [-o FILE.gt] | go4t verify --against DIR FILE.gt|DIR | go4t verify --base REV [--head REV] [./...] | go4t analyze ./... | go4t abstract FILE.gt|DIR (--plan NAME | --preserve-invariant NAME | --preserve-conformance NAME | --preserve-progress NAME) [--emit-model DIR | --check DIR] | go4t explore FILE.gt|DIR --invariant NAME [--contract FILE [--receipt FILE]...] | go4t explore FILE.gt|DIR --conformance NAME [--coverage transitions] --emit-traces DIR | go4t explore FILE.gt|DIR --progress NAME [--using-abstraction DIR] [--fairness none|declared] [--suggest-fairness] [--replay REPORT] | go4t explore FILE.gt|DIR --population NAME --size N [--symmetry auto] [--replay REPORT] | go4t prove FILE.gt|DIR [--population NAME | --composition NAME] [--invariant NAME] [--candidate NAME]... [--strengthen auto] [--emit-proof DIR] | go4t freshness POLICY.gt [--go DIR --func NAME [--against DIR]] [--replay REPORT] | go4t synth FILE.gt [--plan auto] [-o FILE.gt | --against DIR --func NAME [--domain FILE.json] [--contract FILE [--receipt FILE]...] --emit-go DIR] | go4t controller FILE.gt -o DIR"
 
 func run(args []string) error {
 	if len(args) > 1 {
@@ -73,7 +73,7 @@ func run(args []string) error {
 	}
 	command := args[0]
 	switch command {
-	case "extract", "verify", "explore", "prove", "synth", "controller":
+	case "extract", "verify", "explore", "prove", "synth", "controller", "abstract":
 		return runVerification(command, args[1:])
 	case "freshness":
 		return runFreshness(args[1:])

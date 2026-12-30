@@ -85,6 +85,15 @@ cannot supply a proof or establish a feasible execution of the original Go.
   additionally relies on the generator and reducer binding all three goals
   to the requested model. A step witness need not be reachable.
 
+- **Checked abstraction.** A partition, its representative rows, explanations
+  and test vectors are not proof rules. The checker revisits the original
+  compiled state transitions and evaluates the separating test DAG itself.
+  Finite correspondence depends on the declared observables, state identity,
+  type and dependency checks, the Go compiler and mirrors, and the independent
+  checker itself. The latter is tested, not formally verified. Neither a
+  checked quotient nor a replay establishes external fairness or closes a law.
+  See [ADR 0052](adr/0052-checked-behavioral-abstraction.md).
+
 ## 3. What a proved law does not say
 
 - Nothing about `IO`, externs outside the whitelist, `Float`, `std/set`,

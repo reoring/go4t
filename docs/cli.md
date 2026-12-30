@@ -11,6 +11,7 @@
 | `go4t extract DIR --func NAME [-o NEW_FILE.gt]` | Extract a pure Go function and its local helpers. |
 | `go4t verify --against DIR FILE.gt\|DIR` | Compare executable return values on a finite domain or validate scalar Go via Z3. |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | Check reachable states, reporting a shortest violating event path. |
+| `go4t abstract MODEL --preserve-progress NAME` | [Build a checked quotient](#build-a-checked-quotient) of a deterministic finite model. |
 | `go4t explore FILE.gt\|DIR --progress NAME` | [Check eventual completion](#check-eventual-completion) and replay a fair infinite counterexample. |
 | `go4t explore FILE.gt\|DIR --conformance NAME --emit-traces NEW_DIR` | [Generate a transition cover](#compare-model-traces-with-go) for a Go test adapter. |
 | `go4t prove FILE.gt\|DIR [--composition NAME] [--invariant NAME] [--strengthen auto] [--emit-proof NEW_DIR]` | [Prove inductive safety](#prove-inductive-safety) and emit ordinary, independently checkable laws. |
@@ -340,6 +341,69 @@ Omitting `--composition` asks only the ordinary induction question.
 A successful safety proof does not establish progress: run the positive
 examples separately.
 
+## Build a checked quotient
+
+Choose what future inputs must distinguish. The Finalizer already declares
+a response property, so no new model source is needed:
+
+```sh
+out=$(mktemp -d)
+go4t abstract controller/finalizer/model --preserve-progress Cleanup --emit-model "$out/review"
+go4t abstract controller/finalizer/model --preserve-progress Cleanup --check "$out/review"
+go4t explore controller/finalizer/model --progress Cleanup --using-abstraction "$out/review" --fairness declared
+```
+
+The first command enumerates 748 states and 11,220 allowed edges. Its
+32 classes and 480 edges preserve Cleanup, **not** every field, safety
+predicate or implementation checkpoint. An omitted input differs from a
+silent loop. A failed safety predicate remains false: a checked quotient
+is not a safety verdict. Without `--emit-model`, just print the JSON report.
+Add `--check-safety` to require every preserved invariant to hold; a
+violation then yields a separate `safety` counterexample and nonzero exit
+without erasing successful correspondence or minimality.
+
+Combine `--preserve-invariant safe` (repeatable), `--preserve-conformance
+Cleanup` and `--preserve-progress Cleanup` to retain additional information.
+Conformance preserves ordered reads, effects and the same declared call
+ceiling, not measured cost. Alternatively select `--plan FullCleanup` with
+standalone comments in the entry file:
+
+```text
+//go4t:abstraction FullCleanup
+//go4t:preserve-invariant safe
+//go4t:preserve-conformance Cleanup
+//go4t:preserve-progress Cleanup
+```
+
+Use `--predicates auto` for field relevance and behavioral test explanations.
+A named plan can add `//go4t:predicate NAME` for a Boolean state function
+or `//go4t:explain Patch TryPatch RejectPatch` for an event and two declared
+marks. Observing a rejection alone cannot identify the attempt guard.
+Explanations are scoped to reachable states and the candidate vocabulary;
+no comparable pair is not evidence of irrelevance. Do not put sensitive
+information in model observations, event names or diagnostic fields.
+
+`--check` repeats the same selection and limits against the original source.
+A new review contains `quotient.json`, `certificate.json`, `explanations.json`,
+`model/abstract.gt` and `evidence.json`. With `--emit-projection`, an additional
+`projection.gt` maps reachable detail BFS IDs to class IDs (at most 4,096
+rows, `-1` for an unknown ID); it never serializes raw model states.
+Preserve the reported `evidence_sha256`
+separately; supply it with `--pin` on recheck or `--abstraction-pin` on a
+progress search. The source check compares freshly generated, recompiled
+output. Never run untrusted files from a review directory. The explicit
+progress path checks correspondence and the distinguishing DAG, lifts loops
+(including any transient prefix), and replays concrete violations. Replay
+that report with ordinary `--progress NAME --replay FILE` on the original.
+
+State, edge, depth and time bounds apply to the detailed model. Defaults:
+`--states 100000 --edges 2000000 --depth -1 --timeout 30s`.
+`--certificate-limit 20000000` bounds certificate work, `--predicate-limit
+4096` bounds diagnostic candidates and `--lift-steps 2000000` bounds loop
+restoration. A cut graph is never published. Opt in for repeated checks;
+enumeration and correspondence can cost more than a single direct search.
+See [ADR 0052](adr/0052-checked-behavioral-abstraction.md) for scope.
+
 ## Compare model traces with Go
 
 ```sh
@@ -408,6 +472,15 @@ Other checks use the same comparison boundary:
 - `--contract` and `--receipt` apply to the reference model. The report
   remains available with a blocked gate (exit 1); a Go match cannot
   discharge a scheduling assumption. See [ADR 0051](adr/0051-trace-conformance.md).
+
+For stateful fixtures `replay.GenerateCommands` builds the reachable product
+of the pinned suite and `replay.Capability` before minimizing commands. Pass
+the resulting plan to `replay.ConformCommands`; it rechecks expansion rules
+before reset. Keep extra histories even at merged endpoints. The [Finalizer
+example](../controller/finalizer/commands_test.go) distinguishes product and
+quotient coverage from traversed and directly observed model transitions.
+`abstraction.DiagnoseProjection` instead tests an old Go projection on a
+newly checked model and reports merged histories and a separating suffix.
 
 ## Check eventual completion
 

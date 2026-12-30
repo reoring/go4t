@@ -43,6 +43,8 @@ func runVerification(command string, args []string) error {
 		return runCompare(flags, args)
 	case "explore":
 		return runExplore(flags, args)
+	case "abstract":
+		return runAbstract(flags, args)
 	case "prove":
 		return runProve(flags, args)
 	default:
@@ -182,6 +184,9 @@ func runExplore(flags *flag.FlagSet, args []string) error {
 		return errors.New("invalid verification bound")
 	}
 	input := flags.Arg(0)
+	if err := progress.validateAbstraction(flags); err != nil {
+		return err
+	}
 	if err := traces.validate(flags); err != nil {
 		return err
 	}

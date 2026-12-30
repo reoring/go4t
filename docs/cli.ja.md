@@ -15,6 +15,7 @@
 | `go4t extract DIR --func NAME [-o FILE.gt]` | 対応する純粋 Go 関数を型検査済みのライブラリに変換。既存ファイルは上書きしない。 |
 | `go4t verify --against DIR FILE.gt\|DIR` | 元の Go と生成 Go の返り値を比較。既定は有限領域、`--engine smt` は Z3 で Bool と int64 を検証。 |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | `initial` から `step` を幅優先で探索し、違反に至る最短のイベント列を表示。 |
+| `go4t abstract MODEL --preserve-progress NAME` | [保存する情報を指定して商モデルを作る](#保存する情報を指定して商モデルを作る)。 |
 | `go4t explore FILE.gt\|DIR --progress NAME` | [処理がいつか完了するか](#処理がいつか完了するかを調べる)を検査し、無限に繰り返せる反例を再生。 |
 | `go4t explore FILE.gt\|DIR --conformance NAME --emit-traces NEW_DIR` | [モデルと Go 実装を比較](#モデルと-go-実装を比較する)するためのトレースを生成。 |
 | `go4t prove FILE.gt\|DIR [--composition NAME] [--invariant NAME] [--strengthen auto] [--emit-proof NEW_DIR]` | [帰納法で安全性を証明](#帰納法で安全性を証明する)し、通常の `check` で再検査できる法則を出力。 |
@@ -224,6 +225,49 @@ go4t prove "$models/delivery.gt" --composition Delivery --strengthen auto
 `--candidate` は共通の候補を指定します。どちらも検査するイベントは減らしません。
 `--composition` がなければ通常の帰納証明です。常に拒否する実装と区別するため、
 成功経路は `go4t test` で別に確認してください。
+
+## 保存する情報を指定して商モデルを作る
+
+Finalizer には既に `Cleanup` の宣言があります。ソースを変更せずに試せます。
+
+```sh
+out=$(mktemp -d)
+go4t abstract controller/finalizer/model --preserve-progress Cleanup --emit-model "$out/review"
+go4t abstract controller/finalizer/model --preserve-progress Cleanup --check "$out/review"
+go4t explore controller/finalizer/model --progress Cleanup --using-abstraction "$out/review" --fairness declared
+```
+
+詳細モデルの 748 状態・11,220 遷移から、Cleanup の検査に必要な 32 状態・480 遷移を取り出します。
+入力の拒否と何もしない遷移は区別します。`EXHAUSTIVE` は指定した情報を保存し、異なるクラスを
+振る舞いで区別できたという判定です。危険な状態もそのまま残すので、安全性の合格とは異なります。
+`--check-safety` を追加すると、保存した不変条件に違反した場合は `safety` に反例を示し、終了コード 1 を返します。
+
+`--preserve-invariant safe`（複数指定可）、`--preserve-conformance Cleanup`、
+`--preserve-progress Cleanup` を組み合わせられます。別の方法として、入口のファイルに
+次の行を追加して `--plan FullCleanup` を指定できます。
+
+```text
+//go4t:abstraction FullCleanup
+//go4t:preserve-invariant safe
+//go4t:preserve-conformance Cleanup
+//go4t:preserve-progress Cleanup
+```
+
+`--predicates auto` で、状態を区別する条件と各フィールドの影響を調べます。
+名前付きの計画では `//go4t:predicate NAME` で候補関数を、
+`//go4t:explain Patch TryPatch RejectPatch` でイベントと試行・拒否の印を指定できます。
+拒否の有無だけでは試行条件を特定できません。比較できる状態対がない場合も「不要」とは判定しません。
+
+`--emit-model` に `--emit-projection` を加えると、詳細状態の幅優先探索順の ID をクラス ID に変換する
+`projection.gt` も生成します。最大 4,096 行で、範囲外の ID には `-1` を返します。
+`--emit-model` を省くと JSON の報告だけを出力します。`--check` には生成時と同じ選択と上限を
+指定します。`evidence_sha256` を別に保管し、再検査では `--pin`、活性検査では
+`--abstraction-pin` で照合できます。信頼できない成果物内のコードは実行しないでください。
+活性の反例は詳細モデルで閉じるまで復元し、元モデルで再生します。
+再生には元の `--progress NAME --replay FILE` を使います。
+
+詳細モデルの全探索は省略できません。単発の検査より、同じグラフで公平性を変えて繰り返し検査する
+場合に向いています。[上限と出力形式](cli.md#build-a-checked-quotient)・[ADR 0052](adr/0052-checked-behavioral-abstraction.md)。
 
 ## モデルと Go 実装を比較する
 

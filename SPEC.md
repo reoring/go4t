@@ -1825,6 +1825,8 @@ go4t lsp
   information. No hiding or assumed fairness. `//go4t:predicate NAME` and
   `//go4t:explain EVENT ATTEMPT REJECTION` request diagnostic fits only.
   An unsafe state can correspond exactly; this is not a safety proof.
+  With `--check-safety`, separately require all preserved invariants to
+  hold on the closed graph. A violation exits nonzero even if exact.
   - `EXHAUSTIVE` requires closed exploration and independent correspondence
     to the compiled original and a separating behavioral test DAG on all
     reachable classes. Only observation equality, allowedness, allowed output

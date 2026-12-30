@@ -15,12 +15,15 @@ import (
 )
 
 type progressOptions struct {
-	name, mode string
-	suggest    bool
-	edges      int
+	name, mode       string
+	abstraction, pin string
+	suggest          bool
+	edges            int
 }
 
 func (o *progressOptions) register(f *flag.FlagSet) {
+	f.StringVar(&o.abstraction, "using-abstraction", "", "checked review for this progress property")
+	f.StringVar(&o.pin, "abstraction-pin", "", "trusted SHA-256 of the abstraction evidence")
 	f.Func("progress", "named temporal response property", func(s string) error {
 		if o.name != "" || !validName(s) {
 			return errors.New("expected one progress name")
@@ -37,6 +40,27 @@ func (o *progressOptions) register(f *flag.FlagSet) {
 	})
 	f.BoolVar(&o.suggest, "suggest-fairness", false, "find sufficient fairness without changing the requested verdict")
 	f.IntVar(&o.edges, "edges", 2000000, "maximum progress or conformance graph transitions (0 for unlimited)")
+}
+
+func (o progressOptions) validateAbstraction(f *flag.FlagSet) error {
+	var err error
+	f.Visit(func(v *flag.Flag) {
+		switch v.Name {
+		case "using-abstraction":
+			if o.abstraction == "" || o.name == "" {
+				err = errors.New("--using-abstraction requires --progress and a review directory")
+			}
+		case "abstraction-pin":
+			if o.pin == "" || o.abstraction == "" {
+				err = errors.New("--abstraction-pin requires --using-abstraction and a digest")
+			}
+		case "replay":
+			if o.abstraction != "" {
+				err = errors.New("replay the lifted counterexample on the original model without --using-abstraction")
+			}
+		}
+	})
+	return err
 }
 
 func (o *progressOptions) validate(f *flag.FlagSet) error {
@@ -100,7 +124,12 @@ func (o progressOptions) run(input string, limits verify.Limits, replay string, 
 			return errors.New("empty temporal replay")
 		}
 	}
-	r, err := verification.Progress(context.Background(), req)
+	var r verification.ProgressReport
+	if o.abstraction == "" {
+		r, err = verification.Progress(context.Background(), req)
+	} else {
+		r, err = o.progressUsing(req)
+	}
 	if err != nil {
 		return err
 	}

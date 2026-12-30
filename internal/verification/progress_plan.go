@@ -36,13 +36,18 @@ func resolveProgress(req ProgressRequest) (progressPlan, error) {
 	return plan, nil
 }
 
-// Each plan lives in one entry file. Both use the very same edge guard,
-// regardless of which plan declares it or which plan is being executed.
 func readModelDirectives(entry *ast.Module, mode, requested string, p *progressPlan, c *conformancePlan) error {
+	return readModelPlans(entry, mode, requested, p, c, &abstractionPlan{})
+}
+
+// Each plan lives in one entry file. All use the very same edge guard,
+// regardless of which plan declares it or which plan is being executed.
+func readModelPlans(entry *ast.Module, mode, requested string, p *progressPlan, c *conformancePlan, ab *abstractionPlan) error {
 	selectors := map[string]*string{
 		"progress": &p.Name, "when": &p.Trigger, "eventually": &p.Goal,
 		"allowed": &p.Allowed, "enabled": &p.Enabled, "taken": &p.Taken,
 		"conformance": &c.Name, "observe": &c.Observe, "effects": &c.Effects, "cost": &c.Cost,
+		"abstraction": &ab.Name, "preserve-conformance": &ab.Conformance, "preserve-progress": &ab.Progress,
 	}
 	lists := map[string]*[]string{
 		"weak": &p.Declared.Weak, "strong": &p.Declared.Strong, "candidates": &p.Candidates, "reads": &c.Reads,
@@ -65,28 +70,48 @@ func readModelDirectives(entry *ast.Module, mode, requested string, p *progressP
 			kind, names := args[0], args[1:]
 			sel, list := selectors[kind], lists[kind]
 			group := "progress"
+			repeat := false
 			switch kind {
 			case "conformance", "observe", "effects", "reads", "cost":
 				group = "conformance"
+			case "preserve-invariant", "predicate", "explain":
+				repeat = true
+				fallthrough
+			case "abstraction", "preserve-conformance", "preserve-progress":
+				group = "abstraction"
 			case "allowed":
-				if source["conformance"] == file || source["progress"] == nil && mode == "conformance" {
+				switch {
+				case source["conformance"] == file:
+					group = "conformance"
+				case source["progress"] == file:
+					group = "progress"
+				case source["abstraction"] == file:
+					group = "abstraction"
+				case mode == "abstraction" && requested == "":
+					// An inline invariant-only profile has no plan header.
+					group = "allowed"
+				case source["progress"] == nil && mode == "conformance":
 					group = "conformance"
 				}
 			}
 			switch {
-			case sel == nil && list == nil:
+			case sel == nil && list == nil && !repeat:
 				return fmt.Errorf("%s:%s: unknown %s directive //go4t:%s", file.Name, comment.Pos, mode, kind)
 			case source[group] != nil && source[group] != file:
 				return fmt.Errorf("%s:%s: all %s directives must be in %s", file.Name, comment.Pos, group, source[group].Name)
 			case kind != group && source[group] == nil:
 				return fmt.Errorf("%s:%s: expected //go4t:%s before //go4t:%s", file.Name, comment.Pos, group, kind)
+			case repeat:
+				if err := ab.addSelector(kind, names); err != nil {
+					return fmt.Errorf("%s:%s: %w", file.Name, comment.Pos, err)
+				}
 			case sel != nil && *sel != "" || list != nil && *list != nil:
 				return fmt.Errorf("%s:%s: duplicate //go4t:%s", file.Name, comment.Pos, kind)
 			case list != nil:
 				*list = names
 			// Only the plan name is free-standing. Selectors must resolve to
 			// actual source declarations, which can use Go keywords.
-			case len(names) != 1 || kind == group && (!token.IsIdentifier(names[0]) || names[0] == "_"):
+			case len(names) != 1 || kind == group && kind != "allowed" && (!token.IsIdentifier(names[0]) || names[0] == "_"):
 				return fmt.Errorf("%s:%s: invalid %s directive //go4t:%s", file.Name, comment.Pos, group, line)
 			default:
 				*sel = names[0]
@@ -105,10 +130,19 @@ func readModelDirectives(entry *ast.Module, mode, requested string, p *progressP
 			}
 		}
 	}
+	if ab.Name != "" && !ab.selected() {
+		return fmt.Errorf("missing //go4t:preserve-* in abstraction plan")
+	}
+	c.Allowed = p.Allowed
+	if mode == "abstraction" && requested == "" {
+		return nil
+	}
+	if source[mode] == nil {
+		return fmt.Errorf("missing //go4t:%s in %s plan", mode, mode)
+	}
 	if name := *selectors[mode]; name != requested {
 		return fmt.Errorf("%s: requested %s %q, found %q", source[mode].Name, mode, requested, name)
 	}
-	c.Allowed = p.Allowed
 	return nil
 }
 

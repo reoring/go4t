@@ -66,7 +66,14 @@ func conformPaths[T any](ctx context.Context, s *c.Suite, plan Plan[T], adapter 
 		}
 		return r, err
 	}
+	return executeTraces(ctx, adapter, plan.Project, traces, r, nil)
+}
+
+// An optional hook accounts for successfully applied commands, even when
+// readback then fails. Resets and rejected inputs are not applications.
+func executeTraces[T any](ctx context.Context, adapter Adapter[T], project func(T) (c.Observation, error), traces [][]*conformStep, r ConformanceResult, applied func(*conformStep)) (ConformanceResult, error) {
 	r.Outcome = Inconclusive
+	var err error
 	for i, trace := range traces {
 		for n, step := range trace {
 			if err := ctx.Err(); err != nil {
@@ -94,13 +101,16 @@ func conformPaths[T any](ctx context.Context, s *c.Suite, plan Plan[T], adapter 
 				}
 				return r, err
 			}
+			if n > 0 && applied != nil {
+				applied(step)
+			}
 			for _, edge := range step.edges {
 				if !edge.traversed {
 					edge.traversed = true
 					r.Coverage.Traversed++
 				}
 			}
-			d, err := compareBoundary(ctx, adapter, plan.Project, step)
+			d, err := compareBoundary(ctx, adapter, project, step)
 			if err != nil {
 				return r, err
 			}
@@ -213,9 +223,29 @@ func prepareTraces[T any](ctx context.Context, s *c.Suite, p Plan[T], paths [][]
 		}
 		return states[row]
 	}
-	commands := make(map[stepKey]*conformStep)
 	mapped := make(map[stepKey]*edgeProgress)
-	initial := &conformStep{want: c.Observation{State: state(0)}}
+	traces, err := assembleTraces(ctx, paths, state(0), r, func(from int, cmd string) (*conformStep, error) {
+		x, to, want, err := expandStep(s, p, from, cmd)
+		if err != nil {
+			return nil, err
+		}
+		want.State = state(to)
+		return &conformStep{
+			command: cmd, fault: x.Fault, digest: stepDigest(cmd, x),
+			to: to, want: want, edges: bindEdges(s, from, x.Events, mapped),
+		}, nil
+	})
+	if err == nil {
+		r.Coverage.Mapped = len(mapped)
+	}
+	return traces, err
+}
+
+// The state used for step lookup is a suite row for Conform and a product
+// vertex for ConformCommands. The execution and trace protocol are shared.
+func assembleTraces(ctx context.Context, paths [][]string, reset c.Fields, r *ConformanceResult, lookup func(int, string) (*conformStep, error)) ([][]*conformStep, error) {
+	commands := make(map[stepKey]*conformStep)
+	initial := &conformStep{want: c.Observation{State: reset}}
 	traces := make([][]*conformStep, len(paths))
 	size := len(paths) + 2
 	for _, path := range paths {
@@ -238,17 +268,13 @@ func prepareTraces[T any](ctx context.Context, s *c.Suite, p Plan[T], paths [][]
 			k := stepKey{from, cmd}
 			step := commands[k]
 			if step == nil {
-				x, to, want, err := expandStep(s, p, from, cmd)
+				var err error
+				step, err = lookup(from, cmd)
 				if err != nil {
 					if errors.Is(err, c.ErrUnavailable) {
 						err = errors.New("unknown or disabled command")
 					}
 					return nil, fmt.Errorf("trace %d command %d: %w", i, j+1, err)
-				}
-				want.State = state(to)
-				step = &conformStep{
-					command: cmd, fault: x.Fault, digest: stepDigest(cmd, x),
-					to: to, want: want, edges: bindEdges(s, from, x.Events, mapped),
 				}
 				commands[k] = step
 			}
@@ -257,7 +283,6 @@ func prepareTraces[T any](ctx context.Context, s *c.Suite, p Plan[T], paths [][]
 			from = step.to
 		}
 	}
-	r.Coverage.Mapped = len(mapped)
 	r.TraceDigest = contract.Fingerprint(parts...)
 	return traces, nil
 }

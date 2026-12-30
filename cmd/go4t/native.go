@@ -157,6 +157,10 @@ func freshOutput(command, dir string) error {
 }
 
 func publishReview(command, dir string, files map[string][]byte, recheck func() error) error {
+	return stageReview(command, dir, func(staging string) error { return driver.WriteSources(staging, files) }, recheck)
+}
+
+func stageReview(command, dir string, write func(string) error, recheck func() error) error {
 	dir = filepath.Clean(dir)
 	parent := filepath.Dir(dir)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
@@ -167,7 +171,7 @@ func publishReview(command, dir string, files map[string][]byte, recheck func() 
 		return err
 	}
 	defer os.RemoveAll(staging)
-	if err := driver.WriteSources(staging, files); err != nil {
+	if err := write(staging); err != nil {
 		return err
 	}
 	if recheck != nil {

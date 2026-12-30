@@ -8,10 +8,10 @@ import (
 
 // AbstractionRequest is resolved from the checked input, never from generated code.
 type AbstractionRequest struct {
-	Modules []*ast.Module
-	Program *types.Program
+	Modules            []*ast.Module
+	Program            *types.Program
 	SourceDigest, Tool string
-	Request a.Request
+	Request            a.Request
 }
 
 type AbstractionReport struct {
