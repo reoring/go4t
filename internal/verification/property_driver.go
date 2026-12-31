@@ -18,7 +18,7 @@ import (
 // ExportTable describes fields and constructors, but not the parameter types
 // of a wrapper. Read those from the compiler's own declarations so imported
 // and instantiated records need no second mirror naming scheme.
-func propertyParameters(pkg codegen.GeneratedPackage, plan propertyPlan) ([]string, error) {
+func propertyParameters(pkg codegen.GeneratedPackage, plan propertyPlan, related []string) ([]string, error) {
 	const filename = "go4t_export.go"
 	src := pkg.Sources[filename]
 	set := token.NewFileSet()
@@ -53,24 +53,33 @@ func propertyParameters(pkg codegen.GeneratedPackage, plan propertyPlan) ([]stri
 		return nil, errors.New("incomplete property parameter mirrors")
 	}
 	if plan.guard != "" {
-		guard, err := mirrors(plan.guard)
+		related = append(related, plan.guard)
+	}
+	for _, name := range related {
+		other, err := mirrors(name)
 		if err != nil {
 			return nil, err
 		}
-		if !slices.Equal(guard, params) {
-			return nil, fmt.Errorf("precondition %q must have the same parameters as %q", plan.guard, plan.name)
+		if !slices.Equal(other, params) {
+			role := "predicate or metric"
+			if name == plan.guard {
+				role = "precondition"
+			}
+			return nil, fmt.Errorf("%s %q must have the same parameters as %q", role, name, plan.name)
 		}
 	}
 	return params, nil
 }
 
-func propertyDriver(pkg codegen.GeneratedPackage, plan propertyPlan) (string, error) {
-	params, err := propertyParameters(pkg, plan)
+// All checks operate on a single typed tuple, with one generator, replay
+// codec and shrinking strategy regardless of the number of observations.
+func propertyPrelude(pkg codegen.GeneratedPackage, plan propertyPlan, related []string, imports string) (*propertyGenerator, string, error) {
+	params, err := propertyParameters(pkg, plan, related)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
-	g := propertyGenerator{exports: pkg.Exports, domains: make(map[string]propertyShape)}
-	g.WriteString(driver.Head + propertySupport)
+	g := &propertyGenerator{exports: pkg.Exports, domains: make(map[string]propertyShape)}
+	g.WriteString(driver.Head + imports + propertySupport)
 	fields := make([]propertyField, len(params))
 	args := make([]string, len(params))
 	for i, typ := range params {
@@ -81,17 +90,25 @@ func propertyDriver(pkg codegen.GeneratedPackage, plan propertyPlan) (string, er
 		}
 		shape, err := g.domain(typ)
 		if err != nil {
-			return "", fmt.Errorf("unsupported property input %s (%s): %w", site, types.TypeString(plan.predicate.Scheme.Type.Params[i]), err)
+			return nil, "", fmt.Errorf("unsupported property input %s (%s): %w", site, types.TypeString(plan.predicate.Scheme.Type.Params[i]), err)
 		}
 		fields[i] = propertyField{name: name, site: site, propertyShape: shape}
 		args[i] = "x." + name
 	}
 	g.WriteString("type input struct {\n")
 	for _, f := range fields {
-		fmt.Fprintf(&g, "%s %s\n", f.name, f.typ)
+		fmt.Fprintf(g, "%s %s\n", f.name, f.typ)
 	}
 	g.WriteString("}\n")
 	if _, err := g.product("inputs", "input", fields); err != nil {
+		return nil, "", err
+	}
+	return g, strings.Join(args, ","), nil
+}
+
+func propertyDriver(pkg codegen.GeneratedPackage, plan propertyPlan) (string, error) {
+	g, argsText, err := propertyPrelude(pkg, plan, nil, "")
+	if err != nil {
 		return "", err
 	}
 	g.WriteString(`
@@ -105,11 +122,10 @@ func main() {
 `)
 	// Only exact, checked wrapper names enter these calls. Tapes and other
 	// execution data are transported on stdin and never become Go source.
-	argsText := strings.Join(args, ",")
 	if plan.guard != "" {
-		fmt.Fprintf(&g, "  if !candidate.%s(%s) { return a,nil }\n", pkg.Exports.Functions[plan.guard], argsText)
+		fmt.Fprintf(g, "  if !candidate.%s(%s) { return a,nil }\n", pkg.Exports.Functions[plan.guard], argsText)
 	}
-	fmt.Fprintf(&g, `  a.Outcome = verify.Passed
+	fmt.Fprintf(g, `  a.Outcome = verify.Passed
   if !candidate.%s(%s) {
    a.Outcome = verify.Failed
    a.Failure = verify.FailureID{Domain:"property", Property:%q, Kind:"PREDICATE_FALSE"}

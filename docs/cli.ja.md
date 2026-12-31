@@ -30,6 +30,8 @@
 | `go4t run [--full-types] FILE.gt\|DIR... [-- args...]` | ビルドして実行。stdin を継承、終了コードを保持。 |
 | `go4t test FILE.gt\|DIR...` | `Bool` または `IO[Bool]` を返す引数なしの `testName` 関数を実行。 |
 | `go4t test MODEL --property NAME` | [入力の生成と反例の再生](#入力の生成と反例の再生)。 |
+| `go4t test MODEL --campaign NAME` | [複数の反例を集める](#複数の反例を集める)。 |
+| `go4t explore MODEL --history NAME` | [履歴を検査する](#履歴を検査する)。同じ状態で要求の判定が異なる履歴を調べる。 |
 | `go4t simulate MODEL --scenario NAME` | [仮想時刻で実行して再生](#仮想時刻で実行して再生)。 |
 | `go4t explore MODEL --reach NAME` | [条件が実際に成立するか確認](#条件が実際に成立するか確認)。 |
 | `go4t eval 'EXPR' [FILE.gt\|DIR...]` | 純粋値または IO 結果を評価。import は最初のファイルから。 |
@@ -362,6 +364,94 @@ go4t explore controller/finalizer/model --progress Cleanup --using-abstraction "
 詳細モデルの全探索は省略できません。単発の検査より、同じグラフで公平性を変えて繰り返し検査する
 場合に向いています。[上限と出力形式](cli.md#build-a-checked-quotient)・[ADR 0052](adr/0052-checked-behavioral-abstraction.md)。
 
+## 履歴を検査する
+
+[意図的に壊した公開モデル](../examples/guided/publication/model.gt)では、承認操作が
+成功していなくても `Live` に入れば承認済みと判定されます。前件が成立することを確認しても
+「公開より前に承認が成功した」とは言えません。
+
+```sh
+model=examples/guided/publication
+go4t explore "$model" --reach Publication --analyze-vacuity --sensitivity
+go4t explore "$model" --history PriorApproval
+```
+
+最初のコマンドは到達可能な状態とは別に、型が表現する全状態で `--invariant`（既定は
+`safe`）を調べます。全値で成立すれば `DOMAIN_VALID`、どれでも成立しなければ
+`DOMAIN_UNSAT`、一部で成立すれば `NONTRIVIAL`。型で保証できること自体は不具合では
+ありません。`--sensitivity` は許可された遷移の行き先を一つずつ変更します。未到達の
+行も含みます。この例では全 12 変更を `safe` が見逃します。基準モデルの検査結果と
+変異の検出数は別です。対象は列挙型と Bool・列挙型の平坦なレコード。全型領域は
+65,536 値、単一遷移の変更は 4,096 件までです。遷移表と変更後の探索には合計
+4,194,304 ステップ相当の上限もあります。ソースは書き換えません。
+
+2 番目は `Publish` だけで違反し終了 1 です。有限の `History` と `//go4t:history NAME` を
+宣言します。`//go4t:memory initialHistory updateHistory validTransition` の先頭は
+引数なしの初期化関数。残りはともに**遷移前の履歴**、遷移前の状態、イベント、遷移後の
+状態を受け取り、順に `History` と `Bool` を返します。承認は要求を送ったときではなく、
+承認に成功した遷移で記録します。`//go4t:known historyKnown` は履歴が既知かどうかを
+`History` から判定します。過去が不明なまま安全とは判定しません。
+
+`pairs` は同じ状態に到達しても要求の成否が異なる履歴の組です。
+`//go4t:fact receipt 3` は `receipt(History, State)` が返す Bool に観測コストを設定します。
+公開後にも承認要求を送れるため、より安い `requested` だけでは識別できません。
+`refinement` は総コスト、項目数、辞書順の順に選びます。最適性の対象は検査した組だけです。
+`--emit-evidence NEW_DIR` は判定が確定したときに `evidence.json` を保存します。
+`fact` のコストは正の整数です。組の経路展開、組数×項目数、選択の探索は各 100,000 が
+目安の上限です。`pairs_bounded`、`refinement.bounded`、`refinement_error` を確認して
+ください。`projection` は現在状態から履歴違反の有無を決定できるかを表し、実装の
+正しさを保証しません。
+
+## 複数の反例を集める
+
+```sh
+out=$(mktemp -d)
+model=examples/guided/checkout
+go4t test "$model" --campaign Invoice --guide Bulk --trials 64 --shrink --emit-report "$out/run"
+go4t test "$model" --campaign Invoice --guide Bulk --regressions "$out/run" --corpus "$out/run"
+```
+
+[請求の例](../examples/guided/checkout/model.gt)は金額も出荷数量も間違っており、
+どちらも意図的に失敗します。`//go4t:campaign Invoice requires validOrder` の `requires`
+以降は任意の共通条件です。各 `//go4t:check FN` に同じ引数を取る Bool 述語を指定します。
+`--harvest all`（キャンペーンの既定）は違反後も探索を続け、`first` は最初の違反入力で
+見つけた各項目を確認して停止します。`test MODEL --property NAME --guide Bulk` は
+単一項目で既定が `first`。通常の `--property` と `--replay` の証拠形式は変わりません。
+
+- `--trials` の既定は 100（1〜100000）、`--max-findings` は 32（1〜256）。`--shrink` は
+  全体で 4096 回まで縮小候補を検査します。`completion` と `verdict` は別に読みます。
+- 同じ試行の同じ障害 ID は一度だけ数えます。`findings` は初期化後に再確認した反例です。
+  縮小中の別の違反は独立に確認して `secondary` に残します。分類数は根本原因の数では
+  ありません。打ち切りや全件除外を成功と見なしません。
+- `--emit-report` は新しいディレクトリに `report.json` を保存します。`--regressions` は
+  保存した反例を、`--corpus` は探索用に残した入力を、新規試行より先に実行します。
+  以前の評価値は信用せず測り直します。ツール、ソース、対象、誘導条件を揃えます。
+  入力値が含まれるため、成果物の共有範囲に注意してください。
+- `//go4t:guide Bulk` 以下の `target` は Bool、`maximize`、`minimize` は符号付き Int を
+  返す関数です。新しい到達条件や極値を記録した試行を残します。`--guide coverage`
+  は検査項目の成否を利用し、Go の文カバレッジではありません。探索用入力は最大 64 件。
+  新規試行のうち少なくとも 4 回に 1 回は過去の入力に依存せず生成します。
+
+[公開モデル](../examples/guided/publication/model.gt)の同時刻の操作も探索できます。
+
+```sh
+out=$(mktemp -d)
+model=examples/guided/publication
+go4t simulate "$model" --scenario Race --guide Approval --trials 16 --seed 42 --emit-evidence "$out/run"
+go4t simulate "$model" --replay "$out/run"
+```
+
+初期状態と各操作後の状態で誘導条件を測り、最大 32 本の選択列を保持します。
+分岐点より後の選択肢は変わりうるため再生成します。保存されるのは選択した 1 実行の
+再生用証拠です。`TESTED` はその試験で違反がなかったという意味で、目標到達の証明ではありません。
+
+Go の `replay.Refine` は `Save`、`Restore`、`Release` を備えた `SnapshotAdapter` で
+同じ後続操作を比較します。永続状態や通信中の操作などを復元できない場合は、
+初期化から実行する `Distinguish` を使います。差異は両履歴を最初から実行し直して確認します。
+復元時にしか生じない差異は `SNAPSHOT_DRIFT`、差が見つからなければ `INCONCLUSIVE`。
+`replay.Separate` は非公開の観測値が残っているメモリ上で使います。
+[Finalizer の例](../controller/finalizer/snapshot_test.go)は明示した操作境界の試験です。
+
 ## 条件が実際に成立するか確認
 
 一度も公開しない実装でも「公開時は承認済み」を満たします。
@@ -549,6 +639,8 @@ go4t mutate "$dir/seats.gt" --plan "$dir/strong.json"
 途中で差が消えた、差を観測しなかった、要求が差を識別しなかった場合を、計測した
 境界で区別します。証拠不足は `UNKNOWN` で、同値性の証明ではありません。
 `--suggest-laws` と併用すると `MISSING_PROPERTY` のときだけ法則を探索します。
+`--guide-survivors` は分析を有効にして、変異の影響を確認できる入力を探索します。
+`diagnosis.probes` で実行ペアを確認できます。ゲートの判定や検出範囲は書き換えません。
 CLI の計測対象は Bool・Int・String の平坦な状態と、イベントを直接照合するガードなしの
 分岐です。述語がどのフィールドを読んだか確定できなければ `UNKNOWN` です。
 実装側では変更直後・外部境界・実際の観測値を含むペアを `mutation.Diagnose` に渡します。

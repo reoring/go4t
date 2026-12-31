@@ -26,18 +26,16 @@ type DiagnosisRequest struct {
 	Events            []string
 	Failure           verify.FailureID
 	Limits            verify.Limits
+	Guide             bool
 }
 
 type MutationDiagnosis struct {
-	Status         mutation.Diagnosis `json:"status"`
-	Reason         string             `json:"reason,omitempty"`
-	Site           string             `json:"site,omitempty"`
-	Protocol       string             `json:"protocol,omitempty"`
-	Properties     []string           `json:"properties,omitempty"`
-	Boundary       string             `json:"boundary,omitempty"`
-	ObservedFields []string           `json:"observed_fields,omitempty"`
-	Events         []string           `json:"events,omitempty"`
-	At             int                `json:"at,omitempty"` // zero-based; defaults to the first event
+	mutation.Analysis
+	Site           string   `json:"site,omitempty"`
+	Protocol       string   `json:"protocol,omitempty"`
+	Properties     []string `json:"properties,omitempty"`
+	Boundary       string   `json:"boundary,omitempty"`
+	ObservedFields []string `json:"observed_fields,omitempty"`
 }
 
 // DiagnoseMutation executes both checked candidates together. Neither the
@@ -80,11 +78,9 @@ func DiagnoseMutation(ctx context.Context, req DiagnosisRequest) (MutationDiagno
 	if err := mod.Build(ctx, source); err != nil {
 		return d, err
 	}
-	input, err := json.Marshal(struct {
-		Trial   mutation.Mutation
-		Events  []string `json:",omitempty"`
-		Failure verify.FailureID
-	}{req.Trial, req.Events, req.Failure})
+	input, err := json.Marshal(mutation.ProbeRequest{
+		Trial: req.Trial, Events: req.Events, Failure: req.Failure, Guide: req.Guide,
+	})
 	if err != nil {
 		return d, err
 	}
@@ -93,29 +89,45 @@ func DiagnoseMutation(ctx context.Context, req DiagnosisRequest) (MutationDiagno
 	}
 	switch d.Status {
 	case mutation.Unknown:
-		return d, errors.New("incomplete or inconsistent paired execution")
+		if !req.Guide || d.Reason == "" || len(d.Events) != 0 || len(d.Probes) != 0 {
+			return d, errors.New("incomplete or inconsistent paired execution")
+		}
 	case mutation.NotInfected, mutation.MissingProperty, mutation.NotObserved, mutation.Detected:
+		if d.At < 0 || d.At >= len(d.Events) || d.Events[d.At] != req.Site || (d.Status == mutation.Detected) != req.Failure.Valid() ||
+			req.Failure.Valid() && !slices.Equal(req.Events, d.Events) {
+			return d, errors.New("paired execution did not reproduce the mutation comparison")
+		}
+		if req.Guide {
+			if len(d.Probes) == 0 {
+				return d, errors.New("missing guided probe")
+			}
+			last := d.Probes[len(d.Probes)-1]
+			if last.Status != d.Status || last.At != d.At || last.Branch != req.Site || !slices.Equal(last.Events, d.Events) {
+				return d, errors.New("guided probe does not match the diagnosis")
+			}
+		}
 	default:
 		return d, errors.New("unexpected direct-arm diagnosis")
-	}
-	if d.At < 0 || d.At >= len(d.Events) || d.Events[d.At] != req.Site || (d.Status == mutation.Detected) != req.Failure.Valid() ||
-		req.Failure.Valid() && !slices.Equal(req.Events, d.Events) {
-		return d, errors.New("paired execution did not reproduce the mutation comparison")
 	}
 	d.Site, d.Protocol, d.Properties = req.Site, req.Trial.Protocol, req.Properties
 	d.Boundary = "model.State"
 	for _, field := range fields {
-		if field != "" {
-			d.ObservedFields = append(d.ObservedFields, field)
+		if field.read {
+			d.ObservedFields = append(d.ObservedFields, field.name)
 		}
 	}
 	return d, nil
 }
 
+type diagnosisField struct {
+	name string
+	read bool
+}
+
 // Only claim reads forced by the executed expression. In particular, every
 // conjunct of a passing conjunction ran; a static walk of a branch, helper or
 // possibly short-circuited operand would not establish that it ran.
-func diagnosisFields(p *types.Program, properties []string, failing bool) ([]string, error) {
+func diagnosisFields(p *types.Program, properties []string, failing bool) ([]diagnosisField, error) {
 	owner := p.Modules[len(p.Modules)-1].Path
 	funcs := make(map[string]*types.FuncInfo)
 	for id, f := range p.Funcs {
@@ -127,7 +139,10 @@ func diagnosisFields(p *types.Program, properties []string, failing bool) ([]str
 	if state == nil || p.ModuleNames[state.Name] != "State" || len(state.Ctors) != 1 || len(state.Ctors[0].FieldNames) == 0 {
 		return nil, errors.New("diagnosis requires a flat State record")
 	}
-	fields := make([]string, len(state.Ctors[0].FieldNames))
+	fields := make([]diagnosisField, len(state.Ctors[0].FieldNames))
+	for i, name := range state.Ctors[0].FieldNames {
+		fields[i].name = name
+	}
 	for _, name := range properties {
 		fn := funcs[name].Decl
 		if len(fn.Body.Stmts) != 0 || !collectDiagnosisFields(fn.Body.Result, fn.Params[0].Name, state.Ctors[0], fields, !failing) {
@@ -137,7 +152,7 @@ func diagnosisFields(p *types.Program, properties []string, failing bool) ([]str
 	return fields, nil
 }
 
-func collectDiagnosisFields(expr ast.Expr, param string, state *types.Ctor, fields []string, passed bool) bool {
+func collectDiagnosisFields(expr ast.Expr, param string, state *types.Ctor, fields []diagnosisField, passed bool) bool {
 	switch e := expr.(type) {
 	case *ast.IntLit, *ast.StringLit, *ast.BoolLit:
 		return true
@@ -147,7 +162,7 @@ func collectDiagnosisFields(expr ast.Expr, param string, state *types.Ctor, fiel
 		if !ok || id.Name != param || types.AnnOf(id).Ref != types.RefLocal || a.Ctor != state {
 			return false
 		}
-		fields[a.FieldIndex] = state.FieldNames[a.FieldIndex]
+		fields[a.FieldIndex].read = true
 		return true
 	case *ast.Unary:
 		return collectDiagnosisFields(e.X, param, state, fields, false)

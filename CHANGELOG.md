@@ -6,6 +6,21 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-31
+
+### Added
+
+- `test --campaign` collects distinct, replay-confirmed failures and reports
+  secondary findings separately. `--guide` prioritizes generated inputs and
+  explicit schedules; `mutate --guide-survivors` probes a missed change.
+- `explore --reach ... --analyze-vacuity` checks whether an invariant already
+  follows from the state type. `--sensitivity` measures single-edge changes.
+  `explore --history` checks what happened before a transition and reports
+  histories that a state-only observation cannot distinguish.
+- Go test fixtures can implement `replay.SnapshotAdapter` for `replay.Refine`.
+  `replay.Separate` prices observation sets on the observed pairs.
+  [Usage and limits](docs/cli.md#check-history).
+
 ## [0.16.0] - 2026-12-31
 
 ### Added
@@ -389,7 +404,8 @@ First tagged release: the language, standard library, `go:` imports,
 `--emit-go`, equational laws, LSP server and self-hosted compiler as described
 in `SPEC.md` at that tag.
 
-[Unreleased]: https://github.com/reoring/go4t/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/reoring/go4t/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/reoring/go4t/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/reoring/go4t/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/reoring/go4t/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/reoring/go4t/compare/v0.13.1...v0.14.0

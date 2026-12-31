@@ -17,13 +17,16 @@ type reachSite struct {
 }
 
 type reachPlan struct {
-	name  string
-	model progressPlan
-	sites []reachSite
+	name      string
+	model     progressPlan
+	sites     []reachSite
+	invariant string
+	axes      []observationField
+	size      int
 }
 
-func resolveReach(req ReachRequest) (reachPlan, error) {
-	var p reachPlan
+func resolveReach(req ReachRequest, invariant string) (reachPlan, error) {
+	p := reachPlan{invariant: invariant}
 	if len(req.Modules) == 0 || req.Program == nil || len(req.Program.Modules) == 0 {
 		return p, errors.New("expected a checked reach model")
 	}
@@ -42,6 +45,9 @@ func resolveReach(req ReachRequest) (reachPlan, error) {
 		return p, err
 	}
 	roles := []modelRole{{p.model.Enabled, 2, "Bool", nil}, {p.model.Taken, 3, "Bool", nil}}
+	if invariant != "" {
+		roles = append(roles, modelRole{invariant, 1, "Bool", nil})
+	}
 	for _, site := range p.sites {
 		for _, name := range []string{site.when, site.check} {
 			if name != "" {
@@ -59,7 +65,10 @@ func resolveReach(req ReachRequest) (reachPlan, error) {
 		}
 	}
 	p.model.Events = events
-	return p, nil
+	if invariant != "" {
+		p.axes, p.size, err = reachDomain(req.Program, entry.Path)
+	}
+	return p, err
 }
 
 // The entire declaration is the public label. The same predicate can be a

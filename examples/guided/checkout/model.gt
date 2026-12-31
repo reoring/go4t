@@ -1,0 +1,29 @@
+package checkout
+
+// Two independently named obligations can fail on the same input.
+//go4t:campaign Invoice requires validOrder
+//go4t:check correctTotal
+//go4t:check correctQuantity
+
+//go4t:property correctTotal requires validOrder
+//go4t:guide Bulk
+//go4t:target bulk
+//go4t:maximize orderSize
+
+func validOrder(units Int) Bool { units > 0 }
+
+func bulk(units Int) Bool { units >= 4 }
+
+func orderSize(units Int) Int { units }
+
+func price(units Int) Int {
+  if units >= 3 { units * 9 } else { units * 10 }
+}
+
+func shipped(units Int) Int {
+  if bulk(units) { units - 1 } else { units }
+}
+
+func correctTotal(units Int) Bool { price(units) == units * 10 }
+
+func correctQuantity(units Int) Bool { shipped(units) == units }

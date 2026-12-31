@@ -35,45 +35,63 @@ type ReachReport struct {
 	Timeout    time.Duration `json:"timeout"`
 }
 
-// Reach compiles all obligations into one private model driver. Only the
-// bounds cross stdin; neither identifiers nor predicates come from JSON.
+// Reach compiles all obligations into one private model driver.
 func Reach(ctx context.Context, req ReachRequest) (ReachReport, error) {
+	plan, err := resolveReach(req, "")
+	if err != nil {
+		return ReachReport{}, err
+	}
+	r, result, err := executeReach(ctx, req, plan, false)
+	if err != nil || result == nil {
+		return r, err
+	}
+	if err := contract.DecodeStrict(result, &r.Report); err != nil {
+		return r, fmt.Errorf("invalid reach evidence: %w", err)
+	}
+	return r, validateReach(r, plan)
+}
+
+// Neither identifiers nor predicates come from JSON. A nil result without
+// error is a hard timeout; no driver observations survived.
+func executeReach(ctx context.Context, req ReachRequest, plan reachPlan, sensitivity bool) (ReachReport, json.RawMessage, error) {
 	var r ReachReport
 	limits := req.Limits
 	if limits.States <= 0 || limits.Timeout <= 0 || limits.Depth < -1 {
-		return r, errors.New("reach requires positive states and timeout, and depth >= -1")
-	}
-	plan, err := resolveReach(req)
-	if err != nil {
-		return r, err
+		return r, nil, errors.New("reach requires positive states and timeout, and depth >= -1")
 	}
 	module, err := driver.New()
 	if err != nil {
-		return r, err
+		return r, nil, err
 	}
 	defer module.Close()
 	env, err := modelEnvironment(ctx, module.Dir)
 	if err != nil {
-		return r, err
+		return r, nil, err
 	}
 	r.Alphabet = plan.model.Events
 	r.StateLimit, r.DepthLimit, r.Timeout = limits.States, limits.Depth, limits.Timeout
 	r.Subject = contract.Fingerprint("go4t-reach-v1", req.Tool, req.SourceDigest, string(env), plan.name,
 		strconv.Itoa(limits.States), strconv.Itoa(limits.Depth), limits.Timeout.String(), contract.Fingerprint(r.Alphabet...))
+	if plan.invariant != "" {
+		r.Subject = contract.Fingerprint("go4t-vacuity-v1", r.Subject, plan.invariant, strconv.FormatBool(sensitivity))
+	}
 	pkg, err := generate(module, req.Program)
 	if err != nil {
-		return r, err
+		return r, nil, err
 	}
 	source, err := reachDriver(pkg.Exports, plan)
 	if err != nil {
-		return r, err
+		return r, nil, err
 	}
-	input, err := json.Marshal(limits)
+	input, err := json.Marshal(struct {
+		verify.Limits
+		Sensitivity bool
+	}{limits, sensitivity})
 	if err != nil {
-		return r, err
+		return r, nil, err
 	}
 	if err := module.Build(ctx, source); err != nil {
-		return r, err
+		return r, nil, err
 	}
 	var result json.RawMessage
 	err = module.RunJSON(ctx, limits.Timeout, input, &result)
@@ -85,38 +103,36 @@ func Reach(ctx context.Context, req ReachRequest) (ReachReport, error) {
 		for _, site := range plan.sites {
 			r.Sites[site.name] = reach.Result{Kind: site.kind, Status: reach.Bounded}
 		}
-		return r, nil
+		return r, nil, nil
 	}
-	if err != nil {
-		return r, err
-	}
-	if err := contract.DecodeStrict(result, &r.Report); err != nil {
-		return r, fmt.Errorf("invalid reach evidence: %w", err)
-	}
-	if r.Scope != plan.name || len(r.Sites) != len(plan.sites) || r.States > uint64(limits.States) ||
+	return r, result, err
+}
+
+func validateReach(r ReachReport, plan reachPlan) error {
+	if r.Scope != plan.name || len(r.Sites) != len(plan.sites) || r.States > uint64(r.StateLimit) ||
 		r.Taken > r.Edges || r.Edges > r.States*uint64(len(r.Alphabet)) {
-		return r, errors.New("invalid reach coverage")
+		return errors.New("invalid reach coverage")
 	}
 	switch r.Traversal {
 	case verify.Exhaustive:
 		if r.States == 0 || r.Reason != "" || plan.model.Allowed == "" && r.Edges != r.States*uint64(len(r.Alphabet)) {
-			return r, errors.New("incomplete reach traversal")
+			return errors.New("incomplete reach traversal")
 		}
 	case verify.Bounded, verify.Unknown, verify.Unsupported:
 		if r.Reason == "" {
-			return r, errors.New("missing reach diagnostic")
+			return errors.New("missing reach diagnostic")
 		}
 	default:
-		return r, errors.New("invalid reach traversal")
+		return errors.New("invalid reach traversal")
 	}
 	for _, site := range plan.sites {
 		v := r.Sites[site.name]
 		if v.Kind != site.kind || v.Status == "" || v.Hits > v.Checks || v.Checks > r.States ||
 			v.Witness != nil && (v.Witness.Events == nil || v.Witness.Run != "" || v.Witness.Observation != 0) {
-			return r, fmt.Errorf("invalid reach evidence for %q", site.name)
+			return fmt.Errorf("invalid reach evidence for %q", site.name)
 		}
 	}
-	return r, nil
+	return nil
 }
 
 func reachDriver(exports codegen.ExportTable, plan reachPlan) (string, error) {
@@ -131,8 +147,8 @@ func reachDriver(exports codegen.ExportTable, plan reachPlan) (string, error) {
  "github.com/reoring/go4t/verify/temporal"
 )
 func main() {
- var limits verify.Limits
- if err := json.NewDecoder(os.Stdin).Decode(&limits); err != nil { panic(err) }
+ var req struct { verify.Limits; Sensitivity bool }
+ if err := json.NewDecoder(os.Stdin).Decode(&req); err != nil { panic(err) }
 ` + binding)
 	fmt.Fprintf(&b, " p, err := reach.NewPlan[state](%q,\n", plan.name)
 	for _, site := range plan.sites {
@@ -151,8 +167,15 @@ func main() {
 	}
 	b.WriteString(` )
  if err != nil { panic(err) }
- result := reach.Search(context.Background(), p, m, limits)
- if err := json.NewEncoder(os.Stdout).Encode(result); err != nil { panic(err) }
+`)
+	if plan.invariant != "" {
+		if err := writeVacuity(&b, exports, plan); err != nil {
+			return "", err
+		}
+	} else {
+		b.WriteString(" result := reach.Search(context.Background(), p, m, req.Limits)\n")
+	}
+	b.WriteString(` if err := json.NewEncoder(os.Stdout).Encode(result); err != nil { panic(err) }
 }
 `)
 	return b.String(), nil

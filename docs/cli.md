@@ -26,6 +26,8 @@
 | `go4t run [--full-types] FILE.gt\|DIR... [-- args...]` | Build and execute; inherits stdin; preserves exit status. |
 | `go4t test FILE.gt\|DIR...` | Run zero-arg `testName` functions returning `Bool` or `IO[Bool]`. |
 | `go4t test MODEL --property NAME` | [Generate inputs and replay failures](#generate-and-replay-inputs) for a named predicate. |
+| `go4t test MODEL --campaign NAME` | [Collect counterexamples](#collect-counterexamples) across independent checks, with optional feedback. |
+| `go4t explore MODEL --history NAME` | [Check history](#check-history) before each transition and identify indistinguishable paths. |
 | `go4t simulate MODEL --scenario NAME` | [Run a virtual schedule](#replay-a-schedule) and record its decisions. |
 | `go4t explore MODEL --reach NAME` | [Check activation](#check-activation) and reachability on a finite graph. |
 | `go4t eval 'EXPR' [FILE.gt\|DIR...]` | Evaluate a pure value or IO result; imports come from the first file. |
@@ -536,6 +538,109 @@ restoration. A cut graph is never published. Opt in for repeated checks;
 enumeration and correspondence can cost more than a single direct search.
 See [ADR 0052](adr/0052-checked-behavioral-abstraction.md) for scope.
 
+## Check history
+
+An implication can pass even when its guard is exercised and the required
+event never happened. The [broken publication model](../examples/guided/publication/model.gt)
+defines `approved` as *not Waiting*. A direct jump to `Live` therefore
+passes `published ⇒ approved`, without an earlier successful `Approve`.
+
+```sh
+model=examples/guided/publication
+go4t explore "$model" --reach Publication --analyze-vacuity --sensitivity
+go4t explore "$model" --history PriorApproval
+```
+
+The first command checks the invariant (`--invariant safe` by default)
+over the **state type**, separately from the reachable graph. `DOMAIN_VALID`
+means all values satisfy it, `DOMAIN_UNSAT` none, and `NONTRIVIAL` some but
+not all. A useful invariant can hold by construction. Only complete counts
+support a domain classification. `--sensitivity` tries each different
+destination of an admitted edge without editing the model, including changes
+at unreachable sources. Here all 12 changes escape `safe`. The baseline,
+not the number of detected edits, determines whether the check passes.
+The analysis covers enums and flat Bool/enum records, at most 65,536 domain
+values and 4,096 single-edge changes. The table scan and potential graphs
+also share a 4,194,304-step work cap. Use `--states`, `--depth`, `--timeout`
+to limit the search.
+
+The second command deliberately exits 1 with `Publish`. Declare a finite
+`History` and a `//go4t:history NAME` plan. In `//go4t:memory initialHistory
+updateHistory validTransition`, the initializer takes no arguments. Both
+other functions receive **prior** history, prior state, event and next
+state, returning `History` and `Bool` respectively. Credit an approval only
+on the successful transition; checking the result of the current event as
+its own authorization would be circular. `//go4t:known historyKnown` can
+classify missing initial information using a predicate on `History`.
+An unknown past cannot certify a clean run. `--emit-evidence NEW_DIR`
+writes `evidence.json` for a conclusive check.
+
+Look at `pairs` for paths ending in the same state with different judgements.
+`//go4t:fact receipt 3` assigns a price to a Boolean `receipt(History, State)`
+sensor. In the example the cheaper `requested` fails: a request **after**
+publication changes nothing about whether it was authorized. `refinement`
+chooses by total price, then field count, then lexical order. A complete
+cover separates those pairs only; no source, assumption or price is inferred.
+Prices in `//go4t:fact` are positive integers. The optional analysis has
+a 100,000-unit cap on expanded path evidence, pair-by-field entries and
+separation work. Check `pairs_bounded`, `refinement.bounded` and
+`refinement_error` before relying on a recommendation. A genuine violation
+survives an incomplete analysis. `projection` concerns whether the state
+determines the breach bit, not whether the implementation is correct.
+
+## Collect counterexamples
+
+```sh
+out=$(mktemp -d)
+model=examples/guided/checkout
+go4t test "$model" --campaign Invoice --guide Bulk --trials 64 --shrink --emit-report "$out/run"
+go4t test "$model" --campaign Invoice --guide Bulk --regressions "$out/run" --corpus "$out/run"
+```
+
+Both commands intentionally fail. The [invoice](../examples/guided/checkout/model.gt)
+misprices orders and ships too few items. `//go4t:campaign Invoice requires
+validOrder` declares a shared, optional guard. Each `//go4t:check FN` names a
+Bool predicate on the same inputs. `--harvest all` (default for a campaign)
+keeps going after a failed trial. `first` stops after the first failing input,
+not after the first failing check. `test MODEL --property NAME --guide Bulk`
+uses the campaign runner with just one predicate and defaults to `first`.
+Plain `--property` and its `--replay` retain their original witness format.
+
+- `--trials` defaults to 100 (1–100000); `--max-findings` to 32 (1–256).
+  `--shrink` enables a shared 4096-probe reduction budget. `--seed` and
+  `--timeout` bound generation and driver execution in the same way as a
+  property test. Inspect `completion` independently of `verdict`.
+- Count a failure ID once per measured input, even if a check reports it
+  twice. `findings` are confirmed by fresh replay. A different failure
+  encountered while shrinking is independently checked and retained in
+  `secondary`, not substituted for the target. Classes are not root causes.
+  Neither a cutoff nor an all-rejected run is a pass.
+- `--emit-report` writes `report.json` to a new directory. `--regressions`
+  replays retained failures before new trials; `--corpus` remeasures
+  exploratory inputs instead of trusting old scores. Use the same model,
+  tool, selector and guide. Keep reports private: they include input data.
+- `//go4t:guide Bulk` groups `target` predicates and `maximize`/`minimize`
+  signed Int functions on the same input. Each new hit or strict extremum
+  can retain one trial. `--guide coverage` uses the results of named checks,
+  not Go statement coverage. The exploration queue holds at most 64 inputs;
+  at least one in four new draws stays fresh. Retention is not a verdict.
+
+For schedules, try the [publication race](../examples/guided/publication/model.gt):
+
+```sh
+out=$(mktemp -d)
+model=examples/guided/publication
+go4t simulate "$model" --scenario Race --guide Approval --trials 16 --seed 42 --emit-evidence "$out/run"
+go4t simulate "$model" --replay "$out/run"
+```
+
+Guide functions see each state, including the initial state. Up to 32 tapes
+are retained. A branch preserves earlier choices, changes one ready action
+and regenerates the suffix because the action can change future choices.
+The summary counts schedules, not individual visits. The saved evidence
+replays **one** selected schedule. A successful campaign means `TESTED`
+against the scenario invariant, not that every target is reachable.
+
 ## Check activation
 
 A service that never publishes trivially satisfies “publication requires
@@ -759,6 +864,9 @@ gate. Interpret the result only at the instrumented boundary: a branch
 might not execute, a local difference may be masked, or the observation
 may miss it. Incomplete evidence is `UNKNOWN`, not equivalence. With both
 diagnostic flags, only `MISSING_PROPERTY` triggers a law search.
+`--guide-survivors` implies analysis. Inspect `diagnosis.probes` for the
+paired event paths used to look for an informative difference. A selected
+probe does not change the gate, its coverage or the original failure.
 The CLI compares the model states supplied to predicates after a direct,
 unguarded event-arm change on a flat Bool, Int or String record. If it
 cannot establish which fields were read, it returns `UNKNOWN`. For an
@@ -841,6 +949,18 @@ Other checks use the same comparison boundary:
 - `--contract` and `--receipt` apply to the reference model. The report
   remains available with a blocked gate (exit 1); a Go match cannot
   discharge a scheduling assumption. See [ADR 0051](adr/0051-trace-conformance.md).
+
+For resettable Go adapters, `replay.Refine` accepts a `SnapshotAdapter`
+with `Save`, `Restore` and `Release`. Snapshots are multi-use and belong
+to one session. Include durable state, pending messages, timers and cached
+reads, or use `Distinguish` without snapshots. A candidate split must
+reproduce from reset on **both** paths. A restoration-only discrepancy is
+`SNAPSHOT_DRIFT`. No split within the limits is `INCONCLUSIVE`. Limit
+prefixes, suffixes, probes, total snapshots and realizations per model row.
+Use `replay.Separate` with observed Boolean facts **before** serialization:
+the private values are deliberately not exported. The
+[Finalizer fixture](../controller/finalizer/snapshot_test.go) demonstrates
+explicit command boundaries, not process or live cluster snapshots.
 
 For stateful fixtures `replay.GenerateCommands` builds the reachable product
 of the pinned suite and `replay.Capability` before minimizing commands. Pass

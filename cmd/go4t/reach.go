@@ -13,6 +13,17 @@ import (
 )
 
 func runReach(f *flag.FlagSet, input, name, output string, limits verify.Limits) error {
+	return runReachMode(f, input, name, output, "", limits, false)
+}
+
+func runVacuity(f *flag.FlagSet, input, name, output, invariant string, limits verify.Limits, sensitivity bool) error {
+	if !validName(invariant) {
+		return errors.New("explore: expected --invariant NAME")
+	}
+	return runReachMode(f, input, name, output, invariant, limits, sensitivity)
+}
+
+func runReachMode(f *flag.FlagSet, input, name, output, invariant string, limits verify.Limits, sensitivity bool) error {
 	var err error
 	f.Visit(func(v *flag.Flag) {
 		switch v.Name {
@@ -21,6 +32,11 @@ func runReach(f *flag.FlagSet, input, name, output string, limits verify.Limits)
 			if output == "" {
 				err = errors.New("explore: expected --emit-evidence NEW_DIR")
 			}
+		case "analyze-vacuity", "sensitivity", "invariant":
+			if invariant != "" {
+				return
+			}
+			fallthrough
 		default:
 			err = fmt.Errorf("explore: --%s cannot be combined with --reach", v.Name)
 		}
@@ -49,13 +65,25 @@ func runReach(f *flag.FlagSet, input, name, output string, limits verify.Limits)
 	if err != nil {
 		return err
 	}
-	r, err := verification.Reach(context.Background(), verification.ReachRequest{
+	req := verification.ReachRequest{
 		Modules: files, Program: program, Name: name, SourceDigest: digest, Tool: tool, Limits: limits,
-	})
-	if err != nil {
-		return fmt.Errorf("explore: %w", err)
 	}
-	data, err := json.Marshal(r)
+	var result interface{ Success() bool }
+	var traversal verify.Verdict
+	if invariant == "" {
+		r, err := verification.Reach(context.Background(), req)
+		if err != nil {
+			return fmt.Errorf("explore: %w", err)
+		}
+		result, traversal = &r, r.Traversal
+	} else {
+		r, err := verification.AnalyzeVacuity(context.Background(), req, invariant, sensitivity)
+		if err != nil {
+			return fmt.Errorf("explore: %w", err)
+		}
+		result, traversal = &r, r.Traversal
+	}
+	data, err := json.Marshal(result)
 	if err != nil {
 		return err
 	}
@@ -72,7 +100,7 @@ func runReach(f *flag.FlagSet, input, name, output string, limits verify.Limits)
 	}
 	// A closed graph can refute a site just as conclusively as it can
 	// satisfy it. Do not publish an interrupted traversal as a review.
-	if output != "" && r.Traversal == verify.Exhaustive {
+	if output != "" && traversal == verify.Exhaustive {
 		if err := publishReview("explore", output, map[string][]byte{"evidence.json": data}, recheck); err != nil {
 			return err
 		}
@@ -82,7 +110,7 @@ func runReach(f *flag.FlagSet, input, name, output string, limits verify.Limits)
 	if _, err := os.Stdout.Write(data); err != nil {
 		return err
 	}
-	if !r.Success() {
+	if !result.Success() {
 		return exitStatus(1)
 	}
 	return nil

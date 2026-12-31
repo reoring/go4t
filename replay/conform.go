@@ -37,7 +37,7 @@ func Conform[T any](ctx context.Context, s *c.Suite, plan Plan[T], adapter Adapt
 	return conformPaths(ctx, s, plan, adapter, paths, subject)
 }
 
-// conformPaths also serves history probes with an already validated plan.
+// conformPaths also serves unfolded probes with an already validated plan.
 func conformPaths[T any](ctx context.Context, s *c.Suite, plan Plan[T], adapter Adapter[T], paths [][]string, subject string) (ConformanceResult, error) {
 	r := ConformanceResult{Outcome: Invalid, Subject: subject, SuiteDigest: s.Digest, Coverage: Coverage{Model: s.Counts}}
 	if ctx == nil || missing(adapter) {
@@ -73,7 +73,6 @@ func conformPaths[T any](ctx context.Context, s *c.Suite, plan Plan[T], adapter 
 // readback then fails. Resets and rejected inputs are not applications.
 func executeTraces[T any](ctx context.Context, adapter Adapter[T], project func(T) (c.Observation, error), traces [][]*conformStep, r ConformanceResult, applied func(*conformStep)) (ConformanceResult, error) {
 	r.Outcome = Inconclusive
-	var err error
 	for i, trace := range traces {
 		for n, step := range trace {
 			if err := ctx.Err(); err != nil {
@@ -82,42 +81,16 @@ func executeTraces[T any](ctx context.Context, adapter Adapter[T], project func(
 			r.Trace, r.Prefix = i, n
 			if n == 0 {
 				r.Coverage.Traces++
-				err = adapter.Reset(ctx)
 			} else {
 				r.Coverage.Commands++
 				if step.fault != "" {
 					r.Coverage.Faults++
 				}
-				err = adapter.Apply(ctx, step.command)
 			}
-			if ctx.Err() != nil {
-				return r, ctx.Err()
-			}
-			if err != nil {
-				if n > 0 && errors.Is(err, c.ErrRejected) {
-					r.Outcome = Diverged
-					r.Difference = c.Difference{Kind: "INPUT_REJECTED", Operation: step.command, Fault: step.fault}
-					return r, nil
-				}
-				return r, err
-			}
-			if n > 0 && applied != nil {
-				applied(step)
-			}
-			for _, edge := range step.edges {
-				if !edge.traversed {
-					edge.traversed = true
-					r.Coverage.Traversed++
-				}
-			}
-			d, err := compareBoundary(ctx, adapter, project, step)
+			_, d, err := executeBoundary(ctx, adapter, project, step, n == 0, &r.Coverage, applied)
 			if err != nil {
 				return r, err
 			}
-			if err := ctx.Err(); err != nil {
-				return r, err
-			}
-			step.compared(&r.Coverage, d.Kind == "")
 			if d.Kind != "" {
 				r.Outcome, r.Difference = Diverged, d
 				return r, nil
@@ -128,24 +101,66 @@ func executeTraces[T any](ctx context.Context, adapter Adapter[T], project func(
 	return r, nil
 }
 
-func compareBoundary[T any](ctx context.Context, adapter Adapter[T], project func(T) (c.Observation, error), step *conformStep) (c.Difference, error) {
+// History probes run these same command boundaries without attributing edge
+// coverage. The projected value is borrowed until the next fixture callback.
+func executeBoundary[T any](ctx context.Context, adapter Adapter[T], project func(T) (c.Observation, error), step *conformStep, reset bool, cov *Coverage, applied func(*conformStep)) (c.Observation, c.Difference, error) {
+	var err error
+	if reset {
+		err = adapter.Reset(ctx)
+	} else {
+		err = adapter.Apply(ctx, step.command)
+	}
+	if ctx.Err() != nil {
+		return c.Observation{}, c.Difference{}, ctx.Err()
+	}
+	if err != nil {
+		if !reset && errors.Is(err, c.ErrRejected) {
+			return c.Observation{}, c.Difference{Kind: "INPUT_REJECTED", Operation: step.command, Fault: step.fault}, nil
+		}
+		return c.Observation{}, c.Difference{}, err
+	}
+	if !reset && applied != nil {
+		applied(step)
+	}
+	if cov != nil {
+		for _, edge := range step.edges {
+			if !edge.traversed {
+				edge.traversed = true
+				cov.Traversed++
+			}
+		}
+	}
+	got, d, err := compareBoundary(ctx, adapter, project, step)
+	if err == nil && cov != nil {
+		step.compared(cov, d.Kind == "")
+	}
+	return got, d, err
+}
+
+func compareBoundary[T any](ctx context.Context, adapter Adapter[T], project func(T) (c.Observation, error), step *conformStep) (c.Observation, c.Difference, error) {
 	value, err := adapter.Observe(ctx)
 	if err != nil {
-		return c.Difference{}, err
+		return c.Observation{}, c.Difference{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return c.Difference{}, err
+		return c.Observation{}, c.Difference{}, err
 	}
 	got, err := project(value)
 	if err != nil {
-		return c.Difference{}, err
+		return c.Observation{}, c.Difference{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return c.Difference{}, err
+		return c.Observation{}, c.Difference{}, err
 	}
 	d, err := c.Compare(step.want, got)
+	if err != nil {
+		return c.Observation{}, c.Difference{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return c.Observation{}, c.Difference{}, err
+	}
 	if d.Kind == "" {
-		return d, err
+		return got, d, nil
 	}
 	// Only unexpected operations are named by the application.
 	// Distinguish them for shrinking without copying the name.
@@ -156,7 +171,7 @@ func compareBoundary[T any](ctx context.Context, adapter Adapter[T], project fun
 		d.Operation = step.command
 	}
 	d.Fault = step.fault
-	return d, err
+	return got, d, nil
 }
 
 type stepKey struct {

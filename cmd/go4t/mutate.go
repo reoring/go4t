@@ -80,6 +80,7 @@ func runMutate(f *flag.FlagSet, args []string) error {
 	out := f.String("emit-report", "", "new directory for report.json")
 	suggest := f.Bool("suggest-laws", false, "look for lost laws on survivors")
 	analyze := f.Bool("analyze-survivors", false, "diagnose a concrete paired trace without changing the gate")
+	guide := f.Bool("guide-survivors", false, "guide paired probes toward a differing invariant read (implies --analyze-survivors)")
 	budget := f.Int("cover-budget", 100000, "maximum property sets to consider")
 	limits := verify.Limits{Depth: -1}
 	f.IntVar(&limits.States, "states", 100000, "maximum visited states per search")
@@ -126,7 +127,7 @@ func runMutate(f *flag.FlagSet, args []string) error {
 	ctx := context.Background()
 	r := mutationReport{Tool: tool, PlanSHA256: fmt.Sprintf("%x", sha256.Sum256(data)), Properties: plan.Properties,
 		States: limits.States, Depth: limits.Depth, Timeout: limits.Timeout.String(), CoverBudget: *budget, Passed: true}
-	scope := mutationScope{baseline: base.subject, plan: r.PlanSHA256, limits: limits}
+	scope := mutationScope{baseline: base.subject, plan: r.PlanSHA256, limits: limits, guide: *guide}
 	r.Baseline = scope.explore(ctx, base, plan.Properties)
 	for range plan.Properties {
 		r.Cells = append(r.Cells, make([]mutation.Outcome, len(plan.Mutants)))
@@ -140,10 +141,10 @@ func runMutate(f *flag.FlagSet, args []string) error {
 		for i, check := range result.Checks {
 			r.Cells[i][j] = check.Outcome
 		}
-		if *analyze {
+		if *analyze || *guide {
 			result.Diagnosis = edit.diagnose(ctx, base, variant, result, scope)
 		}
-		if *suggest && result.Outcome == mutation.Survived && (!*analyze || result.Diagnosis.Status == mutation.MissingProperty) {
+		if *suggest && result.Outcome == mutation.Survived && (result.Diagnosis == nil || result.Diagnosis.Status == mutation.MissingProperty) {
 			search, cancel := context.WithTimeout(ctx, limits.Timeout)
 			advice, err := advisor.Suggest(search, files, map[string][]byte{name: []byte(variant.source)}, tool)
 			cancel()
@@ -320,6 +321,7 @@ func loadMutationModel(name, src, tool string, properties []string, base *mutati
 type mutationScope struct {
 	baseline, plan string
 	limits         verify.Limits
+	guide          bool
 }
 
 func (s mutationScope) explore(ctx context.Context, m mutationModel, properties []string) []mutationCheck {

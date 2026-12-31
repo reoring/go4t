@@ -27,6 +27,23 @@ import (
 	"github.com/reoring/go4t/verify"
 )
 
+// Preserve ordinary multi-file test and the single-property/replay wire.
+// A campaign switch can follow --property, so examine the complete list.
+func generatedTestMode(args []string) string {
+	mode := ""
+	for _, arg := range args {
+		name, _, _ := strings.Cut(arg, "=")
+		switch name {
+		case "--property", "-property", "--replay", "-replay":
+			mode = "property"
+		case "--campaign", "-campaign", "--guide", "-guide", "--corpus", "-corpus",
+			"--regressions", "-regressions", "--harvest", "-harvest", "--max-findings", "-max-findings":
+			return "campaign"
+		}
+	}
+	return mode
+}
+
 func runVerification(command string, args []string) error {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -58,6 +75,9 @@ func runVerification(command string, args []string) error {
 	case "simulate":
 		return runSimulate(flags, args)
 	case "test":
+		if generatedTestMode(args) == "campaign" {
+			return runCampaign(flags, args)
+		}
 		return runProperty(flags, args)
 	default:
 		return errors.New(usage)
@@ -181,7 +201,10 @@ func runExplore(flags *flag.FlagSet, args []string) error {
 	var options contractOptions
 	options.register(flags)
 	reach := flags.String("reach", "", "named reachability plan")
-	evidence := flags.String("emit-evidence", "", "new directory for reachability evidence")
+	history := flags.String("history", "", "named finite history monitor")
+	vacuity := flags.Bool("analyze-vacuity", false, "check invariant over the complete finite state type")
+	sensitivity := flags.Bool("sensitivity", false, "compare single transition edits")
+	evidence := flags.String("emit-evidence", "", "new directory for exploration evidence")
 	flags.StringVar(&req.Invariant, "invariant", "safe", "go4t invariant")
 	flags.IntVar(&req.Limits.Depth, "depth", -1, "maximum event depth")
 	flags.IntVar(&req.Limits.States, "states", 100000, "maximum visited states")
@@ -198,15 +221,32 @@ func runExplore(flags *flag.FlagSet, args []string) error {
 		return errors.New("invalid verification bound")
 	}
 	input := flags.Arg(0)
-	var reachMode bool
+	var reachMode, historyMode, analyze bool
 	flags.Visit(func(f *flag.Flag) {
-		if f.Name == "reach" || f.Name == "emit-evidence" {
+		switch f.Name {
+		case "history":
+			historyMode = true
+		case "reach", "emit-evidence":
 			reachMode = true
+		case "analyze-vacuity", "sensitivity":
+			analyze = true
 		}
 	})
-	if reachMode {
+	if historyMode {
+		if !validName(*history) || analyze || *reach != "" {
+			return errors.New("explore: --history NAME cannot be combined with reach analysis")
+		}
+		return runHistory(flags, input, *history, *evidence, req.Limits)
+	}
+	if reachMode || analyze {
 		if !validName(*reach) {
-			return errors.New("explore: --emit-evidence requires --reach NAME")
+			return errors.New("explore: expected --reach NAME for reachability analysis")
+		}
+		if analyze {
+			if !*vacuity {
+				return errors.New("explore: --sensitivity requires --analyze-vacuity")
+			}
+			return runVacuity(flags, input, *reach, *evidence, req.Invariant, req.Limits, *sensitivity)
 		}
 		return runReach(flags, input, *reach, *evidence, req.Limits)
 	}

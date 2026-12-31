@@ -13,7 +13,7 @@ import (
 
 func (edit mutationEdit) diagnose(ctx context.Context, base, variant mutationModel, result mutationResult, scope mutationScope) *verification.MutationDiagnosis {
 	unknown := func(reason string) *verification.MutationDiagnosis {
-		return &verification.MutationDiagnosis{Status: mutation.Unknown, Reason: reason}
+		return &verification.MutationDiagnosis{Analysis: mutation.Analysis{Status: mutation.Unknown, Reason: reason}}
 	}
 	if result.Outcome != mutation.Survived && result.Outcome != mutation.Caught {
 		return unknown("comparison did not establish survival or detection: " + string(result.Outcome))
@@ -26,7 +26,7 @@ func (edit mutationEdit) diagnose(ctx context.Context, base, variant mutationMod
 		return unknown("expected a single direct, unguarded event arm or its result in both step functions")
 	}
 	req := verification.DiagnosisRequest{
-		Baseline: base.program, Variant: variant.program, Limits: scope.limits, Site: site,
+		Baseline: base.program, Variant: variant.program, Limits: scope.limits, Site: site, Guide: scope.guide,
 		Trial: mutation.Mutation{Name: edit.Name, Baseline: base.subject, Variant: variant.subject},
 	}
 	for _, property := range edit.Expect {
@@ -35,6 +35,9 @@ func (edit mutationEdit) diagnose(ctx context.Context, base, variant mutationMod
 	// A detection must replay the actual expected counterexample. For a
 	// survivor, measure the joint read projection of all passing properties.
 	pins := []string{"go4t-mutate-diagnosis-v1", edit.Name, site}
+	if scope.guide {
+		pins = []string{"go4t-mutate-guide-v1", edit.Name, site, base.subject, variant.subject}
+	}
 	for _, check := range result.Checks {
 		if check.Outcome != result.Outcome {
 			continue

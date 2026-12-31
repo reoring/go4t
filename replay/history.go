@@ -24,15 +24,18 @@ type HistoryOptions struct {
 }
 
 // Contrast separates two matched prefixes reaching the same model row.
-// Left + Suffix matched; Right + Suffix first diverged on its last command.
-// BeforeLeft and BeforeRight are in-memory inputs to Suggest, not evidence.
+// Right + Suffix first diverged on its last command. Left + Suffix matched
+// unless Refine set LeftDifference: both then diverged on that command with
+// different projected outputs, even if the public diagnostics are identical.
+// BeforeLeft and BeforeRight are private pre-suffix facts, not evidence.
 type Contrast struct {
-	Left        []string        `json:"left"`
-	Right       []string        `json:"right"`
-	Suffix      []string        `json:"suffix"`
-	Difference  c.Difference    `json:"difference"`
-	BeforeLeft  map[string]bool `json:"-"`
-	BeforeRight map[string]bool `json:"-"`
+	Left           []string        `json:"left"`
+	Right          []string        `json:"right"`
+	Suffix         []string        `json:"suffix"`
+	Difference     c.Difference    `json:"difference"`
+	LeftDifference *c.Difference   `json:"left_difference,omitempty"`
+	BeforeLeft     map[string]bool `json:"-"`
+	BeforeRight    map[string]bool `json:"-"`
 }
 
 // HistoryResult counts replay attempts, matched prefixes (including reset)
@@ -57,7 +60,44 @@ type HistoryResult struct {
 // per unordered prefix pair, breaking ties by Plan.Commands. A shared failure
 // is not a distinction. Neither a split nor its absence proves conformance.
 func Distinguish[T any](ctx context.Context, s *c.Suite, plan Plan[T], adapter Adapter[T], opts HistoryOptions) (HistoryResult, error) {
-	out := HistoryResult{Outcome: Invalid}
+	out, err := searchHistory[T, struct{}](ctx, s, plan, adapter, nil, RefineOptions{HistoryOptions: opts})
+	return out.HistoryResult, err
+}
+
+// Only the model's enabled commands can be cached by row. Keep every
+// concrete prefix, including self-loops and the empty prefix, distinct.
+type historySearch[T, S any] struct {
+	*RefineResult
+	opts      RefineOptions
+	suite     *c.Suite
+	plan      Plan[T]
+	adapter   Adapter[T]
+	snapshots Snapshotter[S]
+	edges     map[int][]*conformStep
+	prefixes  []historyPrefix[S]
+	byRow     map[int][]int
+	seen      map[[2]int]bool
+}
+
+type historyPrefix[S any] struct {
+	path   []*conformStep // includes the reset checkpoint
+	before map[string]bool
+	token  S
+	got    c.Observation
+}
+
+type historyReading struct {
+	got  c.Observation
+	diff c.Difference
+}
+
+type historySample struct {
+	id int
+	historyReading
+}
+
+func searchHistory[T, S any](ctx context.Context, s *c.Suite, plan Plan[T], adapter Adapter[T], snapshots Snapshotter[S], opts RefineOptions) (out RefineResult, err error) {
+	out.Outcome = Invalid
 	if ctx == nil || missing(adapter) {
 		return out, errors.New("history search requires a context and adapter")
 	}
@@ -74,225 +114,259 @@ func Distinguish[T any](ctx context.Context, s *c.Suite, plan Plan[T], adapter A
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
-	s = privateModel(s)
 	plan.Commands = slices.Clone(plan.Commands)
-	// Keep one prescribed expansion per row and command across all resets.
-	// Every edge in a replay has already been generated from the original.
-	cache := make(map[int][]historyEdge)
-	original := plan
-	if plan.Expand != nil {
-		plan.Expand = func(row int, cmd string) (Expansion, bool) {
-			for _, step := range cache[row] {
-				if step.command == cmd {
-					return *step.expansion, true
-				}
-			}
-			return Expansion{}, false
-		}
+	h := historySearch[T, S]{
+		RefineResult: &out, opts: opts, suite: privateModel(s), plan: plan, adapter: adapter, snapshots: snapshots,
+		edges: make(map[int][]*conformStep), byRow: make(map[int][]int), seen: make(map[[2]int]bool),
 	}
-	run := func(path []string) (ConformanceResult, error) {
-		if err := ctx.Err(); err != nil {
-			out.Outcome = Inconclusive
-			return ConformanceResult{}, err
-		}
-		if out.Runs == opts.MaxRuns {
-			out.Bounded, out.RunBound = true, true
-			return ConformanceResult{}, nil
-		}
-		out.Runs++
-		r, err := conformPaths(ctx, s, plan, adapter, [][]string{path}, subject)
-		if err != nil {
-			out.Outcome = r.Outcome
-		} else if r.Outcome == Diverged && r.Prefix != len(path) {
-			out.Outcome = Inconclusive
-			err = errors.New("history replay changed a previously matched prefix")
-		}
-		return r, err
+	if snapshots != nil {
+		defer func() { err = h.release(context.WithoutCancel(ctx), err) }()
 	}
+	if err := h.collect(ctx); err != nil || out.RunBound {
+		return out, err
+	}
+	err = h.suffixes(ctx)
+	if err != nil && snapshots == nil && out.Outcome != Invalid {
+		out.Outcome = Inconclusive
+	}
+	return out, err
+}
 
-	// Only the model's enabled commands can be cached by row. Every path,
-	// including a self-loop and the empty prefix, has its own fresh replay.
-	edges := func(row int) ([]historyEdge, error) {
-		if commands, ok := cache[row]; ok {
-			return commands, nil
+// Freeze the expected command boundary once per row for exploration and
+// fresh replay alike. Only the resulting projection is needed; no grouped
+// command is observed, saved or restored between its constituent events.
+func (h *historySearch[T, S]) commands(ctx context.Context, row int) ([]*conformStep, error) {
+	if steps, ok := h.edges[row]; ok {
+		return steps, nil
+	}
+	var steps []*conformStep
+	if h.plan.Expand == nil {
+		// An identity alphabet does not enable every event in every row.
+		byName := make(map[string]c.Edge, len(h.suite.Rows[row].Edges))
+		for _, e := range h.suite.Rows[row].Edges {
+			byName[h.suite.Alphabet[e.Event]] = e
 		}
-		commands, err := historyEdges(ctx, s, original, row)
-		if ctx.Err() != nil {
-			out.Outcome = Inconclusive
-			return nil, ctx.Err()
+		for _, cmd := range h.plan.Commands {
+			if e, ok := byName[cmd]; ok {
+				want := c.Observation{State: h.suite.Rows[e.To].State, Marks: e.Marks, Cost: e.Cost}
+				steps = append(steps, &conformStep{command: cmd, to: e.To, want: want})
+			}
 		}
+	} else {
+		for _, cmd := range h.plan.Commands {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			x, to, want, err := expandStep(h.suite, h.plan, row, cmd)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if errors.Is(err, c.ErrUnavailable) {
+				continue
+			}
+			if err != nil {
+				h.Outcome = Invalid
+				return nil, err
+			}
+			steps = append(steps, &conformStep{command: cmd, fault: x.Fault, to: to, want: want})
+		}
+	}
+	h.edges[row] = steps
+	return steps, ctx.Err()
+}
+
+func (h *historySearch[T, S]) collect(ctx context.Context) error {
+	reset := &conformStep{want: c.Observation{State: h.suite.Rows[0].State}}
+	if err := h.extend(ctx, nil, reset); err != nil {
+		return err
+	}
+	// Each matching extension grows this queue during traversal.
+	for i := 0; i < len(h.prefixes); i++ {
+		p := &h.prefixes[i]
+		if len(p.path)-1 == h.opts.MaxPrefix || h.snapshots != nil && len(h.prefixes) == h.opts.MaxSnapshots {
+			h.Bounded = true
+			break // continue with comparisons between the retained prefixes
+		}
+		steps, err := h.commands(ctx, p.path[len(p.path)-1].to)
 		if err != nil {
-			out.Outcome = Invalid
-			return nil, err
-		}
-		cache[row] = commands
-		return commands, nil
-	}
-	type prefix struct {
-		row    int
-		path   []string
-		before map[string]bool
-	}
-	var prefixes []prefix
-	byRow := make(map[int][]int)
-	tryPrefix := func(row int, path []string) error {
-		r, err := run(path)
-		if err != nil || r.Outcome != Matched {
 			return err
 		}
-		p := prefix{row: row, path: path}
-		if opts.Facts != nil {
-			p.before = maps.Clone(opts.Facts())
-			if err := ctx.Err(); err != nil {
+		for _, step := range steps {
+			if h.snapshots != nil {
+				if len(h.prefixes) == h.opts.MaxSnapshots {
+					h.Bounded = true
+					return nil
+				}
+				if len(h.byRow[step.to]) == h.opts.MaxConcretePerRow {
+					h.Bounded = true
+					continue
+				}
+			}
+			if err := h.extend(ctx, p, step); err != nil || h.RunBound {
 				return err
 			}
 		}
-		byRow[row] = append(byRow[row], len(prefixes))
-		prefixes = append(prefixes, p)
-		out.Prefixes++
-		return nil
 	}
-	if err := tryPrefix(0, []string{}); err != nil {
-		return out, err
-	}
-	// tryPrefix grows this queue as matching extensions are discovered.
-	for i := 0; i < len(prefixes); i++ {
-		p := prefixes[i]
-		if len(p.path) == opts.MaxPrefix {
-			out.Bounded = true
-			break // subsequent prefixes have the same depth
-		}
-		commands, err := edges(p.row)
-		if err != nil {
-			return out, err
-		}
-		for _, step := range commands {
-			if err := tryPrefix(step.to, append(slices.Clip(p.path), step.command)); err != nil || out.RunBound {
-				return out, err
-			}
-		}
-	}
+	return nil
+}
 
-	// One fresh path can be compared with several other paths. Keep every
-	// matching prefix in the frontier; never continue through a divergence.
+func (h *historySearch[T, S]) extend(ctx context.Context, parent *historyPrefix[S], step *conformStep) error {
+	r, err := h.probe(ctx, parent, []*conformStep{step}, false)
+	if err != nil || h.RunBound || r.diff.Kind != "" {
+		return err
+	}
+	var p historyPrefix[S]
+	if parent != nil {
+		p.path = slices.Clip(parent.path)
+	}
+	p.path = append(p.path, step)
+	if h.snapshots != nil {
+		p.got = r.freeze(step.want)
+	}
+	if h.opts.Facts != nil {
+		p.before = maps.Clone(h.opts.Facts())
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if h.snapshots != nil {
+		h.Saves++
+		p.token, err = h.snapshots.Save(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	// Own the token even if Save canceled the context before returning it.
+	h.byRow[step.to] = append(h.byRow[step.to], len(h.prefixes))
+	h.prefixes = append(h.prefixes, p)
+	h.Prefixes++
+	return ctx.Err()
+}
+
+// Share a suffix probe across every pair in the group. Extend only members
+// that still match, in command and prefix BFS order.
+func (h *historySearch[T, S]) suffixes(ctx context.Context) error {
 	type group struct {
 		row     int
-		suffix  []string
+		suffix  []*conformStep
 		members []int
 	}
 	var queue []group
-	for row := range s.Rows {
-		if members := byRow[row]; len(members) > 1 {
+	for row := range h.suite.Rows {
+		if members := h.byRow[row]; len(members) > 1 {
 			queue = append(queue, group{row: row, members: members})
 		}
-	}
-	seen := make(map[[2]int]bool)
-	separate := func(good, bad int, suffix []string, diff c.Difference) bool {
-		key := [2]int{min(good, bad), max(good, bad)}
-		if seen[key] {
-			return false
-		}
-		seen[key] = true
-		left, right := prefixes[good], prefixes[bad]
-		out.Contrasts = append(out.Contrasts, Contrast{
-			Left: left.path, Right: right.path, Suffix: suffix, Difference: diff,
-			BeforeLeft: left.before, BeforeRight: right.before,
-		})
-		out.Outcome = Diverged
-		if len(out.Contrasts) == max(1, opts.MaxContrasts) {
-			out.Bounded, out.ContrastBound = true, true
-		}
-		return out.ContrastBound
 	}
 	for len(queue) != 0 {
 		g := queue[0]
 		queue[0] = group{}
 		queue = queue[1:]
-		commands, err := edges(g.row)
+		steps, err := h.commands(ctx, g.row)
 		if err != nil {
-			return out, err
+			return err
 		}
-		for _, step := range commands {
-			next := group{row: step.to, suffix: append(slices.Clip(g.suffix), step.command)}
-			type failure struct {
-				id   int
-				diff c.Difference
-			}
-			var failed []failure
-			for _, id := range g.members {
-				r, err := run(slices.Concat(prefixes[id].path, next.suffix))
-				if err != nil || out.RunBound {
-					return out, err
-				}
-				out.Pairs += len(next.members) + len(failed)
-				if r.Outcome == Matched {
-					for _, bad := range failed {
-						if separate(id, bad.id, next.suffix, bad.diff) {
-							return out, nil
-						}
-					}
-					next.members = append(next.members, id)
-				} else if r.Outcome == Diverged {
-					for _, good := range next.members {
-						if separate(good, id, next.suffix, r.Difference) {
-							return out, nil
-						}
-					}
-					failed = append(failed, failure{id, r.Difference})
-				}
+		for _, step := range steps {
+			next := group{row: step.to, suffix: append(slices.Clip(g.suffix), step)}
+			next.members, err = h.compareGroup(ctx, g.members, next.suffix)
+			if err != nil || h.ContrastBound || h.RunBound {
+				return err
 			}
 			if len(next.members) > 1 {
-				if len(next.suffix) == opts.MaxSuffix {
-					out.Bounded = true
+				if len(next.suffix) == h.opts.MaxSuffix {
+					h.Bounded = true
 				} else {
 					queue = append(queue, next)
 				}
 			}
 		}
 	}
-	return out, nil
+	return ctx.Err()
 }
 
-type historyEdge struct {
-	command   string
-	to        int
-	expansion *Expansion
-}
-
-func historyEdges[T any](ctx context.Context, s *c.Suite, plan Plan[T], row int) ([]historyEdge, error) {
-	var enabled []historyEdge
-	if plan.Expand == nil {
-		// Identity plans declare an alphabet, not that every event is
-		// enabled in every row. Advance rejects disabled events as errors.
-		byName := make(map[string]int, len(s.Rows[row].Edges))
-		for _, edge := range s.Rows[row].Edges {
-			byName[s.Alphabet[edge.Event]] = edge.To
+func (h *historySearch[T, S]) compareGroup(ctx context.Context, members []int, suffix []*conformStep) ([]int, error) {
+	var matched []int
+	var readings []c.Observation
+	var failed []historySample
+	for i, id := range members {
+		r, err := h.probe(ctx, &h.prefixes[id], suffix, false)
+		if err != nil || h.RunBound {
+			return nil, err
 		}
-		for _, cmd := range plan.Commands {
-			if to, ok := byName[cmd]; ok {
-				enabled = append(enabled, historyEdge{command: cmd, to: to})
+		h.Pairs += i
+		if h.snapshots != nil {
+			// Confirmation itself can overwrite a borrowed observation.
+			r.got = r.freeze(suffix[len(suffix)-1].want)
+		}
+		current := historySample{id, r}
+		if r.diff.Kind != "" {
+			for j, good := range matched {
+				prior := historySample{id: good}
+				if h.snapshots != nil {
+					prior.got = readings[j]
+				}
+				if err := h.separate(ctx, prior, current, suffix); err != nil || h.ContrastBound || h.RunBound {
+					return nil, err
+				}
 			}
 		}
-		return enabled, nil
+		if r.diff.Kind == "" || h.snapshots != nil {
+			for _, prior := range failed {
+				left, right := current, prior
+				if r.diff.Kind != "" {
+					left, right = prior, current
+				}
+				if err := h.separate(ctx, left, right, suffix); err != nil || h.ContrastBound || h.RunBound {
+					return nil, err
+				}
+			}
+		}
+		if r.diff.Kind == "" {
+			matched = append(matched, id)
+			if h.snapshots != nil {
+				readings = append(readings, r.got)
+			}
+		} else {
+			failed = append(failed, current)
+		}
 	}
-	for _, cmd := range plan.Commands {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		x, to, _, err := expandStep(s, plan, row, cmd)
-		if errors.Is(err, c.ErrUnavailable) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		// expandStep owns Events; callbacks can reuse the remaining buffers.
-		x.Additional = slices.Clone(x.Additional)
-		if x.Cost != nil {
-			cost := *x.Cost
-			x.Cost = &cost
-		}
-		enabled = append(enabled, historyEdge{cmd, to, &x})
+	return matched, nil
+}
+
+func (h *historySearch[T, S]) separate(ctx context.Context, left, right historySample, suffix []*conformStep) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return enabled, nil
+	key := [2]int{min(left.id, right.id), max(left.id, right.id)}
+	if h.seen[key] || left.diff.Kind != "" && left.equal(right.historyReading) {
+		return nil
+	}
+	if h.snapshots != nil {
+		if err := h.confirm(ctx, left, right, suffix); err != nil || h.RunBound {
+			return err
+		}
+	}
+	h.seen[key] = true
+	a, b := &h.prefixes[left.id], &h.prefixes[right.id]
+	pair := Contrast{
+		Left: historyLabels(a.path[1:]), Right: historyLabels(b.path[1:]), Suffix: historyLabels(suffix),
+		Difference: right.diff, BeforeLeft: a.before, BeforeRight: b.before,
+	}
+	if left.diff.Kind != "" {
+		diff := left.diff
+		pair.LeftDifference = &diff
+	}
+	h.Contrasts = append(h.Contrasts, pair)
+	h.Outcome = Diverged
+	if len(h.Contrasts) == max(1, h.opts.MaxContrasts) {
+		h.Bounded, h.ContrastBound = true, true
+	}
+	return nil
+}
+
+func historyLabels(steps []*conformStep) []string {
+	names := make([]string, len(steps))
+	for i, step := range steps {
+		names[i] = step.command
+	}
+	return names
 }

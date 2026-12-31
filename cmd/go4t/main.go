@@ -36,9 +36,11 @@ func main() {
 
 const usage = "go4t:1:1: usage: go4t init <module-path> | go4t get <path>@<version> | go4t check [--full-types] [--trace-rewrites[=LAW]] FILE.gt|DIR... | go4t build [--full-types] [-o FILE | --emit-go DIR [--package NAME]] FILE.gt|DIR... | go4t run [--full-types] FILE.gt|DIR... [-- args...] | go4t test FILE.gt|DIR... | go4t eval 'EXPR' [FILE.gt|DIR...] | go4t bind IMPORT [FILE.gt|DIR...] [-o FILE.gt|DIR] [--prefix STR] [--shim DIR] | go4t lsp | go4t fmt [-w|-d|-l] FILE...|DIR | go4t extract DIR --func NAME [-o FILE.gt] | go4t verify --against DIR FILE.gt|DIR | go4t verify --base REV [--head REV] [./...] | go4t analyze ./... | go4t abstract FILE.gt|DIR (--plan NAME | --preserve-invariant NAME | --preserve-conformance NAME | --preserve-progress NAME) [--emit-model DIR | --check DIR] | go4t explore FILE.gt|DIR --invariant NAME [--contract FILE [--receipt FILE]...] | go4t explore FILE.gt|DIR --conformance NAME [--coverage transitions] --emit-traces DIR | go4t explore FILE.gt|DIR --progress NAME [--using-abstraction DIR] [--fairness none|declared] [--suggest-fairness] [--replay REPORT] | go4t explore FILE.gt|DIR --population NAME --size N [--symmetry auto] [--replay REPORT] | go4t prove FILE.gt|DIR [--population NAME | --composition NAME] [--invariant NAME] [--candidate NAME]... [--strengthen auto] [--emit-proof DIR] | go4t prove FILE.gt|DIR --engine cegar [--backend native|hybrid] [--predicate NAME]... [--invariant NAME] [--allowed NAME] [--require-simulation] [--emit-proof DIR | --check DIR] [--emit-discovery DIR] | go4t discover FILE.gt|DIR [--family NAME] [--emit-proof DIR | --check DIR | --baseline DIR | --require FILE] | go4t freshness POLICY.gt [--go DIR --func NAME [--against DIR]] [--replay REPORT] | go4t synth FILE.gt [--plan auto] [-o FILE.gt | --against DIR --func NAME [--domain FILE.json] [--contract FILE [--receipt FILE]...] --emit-go DIR] | go4t controller FILE.gt -o DIR" +
 	" | go4t linearize MODEL --history FILE [--shrink prefix|core] [--emit-evidence DIR | --check-core DIR]" +
-	" | go4t shrink MODEL --witness FILE [--emit-witness DIR] | go4t mutate FILE.gt --plan FILE [--analyze-survivors] [--suggest-laws] [--emit-report DIR]" +
-	" | go4t explore MODEL --reach NAME [--emit-evidence DIR] | go4t simulate MODEL (--scenario NAME | --replay DIR)" +
-	" | go4t test MODEL (--property NAME [--trials N] [--seed N] [--shrink] [--emit-witness DIR] | --replay DIR)"
+	" | go4t shrink MODEL --witness FILE [--emit-witness DIR] | go4t mutate FILE.gt --plan FILE [--analyze-survivors | --guide-survivors] [--suggest-laws] [--emit-report DIR]" +
+	" | go4t explore MODEL (--reach NAME [--analyze-vacuity [--sensitivity]] | --history NAME) [--emit-evidence DIR]" +
+	" | go4t simulate MODEL (--scenario NAME [--seed N] [--steps N] [--guide NAME --trials N] [--emit-evidence DIR] | --replay DIR)" +
+	" | go4t test MODEL (--property NAME [--trials N] [--seed N] [--shrink] [--emit-witness DIR] | --replay DIR)" +
+	" | go4t test MODEL (--campaign NAME | --property NAME --guide NAME) [--harvest first|all] [--regressions DIR] [--corpus DIR] [--emit-report DIR]"
 
 func run(args []string) error {
 	if len(args) > 1 {
@@ -83,13 +85,8 @@ func run(args []string) error {
 	case "freshness":
 		return runFreshness(args[1:])
 	case "test":
-		// Ordinary test accepts multiple files and has no campaign flags.
-		for _, arg := range args[1:] {
-			name, _, _ := strings.Cut(arg, "=")
-			switch name {
-			case "--property", "--replay", "-property", "-replay":
-				return runVerification(command, args[1:])
-			}
+		if generatedTestMode(args[1:]) != "" {
+			return runVerification(command, args[1:])
 		}
 		return testFiles(args[1:])
 	case "eval":

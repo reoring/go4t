@@ -1,0 +1,67 @@
+package publication
+
+// The state check is intentionally too weak. The history monitor needs an
+// approval that succeeded before entering Live, not a request sent later.
+//go4t:reach Publication
+//go4t:reachable published
+//go4t:always published approved
+//go4t:occurs Publish
+
+//go4t:history PriorApproval
+//go4t:memory initialHistory updateHistory validTransition
+//go4t:fact requested 1
+//go4t:fact receipt 3
+
+//go4t:scenario Race safe
+//go4t:at 1 approve Approve
+//go4t:at 1 publish Publish
+//go4t:at 2 retry Publish fault
+
+//go4t:guide Approval
+//go4t:target waitingForPublish
+
+// The publication state does not say how it was reached.
+type State = Waiting | Approved | Live deriving Eq
+
+type Event = Approve | Publish deriving Eq
+
+type History = NoRequest | Requested | Granted deriving Eq
+
+func initial() State { Waiting }
+
+func step(s State, e Event) State {
+  match (s, e) {
+    (Waiting, Approve) => Approved
+    (Waiting, Publish) => Live
+    (Approved, Publish) => Live
+    _ => s
+  }
+}
+
+func published(s State) Bool { s == Live }
+
+func approved(s State) Bool { s != Waiting }
+
+func safe(s State) Bool { !published(s) || approved(s) }
+
+func waitingForPublish(s State) Bool { s == Approved }
+
+func initialHistory() History { NoRequest }
+
+func updateHistory(h History, s State, e Event, next State) History {
+  if e == Approve && s == Waiting && next == Approved {
+    Granted
+  } else if e == Approve && h == NoRequest {
+    Requested
+  } else {
+    h
+  }
+}
+
+func validTransition(h History, s State, e Event, next State) Bool {
+  s == Live || next != Live || h == Granted
+}
+
+func requested(h History, s State) Bool { h != NoRequest }
+
+func receipt(h History, s State) Bool { h == Granted }

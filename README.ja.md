@@ -34,7 +34,7 @@ law unconfirmed(r Bool, v Bool) { canPublish(r, v, false) == false }
 law publishWhenReady() { canPublish(true, false, true) == true }
 ```
 
-Go 1.22 以上で、`v0.16.0` をチェックアウトしたリポジトリのルートから実行します。
+Go 1.22 以上で、`v0.17.0` をチェックアウトしたリポジトリのルートから実行します。
 
 ```sh
 go build -o ./go4t ./cmd/go4t
@@ -82,7 +82,7 @@ invariant canPublish(o Seen)
 
 `go4t synth --against` は、指定した入力を元の Go 関数と生成した関数の両方に渡し、戻り値を比較します。
 非公開の型をそのまま使え、go4t ランタイムへの依存は増えません。元のソースも書き換えません。
-[法則を 1 行変えて不一致を試す](docs/law-first.ja.md#法則の間違いを見つける) · [v0.16.0 リリースノート](https://github.com/reoring/go4t/releases/tag/v0.16.0)
+[法則を 1 行変えて不一致を試す](docs/law-first.ja.md#法則の間違いを見つける) · [v0.17.0 リリースノート](https://github.com/reoring/go4t/releases/tag/v0.17.0)
 
 [検証契約](docs/cli.ja.md#検証契約)を使うと、Go の入力から必要な情報が抜け落ちていないかを検査し、
 外部の前提を証明結果と分けて扱えます。モデルで見つけた反例を Go の試験でも再生できます。
@@ -160,6 +160,21 @@ go4t check "$out/proof"
 参加者の状態は互いに異なっても構いませんが、実行中に人数は変わりません。
 [人数を固定した通常探索と対称性削減の比較](docs/cli.ja.md#同じ規則に従う任意個の参加者を検証する)とは、
 保証できる範囲が異なります。
+
+## 公開する前に承認されたか
+
+[意図的に壊したモデル](examples/guided/publication/model.gt)は、`Waiting` から直接
+`Live` になった場合も承認済みとみなします。最初のコマンドでは状態だけの検査が
+通る理由を調べます。次は未承認の `Publish` を検出して終了 1 になります。
+
+```sh
+model=examples/guided/publication
+go4t explore "$model" --reach Publication --analyze-vacuity --sensitivity
+go4t explore "$model" --history PriorApproval
+```
+
+[履歴を検査する](docs/cli.ja.md#履歴を検査する) ·
+[複数の反例を集めて再生する](docs/cli.ja.md#複数の反例を集める)
 
 ## 公開処理を一度でも検証できたか
 
@@ -318,7 +333,7 @@ counterexample: ready = true, confirmed = true
 ## 自分の Go プロジェクトで使う
 
 ```sh
-go install github.com/reoring/go4t/cmd/go4t@v0.16.0
+go install github.com/reoring/go4t/cmd/go4t@v0.17.0
 ```
 
 インストール先を `PATH` に追加し、対象の Go モジュールで実行します。
@@ -442,7 +457,7 @@ API が正しい所有者一覧を返すか、実際にどの Pod を退避し�
 | [エディタ設定](editors/README.md)・[エージェント向け手順](skills/go4t-dev/SKILL.md) | VS Code、LSP、コーディングエージェントでの使い方。 |
 | [設計上の決定](docs/adr/README.md)・[設計履歴](docs/history/DESIGN.md) | 設計の背景と変更の経緯。 |
 
-**バージョン**：このページの例は [v0.16.0](https://github.com/reoring/go4t/tree/v0.16.0) が対象です。
+**バージョン**：このページの例は [v0.17.0](https://github.com/reoring/go4t/tree/v0.17.0) が対象です。
 コンパイラとサンプルは同じ版に固定してください。1.0 までは文法や Go との連携方法が変わることがあります。[既知の制限](SPEC.md#9-known-limitations)
 
 ## ライセンス

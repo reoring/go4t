@@ -6,15 +6,56 @@ import (
 	"go/token"
 	"strconv"
 	"strings"
+
+	"github.com/reoring/go4t/ast"
+	"github.com/reoring/go4t/verify/guidance"
 )
 
 type simulationPlan struct {
 	Invariant string
 	Events    []string
 	Actions   []scheduledAction
+	// Guidance controls exploration, not replay of an individual schedule.
+	Goals []guidance.Goal `json:"-"`
 }
 
-func resolveSimulation(req SimulationRequest) (simulationPlan, error) {
+// A guide is local to an entry file, whether it scores a property input
+// or a scheduled state. The caller binds functions to that specific domain.
+func guideGoals(entry *ast.Module, name string) ([]guidance.Goal, error) {
+	var selected []guidance.Goal
+	for _, file := range entry.Files {
+		var comments []string
+		for _, c := range file.Comments {
+			fields := strings.Fields(strings.TrimPrefix(c.Text, "//"))
+			if len(fields) == 0 {
+				continue
+			}
+			switch fields[0] {
+			case "go4t:guide", "go4t:target", "go4t:maximize", "go4t:minimize":
+				if c.Trailing {
+					return nil, fmt.Errorf("%s:%s: guide directives must be standalone comments", file.Name, c.Pos)
+				}
+				comments = append(comments, c.Text)
+			}
+		}
+		goals, err := guidance.Parse(comments, name)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", file.Name, err)
+		}
+		if len(goals) != 0 {
+			if selected != nil {
+				return nil, fmt.Errorf("duplicate guide %s", name)
+			}
+			selected = goals
+		}
+	}
+	if selected == nil {
+		return nil, fmt.Errorf("missing //go4t:guide %s", name)
+	}
+	return selected, nil
+}
+
+func resolveSimulation(req SimulationRequest, guide string) (simulationPlan, error) {
 	var shared progressPlan
 	var selected simulationPlan
 	entry := req.Modules[len(req.Modules)-1]
@@ -74,7 +115,22 @@ func resolveSimulation(req SimulationRequest) (simulationPlan, error) {
 	if len(selected.Actions) == 0 {
 		return selected, errors.New("expected at least one //go4t:at action")
 	}
-	events, err := bindModel(req.Program, entry.Path, "", false, modelRole{selected.Invariant, 1, "Bool", nil})
+	roles := []modelRole{{selected.Invariant, 1, "Bool", nil}}
+	if guide != "" {
+		goals, err := guideGoals(entry, guide)
+		if err != nil {
+			return selected, err
+		}
+		selected.Goals = goals
+		for _, goal := range goals {
+			result := "Int"
+			if goal.Kind == "target" {
+				result = "Bool"
+			}
+			roles = append(roles, modelRole{goal.Name, 1, result, nil})
+		}
+	}
+	events, err := bindModel(req.Program, entry.Path, "", false, roles...)
 	if err != nil {
 		return selected, err
 	}

@@ -14,6 +14,7 @@ import (
 //go:embed verify/verify.go verify/failure.go verify/finite/*.go verify/induction/*.go verify/population/*.go verify/temporal/*.go verify/conformance/*.go verify/abstraction/*.go explore/*.go
 //go:embed verify/shrink/*.go verify/linear/*.go
 //go:embed verify/decision/*.go verify/property/*.go verify/simulation/*.go verify/reach/*.go verify/mutation/*.go
+//go:embed verify/guidance/*.go verify/observation/*.go
 var engines embed.FS
 
 // WriteEngines adds the executable verification libraries to a private runtime.

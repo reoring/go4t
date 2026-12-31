@@ -34,7 +34,7 @@ law unconfirmed(r Bool, v Bool) { canPublish(r, v, false) == false }
 law publishWhenReady() { canPublish(true, false, true) == true }
 ```
 
-From a checkout of `v0.16.0` with Go 1.22 or newer:
+From a checkout of `v0.17.0` with Go 1.22 or newer:
 
 ```sh
 go build -o ./go4t ./cmd/go4t
@@ -84,7 +84,7 @@ and still produce the wrong replacement for your application.
 `go4t synth --against` compares the generated function with the original
 on the inputs you specify. It keeps private Go types, adds no go4t runtime
 dependency and leaves your source untouched. [Try the one-line mistake](docs/law-first.md#catch-a-wrong-law)
-or [see the v0.16.0 release notes](https://github.com/reoring/go4t/releases/tag/v0.16.0).
+or [see the v0.17.0 release notes](https://github.com/reoring/go4t/releases/tag/v0.17.0).
 
 [Verification contracts](docs/cli.md#verification-contracts) check what the
 Go inputs preserve, report external assumptions separately, and let you
@@ -164,6 +164,22 @@ go4t check "$out/proof"
 `--population` assumes a fixed membership with identical rules, not identical
 local states. [Compare fixed-size searches with and without symmetry](docs/cli.md#verify-a-population-of-identical-workers).
 Closing a finite search does not prove the result for other sizes.
+
+## Was approval granted before publication?
+
+In [this intentionally broken model](examples/guided/publication/model.gt),
+`Live` always counts as approved, even after a direct jump from `Waiting`.
+The first command shows why the state check passes. The second exits 1
+with the unapproved `Publish` and the missing distinction.
+
+```sh
+model=examples/guided/publication
+go4t explore "$model" --reach Publication --analyze-vacuity --sensitivity
+go4t explore "$model" --history PriorApproval
+```
+
+[Check histories](docs/cli.md#check-history) ·
+[Collect and replay multiple failures](docs/cli.md#collect-counterexamples)
 
 ## Did the test ever publish?
 
@@ -335,7 +351,7 @@ See [Laws: scope and limits](docs/laws.md) for more examples and
 ## Use go4t in your own Go project
 
 ```sh
-go install github.com/reoring/go4t/cmd/go4t@v0.16.0
+go install github.com/reoring/go4t/cmd/go4t@v0.17.0
 ```
 
 Put the install directory on `PATH`. In your Go module, start with
@@ -465,7 +481,7 @@ The [evaluation](docs/evaluation.md) includes a comparison with randomized Go te
 | [Editor setup](editors/README.md) and [agent skill](skills/go4t-dev/SKILL.md) | VS Code, LSP and coding agent instructions. |
 | [Architecture decisions](docs/adr/README.md) and [design history](docs/history/DESIGN.md) | Why the language works the way it does. |
 
-**Version:** These examples target [v0.16.0](https://github.com/reoring/go4t/tree/v0.16.0).
+**Version:** These examples target [v0.17.0](https://github.com/reoring/go4t/tree/v0.17.0).
 Pin the compiler and examples to the same version. Syntax and Go interop can change before 1.0.
 See [known limitations](SPEC.md#9-known-limitations).
 

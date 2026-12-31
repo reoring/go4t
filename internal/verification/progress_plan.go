@@ -72,13 +72,18 @@ func readModelPlans(entry *ast.Module, mode, requested string, p *progressPlan, 
 			group := "progress"
 			repeat := false
 			switch kind {
-			case "property":
-				// Generated tests do not change the model transition relation.
+			case "property", "campaign", "check", "guide", "target", "maximize", "minimize":
+				// Test and guide declarations never change transition legality.
 				continue
-			case "reach", "scenario":
+			case "history", "reach", "scenario":
 				// The owning command binds these declarations. Track their
 				// files here so a shared edge predicate is never ignored.
 				source[kind] = file
+				continue
+			case "memory", "known", "fact":
+				if source["history"] != file {
+					return fmt.Errorf("%s:%s: expected //go4t:history before //go4t:%s", file.Name, comment.Pos, kind)
+				}
 				continue
 			case "reachable", "unreachable", "always", "alwaysOrUnreachable", "sometimes", "occurs", "at":
 				header := "reach"
@@ -90,8 +95,13 @@ func readModelPlans(entry *ast.Module, mode, requested string, p *progressPlan, 
 				}
 				continue
 			case "taken", "enabled":
-				if source["progress"] != file && source["reach"] == file {
-					group = "reach"
+				if source["progress"] != file {
+					switch {
+					case source["reach"] == file:
+						group = "reach"
+					case source["history"] == file:
+						group = "history"
+					}
 				}
 			case "conformance", "observe", "effects", "reads", "cost":
 				group = "conformance"
@@ -110,6 +120,8 @@ func readModelPlans(entry *ast.Module, mode, requested string, p *progressPlan, 
 					group = "abstraction"
 				case source["reach"] == file:
 					group = "reach"
+				case source["history"] == file:
+					group = "history"
 				case source["scenario"] == file:
 					group = "scenario"
 				case mode == "abstraction" && requested == "":
@@ -159,7 +171,7 @@ func readModelPlans(entry *ast.Module, mode, requested string, p *progressPlan, 
 		return fmt.Errorf("missing //go4t:preserve-* in abstraction plan")
 	}
 	c.Allowed = p.Allowed
-	if requested == "" && (mode == "abstraction" || mode == "reach" || mode == "scenario") {
+	if requested == "" && (mode == "abstraction" || mode == "reach" || mode == "scenario" || mode == "history") {
 		return nil
 	}
 	if source[mode] == nil {

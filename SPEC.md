@@ -1704,8 +1704,10 @@ go4t run [--full-types] FILE.gt|DIR... [-- args...]
 go4t test FILE.gt|DIR...
 go4t test MODEL --property NAME [--trials N] [--seed N] [--shrink] [--timeout DURATION] [--emit-witness NEW_DIR]
 go4t test MODEL --replay DIR
-go4t simulate MODEL (--scenario NAME [--seed N] [--steps N] [--emit-evidence NEW_DIR] | --replay DIR)
-go4t explore MODEL --reach NAME [--states N] [--depth N] [--timeout DURATION] [--emit-evidence NEW_DIR]
+go4t test MODEL (--campaign NAME [--guide NAME|coverage] | --property NAME --guide NAME|coverage) [--harvest first|all] [--trials N] [--seed N] [--max-findings N] [--shrink] [--timeout DURATION] [--regressions DIR] [--corpus DIR] [--emit-report NEW_DIR]
+go4t simulate MODEL (--scenario NAME [--seed N] [--steps N] [--guide NAME --trials N] [--emit-evidence NEW_DIR] | --replay DIR)
+go4t explore MODEL --reach NAME [--analyze-vacuity [--invariant NAME] [--sensitivity]] [--states N] [--depth N] [--timeout DURATION] [--emit-evidence NEW_DIR]
+go4t explore MODEL --history NAME [--states N] [--depth N] [--timeout DURATION] [--emit-evidence NEW_DIR]
 go4t eval 'EXPR' [FILE.gt|DIR...]
 go4t analyze DIR|DIR/...
 go4t check [--full-types] [--trace-rewrites[=LAW]] DIR/...
@@ -1718,7 +1720,7 @@ go4t verify --against GO_PACKAGE [--func NAME] [--candidate NAME] [--engine fini
 go4t explore FILE.gt|DIR [--invariant NAME] [--states N] [--depth N] [--timeout DURATION] [--replay REPORT] [--save-test NEW_test.go]
 go4t linearize FILE.gt|DIR --history FILE [--shrink prefix|core] [--configs N] [--timeout DURATION] [--emit-evidence NEW_DIR | --check-core DIR]
 go4t shrink FILE.gt|DIR --witness FILE [--invariant NAME | --progress NAME] [--budget N] [--timeout DURATION] [--emit-witness NEW_DIR]
-go4t mutate FILE.gt --plan FILE [--states N] [--timeout DURATION] [--cover-budget N] [--analyze-survivors] [--suggest-laws] [--emit-report NEW_DIR]
+go4t mutate FILE.gt --plan FILE [--states N] [--timeout DURATION] [--cover-budget N] [--analyze-survivors] [--guide-survivors] [--suggest-laws] [--emit-report NEW_DIR]
 go4t prove FILE.gt|DIR [--invariant NAME] [--candidate NAME]... [--strengthen auto] [--pairs N] [--states N] [--timeout DURATION] [--emit-proof NEW_DIR]
 go4t discover FILE.gt|DIR [--family NAME] [--allowed NAME] [--emit-proof NEW_DIR | --check DIR | --baseline DIR | --require FILE] [--emit-discovery NEW_DIR]
 go4t freshness POLICY.gt [--go GO_PACKAGE --func NAME [--against OLD_PACKAGE]] [--timeout DURATION] [--replay REPORT]
@@ -1925,11 +1927,33 @@ go4t lsp
   failures are tests, never proof terms. `--replay DIR` is a strict retest of
   the recorded choices against the pinned subject; it never silently generates
   replacements. See [generated tests](docs/cli.md#generate-and-replay-inputs).
+- `test --campaign NAME` selects an entry-file `//go4t:campaign NAME` with
+  optional `requires GUARD`, then one or more `//go4t:check FN` declarations.
+  All checks are independent Bool predicates on the same typed input.
+  `--harvest first` stops after the first failing trial, not its first ID.
+  `all` keeps searching within the bounds. Count each full failure identity
+  once per measured trial. Confirm findings by fresh strict replay, retaining
+  originals on reduction cutoff. A different failure during shrinking is
+  secondary evidence, never a reduction of the original. Completion is
+  separate from the verdict. Counterexamples survive incomplete searches;
+  no accepted trial means `UNKNOWN`. Only `TESTED` exits zero.
+- `--guide NAME` on a campaign, named property or scenario selects a
+  `//go4t:guide NAME` with `//go4t:target FN` (Bool) or `//go4t:maximize FN`
+  and `//go4t:minimize FN` (signed Int). The functions take the trial input
+  or current scenario state. Newly activated targets and strict extrema
+  guide retention, not acceptance. A mutated input or changed schedule is a
+  new trial. Never treat an unvisited site as impossible. Named campaigns
+  default to `all`, a single guided predicate to `first`. Regressions run
+  before remeasured exploration inputs and new trials; neither imports
+  recorded observations as test results. [Campaign examples](docs/cli.md#collect-counterexamples).
 - `simulate` executes the selected model scenario under a cooperative virtual
   clock. It controls explicit action boundaries only. Equal tick values do not
   select a fixed winner; the chosen ready action is recorded. A replay must
   consume the recorded choices and compare newly observed results. A cutoff
   does not certify safety. A completed safe run is `TESTED`, not exhaustive.
+  Guided scheduling branches a prefix of stable ready-set choices and
+  regenerates the remaining suffix. `--replay` on the selected evidence
+  replays one schedule, not a whole guided search.
 - `explore --reach NAME` evaluates all sites in a named finite-state plan.
   Its traversal verdict reports graph closure separately from the requirements.
   `always P Q` requires an active P as well as Q whenever P holds;
@@ -1939,6 +1963,21 @@ go4t lsp
   traversal can supply a concrete witness but cannot establish absence.
   Exit zero requires an exhaustive traversal with all obligations satisfied
   or explicitly optional. See [reachability](docs/cli.md#check-activation).
+  `--analyze-vacuity` checks the chosen invariant (default `safe`) over all
+  values of the supported finite state type, separately from reachable states.
+  `DOMAIN_VALID` is informational, not a violation. `--sensitivity` measures
+  single destination changes to the transition table, not source coverage
+  or completeness of the requirements. Neither edits the model.
+- `explore --history NAME` selects `//go4t:history NAME` and `//go4t:memory
+  INITIAL UPDATE VALID`. INITIAL returns the initial `History`; UPDATE and
+  VALID take `(History, State, Event, State)` and return History and Bool.
+  Check the pre-edge history before applying the update. A `//go4t:known FN`
+  predicate distinguishes missing history from rejection. A product state
+  includes the path's judgement; equal current state alone cannot justify
+  merging different histories. `//go4t:fact FN COST` measures Boolean
+  distinctions on `(History, State)`. A separating set is relative to the
+  checked pairs and supplied prices, never permission to remove observations.
+  [History example](docs/cli.md#check-history).
 - `shrink` replays an ordinary safety counterexample against the selected
   model. `--progress NAME` instead requires a progress report for the same
   subject, including original `--fairness`, `--states`, `--depth`, `--edges`
@@ -1959,6 +1998,9 @@ go4t lsp
   boundary. Missing evidence is unknown, not an equivalence claim. When
   combined with `--suggest-laws`, only confirmed missing-property cases
   trigger discovery. Neither option changes the gate decision.
+  `--guide-survivors` implies analysis and looks for an informative paired
+  path. Its probes remain evidence about the measured boundary, not
+  independent tests or proof of implementation equivalence.
   [Examples and input contracts](docs/cli.md#check-recorded-calls).
 - `discover` uses the isolated flat transition profile above, with at least
   one Int field and no required target predicate. `--family` selects `all`

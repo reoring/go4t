@@ -33,7 +33,7 @@ func confGenerate(t *testing.T, r *poc.Reference) (string, string) {
 	return filepath.Join(dir, "suite.json"), report.Digest
 }
 
-func confRunAPI(t *testing.T, file, pin, build string, paths [][]string) replay.ConformanceResult {
+func confPlan(t *testing.T, file, pin, build string) (*c.Suite, replay.Plan[confBoundary]) {
 	t.Helper()
 	data, err := os.ReadFile(file)
 	must(t, err)
@@ -84,6 +84,12 @@ func confRunAPI(t *testing.T, file, pin, build string, paths [][]string) replay.
 		plan.Commands = append(plan.Commands, cmd)
 	}
 	slices.Sort(plan.Commands)
+	return suite, plan
+}
+
+func confRunAPI(t *testing.T, file, pin, build string, paths [][]string) replay.ConformanceResult {
+	t.Helper()
+	suite, plan := confPlan(t, file, pin, build)
 	got, err := replay.Conform(t.Context(), suite, plan, &confAdapter{t: t}, paths)
 	must(t, err)
 	return got

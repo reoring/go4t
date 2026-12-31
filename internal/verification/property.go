@@ -96,15 +96,8 @@ func resolveProperty(p *types.Program, name string) (propertyPlan, error) {
 		if selector == "" {
 			continue
 		}
-		var f *types.FuncInfo
-		for id, fn := range p.Funcs {
-			if p.Owners[id] == entry.Path && p.ModuleNames[id] == selector {
-				f = fn
-				break
-			}
-		}
-		if f == nil || f.Constant != nil || f.Decl.Extern != nil || strings.HasPrefix(selector, "_") || selector == "main" ||
-			len(f.Scheme.TParams) != 0 || len(f.Scheme.Constraints) != 0 || types.Unalias(f.Scheme.Type.Ret) != types.Bool {
+		f := propertyFunction(p, selector, types.Bool)
+		if f == nil {
 			return plan, fmt.Errorf("expected public monomorphic Bool predicate %q in the model package", selector)
 		}
 		if selector == plan.name {
@@ -112,6 +105,22 @@ func resolveProperty(p *types.Program, name string) (propertyPlan, error) {
 		}
 	}
 	return plan, nil
+}
+
+// Checks, preconditions and guide metrics must bind to actual public model
+// declarations, never expressions, imported identifiers or Go wrapper names.
+func propertyFunction(p *types.Program, name string, result types.Type) *types.FuncInfo {
+	if strings.HasPrefix(name, "_") || name == "main" {
+		return nil
+	}
+	entry := p.Modules[len(p.Modules)-1]
+	for id, f := range p.Funcs {
+		if p.Owners[id] == entry.Path && p.ModuleNames[id] == name && f.Constant == nil && f.Decl.Extern == nil &&
+			len(f.Scheme.TParams) == 0 && len(f.Scheme.Constraints) == 0 && types.Unalias(f.Scheme.Type.Ret) == result {
+			return f
+		}
+	}
+	return nil
 }
 
 func CheckProperty(ctx context.Context, req PropertyRequest) (PropertyReport, error) {
