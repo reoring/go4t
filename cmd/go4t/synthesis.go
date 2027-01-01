@@ -17,8 +17,10 @@ import (
 func runSynthesis(flags *flag.FlagSet, args []string) error {
 	out := flags.String("o", "", "output path")
 	var options nativeOptions
+	var scalar scalarOptions
 	if flags.Name() == "synth" {
 		options.register(flags)
+		scalar.register(flags)
 		flags.Func("plan", "automatically project and split a Boolean decision", func(value string) error {
 			if value != "auto" {
 				return errors.New("expected --plan auto")
@@ -35,6 +37,9 @@ func runSynthesis(flags *flag.FlagSet, args []string) error {
 		return errors.New(usage)
 	}
 	input := flags.Arg(0)
+	if scalar.dir != "" || scalar.depthSet {
+		return scalar.run(flags, input)
+	}
 	if !controller && options.selected(flags) {
 		return options.run(input, *out)
 	}

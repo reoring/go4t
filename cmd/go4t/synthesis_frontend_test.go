@@ -47,7 +47,7 @@ invariant stable(x Int,y Int) requires x>=0 requires y>=0 {choose(x,y)>=0} proof
 		}
 	}
 	out, diag, status := toolsCommand(t, dir, "", "synth", file)
-	if status == 0 || out != "" || !strings.Contains(diag, "analysis-only") {
-		t.Fatalf("formatted input did not reach analysis-only boundary: %d %s %s", status, out, diag)
+	if status == 0 || out != "" || !strings.Contains(diag, "--bundle") {
+		t.Fatalf("formatted scalar input did not direct the caller to --bundle: %d %s %s", status, out, diag)
 	}
 }

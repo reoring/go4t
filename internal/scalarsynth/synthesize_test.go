@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -66,6 +67,10 @@ func accepted(t *testing.T, in *synth.Input) *Result {
 	}
 	if len(out.Spec) > 0 && (kinds["laws-to-spec"] != 1 || kinds["spec-to-laws"] != 1) {
 		t.Fatalf("spec without equivalence checks: %v", kinds)
+	}
+	checks, err := Recheck(context.Background(), in, MaxDepth, out.Source, out.IR, out.Spec)
+	if err != nil || !reflect.DeepEqual(checks, out.Checks) {
+		t.Fatalf("rechecking %s: %v\nchecks: %+v\nwant: %+v", in.Target.Name, err, checks, out.Checks)
 	}
 	return out
 }
@@ -172,10 +177,13 @@ func TestScalarFreezesChoice(t *testing.T) {
 		t.Fatal("independent requirement missing or changed the selected function")
 	}
 	rejectScalar(t, choose+`invariant right(x Int, y Int) { choose(x, y) == y }`, 3, "COUNTEREXAMPLE", "right")
-	symmetric := accepted(t, checkedInput(t, choose+`law swap(x Int, y Int) { choose(x, y) == choose(y, x) }`))
-	if len(symmetric.Spec) != 0 {
+	paired := checkedInput(t, choose+`law swap(x Int, y Int) { choose(x, y) == choose(y, x) }`)
+	symmetric := accepted(t, paired)
+	if symmetric.Spec != nil {
 		t.Fatal("published pointwise selectivity as an equivalent definition of symmetric choice")
 	}
+	rejectRecheck(t, paired, MaxDepth, symmetric.Source, symmetric.IR, []byte{}, "spec", "INVALID")
+	rejectRecheck(t, paired, MaxDepth, symmetric.Source, symmetric.IR, out.Spec, "spec", "INVALID")
 }
 
 func TestScalarRejectsUnsoundConclusions(t *testing.T) {

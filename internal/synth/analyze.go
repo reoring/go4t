@@ -58,7 +58,7 @@ func resolveContract(source string) (*analysis, error) {
 			if _, err := CheckInput(file); err != nil {
 				return nil, err
 			}
-			return nil, analysisError(decl, "UNSUPPORTED: spec and synth any func are analysis-only; finite synthesis requires synth func and defining laws")
+			return nil, analysisError(decl, "UNSUPPORTED: use go4t synth FILE.gt --bundle NEW_DIR for scalar specifications and explicit selection")
 		}
 	}
 	rules, err := expandRules(file)
@@ -335,6 +335,9 @@ func (a *analysis) finiteType(t ast.Type) (string, error) {
 	}
 	if a.Domains[n.Name] != nil {
 		return n.Name, nil
+	}
+	if n.Name == "Int" {
+		return "", analysisError(t, "UNSUPPORTED: type Int is not Bool or a local enum; use go4t synth FILE.gt --bundle NEW_DIR for scalar synthesis")
 	}
 	if a.knownType(n.Name) {
 		return "", analysisError(t, "UNSUPPORTED: type %s is not Bool or a local enum", n.Name)

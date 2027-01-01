@@ -6,6 +6,8 @@
 | --- | --- |
 | `go4t check [--full-types] [--trace-rewrites[=LAW]] FILE.gt\|DIR...` | Load, type-check and verify laws/proofs; warnings do not fail; foreign ABI is not checked here. |
 | `go4t synth FILE.gt [--plan auto] [-o FILE.gt]` | [Derive a finite function from its laws](#synthesize-a-decision) and check its proof. |
+| `go4t synth FILE.gt --bundle NEW_DIR [--depth N]` | [Publish a checked scalar implementation](#publish-and-recheck-a-scalar-bundle) and its evidence. |
+| `go4t synth FILE.gt --check-bundle DIR` | Check a saved scalar implementation against the original input without searching again. |
 | `go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR` | [Compare a replacement with the original Go function](#keep-the-original-go-signature) before publishing a review bundle. |
 | `go4t controller FILE.gt -o DIR` | [Generate an OwnedConfigMap or WebApplication reconciler](#generate-a-controller) for a typed Kubernetes API. |
 | `go4t extract DIR --func NAME [-o NEW_FILE.gt]` | Extract a pure Go function and its local helpers. |
@@ -94,9 +96,57 @@ misses, disabled caching, and cache errors on stderr.
 The editor checks each request as its own file, even beside another request
 for the same name. It can report type errors without an implementation or a
 solver. An empty diagnostic list does not establish that a solution exists.
-`spec` and `synth any func` are analysis-only; `synth` does not publish a
-candidate for them. Keep requests separate from ordinary library sources:
-`check DIR` rejects unresolved input rather than silently skipping files.
+Keep requests separate from ordinary library sources: `check DIR` rejects
+unresolved input rather than silently skipping files.
+
+## Publish and recheck a scalar bundle
+
+Put Z3 on `PATH` (tested with 4.13.4). Save this as `maximum.gt`:
+
+```text
+package extrema
+
+synth func maximum(a Int, b Int) Int
+
+law commutative(a Int, b Int) { maximum(a, b) == maximum(b, a) }
+law upperBound(a Int, b Int) { maximum(a, b) >= a }
+law selective(a Int, b Int) { (maximum(a, b) == a) || (maximum(a, b) == b) }
+```
+
+```sh
+go4t synth maximum.gt --bundle out/max &&
+go4t synth maximum.gt --check-bundle out/max &&
+go4t check out/max/source &&
+go4t build --emit-go gen/extrema --package extrema out/max/source
+```
+
+`--bundle` requires a new directory. Success reports `SYNTHESIZED` on stderr,
+not a program on stdout. Stop on nonzero exit. `--depth` sets the maximum
+number of nested decisions (0–3, default 3); depth 0 cannot express this
+maximum. `BOUNDED` is not a contradiction. Neither bundle option combines
+with `-o`, `--plan`, `--against` or its options.
+
+| File | What it establishes |
+|---|---|
+| `source/maximum.gt` | Ordinary function, laws and proofs; use **this subdirectory** with `check` and `build`. |
+| `maximum.ir.json` | Expression IR v2, checked against that exact selected behavior. |
+| `derived.spec.gt` | Equivalent definition, including the second bound inferred from symmetry. Omitted if no equivalent pointwise definition was obtained. Not a copy of independent requirements. |
+| `evidence.smt2` | Numbered refutations. Recheck compares this file with reconstructed queries; never run an untrusted script directly. |
+| `report.json` | `profile: scalar`, version 2, input and artifact digests, selection, limits, requirements, checks and producer metadata. |
+
+Copy the whole directory and the unchanged input to another machine or Go
+module. `--check-bundle` takes no depth override. It returns `RECHECKED`
+JSON on stdout with the checker identity and saved report digest, without
+writing to the bundle. Save the receipt **outside** the directory. Wrong
+input bytes (including whitespace), missing or extra files, changed claims,
+unsupported versions and failed proofs are errors. Regenerate old experimental
+reports from the original input; do not edit a version number to upgrade them.
+
+`check source/` alone cannot tell whether an entire law was removed.
+Rechecking also verifies agreement with the original definition. For
+`synth any func`, keep trusted source and IR digests separately if the
+previous choice itself matters: a fully replaced, independently valid bundle
+is not authenticated by its own report. The checks do not certify a Go compiler.
 
 ## Synthesize a decision
 

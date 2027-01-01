@@ -269,7 +269,7 @@ func (p *Parser) file(allowSynth bool) *ast.File {
 	f := &ast.File{}
 	if p.is(lexer.Ident, "spec") {
 		if !allowSynth {
-			p.fail(p.pos(), "unresolved spec; specifications are analysis-only")
+			p.fail(p.pos(), "unresolved spec; run go4t synth FILE.gt --bundle NEW_DIR first")
 		}
 		f.Package = "specification"
 	} else {
@@ -338,7 +338,7 @@ func (p *Parser) decl(allowSynth bool) (decl ast.Decl) {
 		switch t.Text {
 		case "spec":
 			if !allowSynth {
-				p.fail(t.Pos, "unresolved spec; specifications are analysis-only")
+				p.fail(t.Pos, "unresolved spec; run go4t synth FILE.gt --bundle NEW_DIR first")
 			}
 			p.synthesis = true
 			return p.specDecl()
@@ -356,7 +356,7 @@ func (p *Parser) decl(allowSynth bool) (decl ast.Decl) {
 			}
 			if !allowSynth {
 				if choose {
-					p.fail(t.Pos, "unresolved synth any func; explicit selection is analysis-only")
+					p.fail(t.Pos, "unresolved synth any func; run go4t synth FILE.gt --bundle NEW_DIR first")
 				}
 				p.fail(t.Pos, "unresolved synth func; run go4t synth first")
 			}

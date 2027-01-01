@@ -7,16 +7,20 @@ import (
 	"github.com/reoring/go4t/verify/smt"
 )
 
+func scalarRequest(ctx context.Context, input *synth.Input, depth int) (request, error) {
+	if depth < 0 || depth > MaxDepth {
+		return request{}, failure("input", "INVALID", "expected depth in 0..%d", MaxDepth)
+	}
+	if err := ctx.Err(); err != nil {
+		return request{}, failure("input", "UNKNOWN", "%w", err)
+	}
+	return lowerInput(ctx, input)
+}
+
 // Synthesize accepts the output of synth.CheckInput. It returns no partial
 // program, even if a previously successful gate has produced usable bytes.
 func Synthesize(ctx context.Context, input *synth.Input, depth int) (*Result, error) {
-	if depth < 0 || depth > MaxDepth {
-		return nil, failure("input", "INVALID", "expected depth in 0..%d", MaxDepth)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, failure("input", "UNKNOWN", "%w", err)
-	}
-	r, err := lowerInput(ctx, input)
+	r, err := scalarRequest(ctx, input, depth)
 	if err != nil {
 		return nil, err
 	}

@@ -1079,9 +1079,9 @@ and proof checking outside synthesis are unchanged.
 ### Editing scalar synthesis requests
 
 The [synthesis frontend](docs/adr/0065-synthesis-frontend.md) also recognizes
-`spec` and `synth any func`. They are **analysis-only**: the formatter and
-language server understand them, but they do not add a case to the finite
-solver. Ordinary program loading rejects unresolved requests. Type checking
+`spec` and `synth any func`. The formatter and language server understand
+them without invoking the [scalar solver](docs/adr/0066-checked-scalar-synthesis.md).
+Ordinary program loading rejects unresolved requests. Type checking
 a request does not execute code, prove laws, establish satisfiability, select
 an implementation or authorize emission.
 
@@ -1121,6 +1121,41 @@ invariant lower(x Int, y Int) requires x <= y { pick(x, y) >= x }
   call. Defining laws and independent requirements retain different roles.
   Tactics are type-checked, not executed. Sampled proofs and `rewrite`
   references to independent requirements are not accepted.
+
+### Scalar synthesis and rechecking
+
+`go4t synth FILE.gt --bundle NEW_DIR [--depth N]` explicitly requests
+scalar synthesis. No option is inferred from the filename or an unsupported
+finite signature. A pointwise law calls the target on one permutation of all
+of its `Int` binders; repeated calls must agree on that permutation. An
+unconditional argument-swap equation is additionally supported for a binary
+`Int` function returning `Int`. The serialized function and argument names
+must match `[a-z][a-zA-Z0-9]*`. `Int` arithmetic wraps at 64 bits; comparisons
+are signed. The grammar, not the full input language, bounds the search.
+Depth is 0–3 (default 3). There are at most 64 counterexample rows and
+1,048,576 tree visits. A limit is `BOUNDED`, not `CONFLICT`. Z3 is required;
+missing or inconclusive verification is `UNKNOWN`, never a successful guess.
+
+A valid implementation must be total. By default its behavior must also be
+unique among functions satisfying the definition, not just those found by
+the search. Two local alternatives alone do not establish `UNDERSPECIFIED`.
+With `any`, freeze one admissible behavior before checking independent
+requirements. Failure of an independent requirement cannot trigger selection
+of another behavior. Preserve all original statements and authored proofs,
+check the ordinary output, and verify that the serialized expression agrees
+with that body. The optional standalone specification covers the definition
+only and requires both implications. A residual relational law is never
+silently dropped.
+
+The [version 2 scalar bundle](docs/adr/0067-scalar-bundle-recheck.md) is
+published only at a fresh destination. `go4t synth FILE.gt --check-bundle DIR`
+requires the original input bytes and the saved artifacts. It checks the
+saved choice without searching, rebuilding the required claims and comparing
+the saved solver evidence as data. It does not execute the saved script.
+Only a complete successful recheck writes a JSON receipt to stdout. Neither
+mode combines with `-o`, `--plan` or native comparison options. Recheck does
+not take `--depth` or modify the directory. An artifact digest is not a
+signature. See the [CLI example](docs/cli.md#publish-and-recheck-a-scalar-bundle).
 
 ### 6.5 Laws and proofs
 

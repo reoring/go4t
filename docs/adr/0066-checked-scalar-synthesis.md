@@ -23,7 +23,8 @@ type the resulting document with `synth.CheckInput`, then pass that non-executab
 request to `scalarsynth.Synthesize`. `Result.Checks` contains solver queries
 with a claim kind and subject, not replay instructions or an assertion of
 authorship. `Result.Source` contains the ordinary program and proof scripts.
-The on-disk bundle and read-only verification commands are not enabled here.
+The on-disk bundle and read-only verification commands are a separate
+[Phase 5.3 contract](0067-scalar-bundle-recheck.md).
 
 The first implementation admits one to three `Int` inputs and an `Int` or
 `Bool` result. Function and argument names follow Expression IR v2's portable

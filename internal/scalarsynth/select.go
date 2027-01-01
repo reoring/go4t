@@ -9,19 +9,35 @@ import (
 	"github.com/reoring/go4t/verify/smt"
 )
 
-func selectBody(c contract, chooseAny bool, depth int, checks *[]Obligation) (*expr, error) {
-	// A single output has to work for both orders. This intersection is
-	// sufficient for choosing values, but not for verifying a function.
-	orbit := c
+// A single output has to work for both orders. This intersection is
+// sufficient for choosing values, but not for verifying a function.
+func (c contract) orbit() contract {
 	if c.swap {
-		orbit.law = "(and " + c.law + " (let ((x0 x1) (x1 x0)) " + c.law + "))"
+		c.law = "(and " + c.law + " (let ((x0 x1) (x1 x0)) " + c.law + "))"
 	}
-	violation := func(v string) string {
-		if c.swap {
-			return violatesTerm(v, "(and "+bothOrders(c.law)+" "+symmetric+")")
-		}
-		return "(not " + c.holds(v) + ")"
+	return c
+}
+
+func (c contract) violation(value string) string {
+	if c.swap {
+		return violatesTerm(value, "(and "+bothOrders(c.law)+" "+symmetric+")")
 	}
+	return "(not " + c.holds(value) + ")"
+}
+
+func (c contract) checkDefinition(value string, checks *[]Obligation) smt.Result {
+	return c.refute(checks, "definition", c.name, 0, c.violation(value))
+}
+
+// Compare the proved function with every legal value on an orbit. A second
+// value can replace that orbit without changing the function anywhere else.
+func (c contract) checkUniqueness(value string, checks *[]Obligation) smt.Result {
+	y := fmt.Sprintf("x%d", len(c.args))
+	return c.refute(checks, "uniqueness", c.name, 1, "(and "+c.orbit().holds(y)+" (distinct "+y+" "+value+"))")
+}
+
+func selectBody(c contract, chooseAny bool, depth int, checks *[]Obligation) (*expr, error) {
+	orbit := c.orbit()
 	g := language(c)
 	budget := fitBudget{ctx: c.ctx, remaining: MaxTreeVisits}
 	var rows []choiceRow
@@ -34,16 +50,22 @@ func selectBody(c contract, chooseAny bool, depth int, checks *[]Obligation) (*e
 			return nil, failure("selection", "BOUNDED", "%s: depth=%d, %d counterexample inputs", c.name, depth, len(rows))
 		}
 		e = stableSelector(e)
-		bad := c.refute(checks, "definition", c.name, 0, violation(term(e)))
+		value := term(e)
+		bad := c.checkDefinition(value, checks)
 		switch bad.Status {
 		case smt.UNSAT:
-			// Only a total implementation licenses diagnosing ambiguity.
-			if !chooseAny {
-				if err := orbit.checkUnique(e, g, depth, violation, checks); err != nil {
-					return nil, err
-				}
+			if chooseAny {
+				return e, nil
 			}
-			return e, nil
+			// Only a total implementation licenses diagnosing ambiguity.
+			switch q := c.checkUniqueness(value, checks); q.Status {
+			case smt.UNSAT:
+				return e, nil
+			case smt.SAT:
+				return nil, c.explainAmbiguity(e, g, depth, q.Model)
+			default:
+				return nil, failure("selection", "UNKNOWN", "uniqueness: %s", q.Reason)
+			}
 		case smt.SAT:
 			if len(rows) == MaxRows {
 				return nil, failure("selection", "BOUNDED", "%s: depth=%d, reached %d counterexample inputs", c.name, depth, MaxRows)
@@ -151,19 +173,9 @@ func projections(g grammar, depth int) []*expr {
 	return candidates
 }
 
-// Compare the proved function with every legal value on an orbit. A second
-// value can replace that orbit without changing the function anywhere else.
-func (c contract) checkUnique(e *expr, g grammar, depth int, violation func(string) string, checks *[]Obligation) error {
-	y := fmt.Sprintf("x%d", len(c.args))
-	value := term(e)
-	r := c.refute(checks, "uniqueness", c.name, 1, "(and "+c.holds(y)+" (distinct "+y+" "+value+"))")
-	switch r.Status {
-	case smt.UNSAT:
-		return nil
-	case smt.SAT:
-	default:
-		return failure("selection", "UNKNOWN", "uniqueness: %s", r.Reason)
-	}
+// Only the learner constructs alternatives for a diagnostic. Rechecking a
+// frozen implementation stops at a failed uniqueness gate.
+func (c contract) explainAmbiguity(e *expr, g grammar, depth int, model []any) error {
 	witness := func(args []int64, a, b int64) error {
 		if a == b {
 			return failure("selection", "UNKNOWN", "distinguishing input did not replay at %s", c.callAt(args))
@@ -182,7 +194,7 @@ func (c contract) checkUnique(e *expr, g grammar, depth int, violation func(stri
 			if a == b {
 				continue
 			}
-			test := query(c, 0, violation(term(other)))
+			test := query(c, 0, c.violation(term(other)))
 			if test.Status == smt.UNSAT {
 				return witness(x, a, b)
 			}
@@ -193,13 +205,13 @@ func (c contract) checkUnique(e *expr, g grammar, depth int, violation func(stri
 	}
 	// A legal witness need not be in the learner's grammar. Verify the
 	// patched function against the original relation, including swap.
-	x := inputValues(r.Model[:len(c.args)])
+	x := inputValues(model[:len(c.args)])
 	at := pinned(x)
 	if c.swap {
 		at = "(or " + at + " " + pinned([]int64{x[1], x[0]}) + ")"
 	}
 	other := &expr{Op: "const", Type: e.Type}
-	switch v := r.Model[len(x)].(type) {
+	switch v := model[len(x)].(type) {
 	case int64:
 		other.N = v
 	case bool:
@@ -207,8 +219,8 @@ func (c contract) checkUnique(e *expr, g grammar, depth int, violation func(stri
 			other.N = 1
 		}
 	}
-	alt := "(ite " + at + " " + term(other) + " " + value + ")"
-	if replay := query(c, 0, violation(alt)); replay.Status != smt.UNSAT {
+	alt := "(ite " + at + " " + term(other) + " " + term(e) + ")"
+	if replay := query(c, 0, c.violation(alt)); replay.Status != smt.UNSAT {
 		return failure("selection", "UNKNOWN", "alternative at %s did not verify: %s", c.callAt(x), replay.Reason)
 	}
 	return witness(x, e.Value(x), other.N)

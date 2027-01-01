@@ -91,9 +91,18 @@ func compareIR(c contract, source, data []byte) (string, error) {
 	types := make([]string, len(ir.Nodes))
 	for i := range ir.Nodes {
 		fmt.Fprintf(&b, "(let ((n%d ", i)
-		types[i], err = ir.Nodes[i].lower(&b, len(ir.Inputs), types[:i])
+		n := &ir.Nodes[i]
+		types[i], err = n.lower(&b, len(ir.Inputs), types[:i])
 		if err != nil {
 			return "", fmt.Errorf("expression IR node %d: %w", i, err)
+		}
+		// Even a shared or unselected subtree must be bounded. A generated
+		// path has at most MaxDepth selects, a comparison and a sum.
+		for _, j := range n.Args {
+			n.height = max(n.height, ir.Nodes[j].height+1)
+		}
+		if n.height > MaxDepth+2 {
+			return "", fmt.Errorf("INVALID: expression IR node %d exceeds scalar depth", i)
 		}
 		b.WriteString(")) ")
 	}
@@ -141,11 +150,12 @@ func sourceBodyTerm(c contract, source []byte) (string, error) {
 // DecodeStrict rejects nulls and unknown or repeated keys. Preserve absence
 // separately from zero for the fields specific to each node shape.
 type irNode struct {
-	Op    string  `json:"op"`
-	Index *int    `json:"index"`
-	Type  *string `json:"type"`
-	Value any     `json:"value"`
-	Args  []int   `json:"args"`
+	Op     string  `json:"op"`
+	Index  *int    `json:"index"`
+	Type   *string `json:"type"`
+	Value  any     `json:"value"`
+	Args   []int   `json:"args"`
+	height int     // computed only after validating every incoming edge
 }
 
 var irBinary = map[string]string{"lt": "bvslt", "add": "bvadd", "sub": "bvsub"}

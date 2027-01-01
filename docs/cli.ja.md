@@ -6,6 +6,8 @@
 | --- | --- |
 | `go4t check [--full-types] [--trace-rewrites[=LAW]] FILE.gt\|DIR...` | 読み込み・型検査・法則と証明の検証。warning では失敗しない。foreign ABI はここでは検査しない。 |
 | `go4t synth FILE.gt [--plan auto] [-o FILE.gt]` | [有限型の法則から関数と証明を生成](#法則から実装を生成する)し、検査。 |
+| `go4t synth FILE.gt --bundle NEW_DIR [--depth N]` | [整数関数を合成し、証明とともに保存する](#整数関数を合成して再検査する)。 |
+| `go4t synth FILE.gt --check-bundle DIR` | 元の要求から保存済みの実装を再探索せずに検査する。 |
 | `go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR` | [元の Go 型で候補を生成](#既存の-go-型を使って合成する)し、比較に合格した場合だけ出力。 |
 | `go4t controller FILE.gt -o DIR` | [OwnedConfigMap または WebApplication の Reconciler](../controller/example) を生成。 |
 | `go4t analyze ./...` | Go の各関数を抽出できるか調査。証明ではない。 |
@@ -99,8 +101,50 @@ spec pick(a Int, b Int) Int {
 
 言語サーバーは合成入力をファイルごとに型検査します。まだ実装がなくても、`result` の型の誤りや、
 ガードでの誤用を元の位置に表示します。解の存在や一意性は判定しません。
-この版で `spec` と `synth any func` が使えるのは解析と整形までです。`synth` は実装を生成しません。
 通常の `check DIR` は未解決の入力を無視しないため、実行するライブラリとはディレクトリを分けてください。
+
+## 整数関数を合成して再検査する
+
+`PATH` に Z3（検証版 4.13.4）を用意し、次の例を `maximum.gt` として保存します。
+
+```text
+package extrema
+
+synth func maximum(a Int, b Int) Int
+
+law commutative(a Int, b Int) { maximum(a, b) == maximum(b, a) }
+law upperBound(a Int, b Int) { maximum(a, b) >= a }
+law selective(a Int, b Int) { (maximum(a, b) == a) || (maximum(a, b) == b) }
+```
+
+```sh
+go4t synth maximum.gt --bundle out/max &&
+go4t synth maximum.gt --check-bundle out/max &&
+go4t check out/max/source &&
+go4t build --emit-go gen/extrema --package extrema out/max/source
+```
+
+`--bundle` は新規ディレクトリにだけ出力します。成功時は標準エラーに `SYNTHESIZED` を表示し、標準出力には何も書きません。
+失敗時は後続処理を止めてください。生成時の `--depth` は分岐の深さ（0〜3、既定 3）です。
+最大値を深さ 0 で探索しても解は得られませんが、これは `BOUNDED` であり矛盾ではありません。
+どちらのモードも `-o`、`--plan`、`--against` とその付随オプションとは併用できません。
+
+| ファイル | 内容 |
+|---|---|
+| `source/maximum.gt` | 通常の関数・法則・証明。`check` と `build` には `source/` だけを渡す |
+| `maximum.ir.json` | 選んだ本体と全入力での一致を検査した Expression IR v2 |
+| `derived.spec.gt` | 交換法則から推論したもう一方の上界を含む同値な定義。単独で同値な仕様にできない場合は省略。独立要件の代用にはならない |
+| `evidence.smt2` | 番号付きの反例条件。再検査では再構築した問いと照合するだけで、このファイルの指示を実行しない |
+| `report.json` | `profile: scalar`、版 2。入力・成果物のハッシュ、選択方針、上限、元の条件、検査の内訳、生成ツール |
+
+別の環境にはディレクトリ全体と元の入力ファイルをコピーします。`--check-bundle` は `--depth` を受け付けず、
+保存先を書き換えません。成功時は標準出力に `RECHECKED` の JSON を返し、再検査ツールと元のレポートのハッシュも記録します。
+この JSON を保存するなら出力先の外に置きます。空白だけでも異なる入力、ファイルの過不足、検査の欠落、未対応の版、証明の失敗は拒否します。
+旧実験版は版番号だけを書き換えず、元の入力から新しく生成してください。
+
+`check source/` だけでは、法則そのものを消した変更を発見できません。再検査は元の要求にも戻ります。
+ただし、`synth any func` の別の正解に一式を差し替え、証明も作り直した場合、元の要求だけでは以前の選択かを判断できません。
+同一性が必要なら、採用した本体と IR のハッシュを別の信頼できる場所に保存してください。
 
 ## 法則から実装を生成する
 
