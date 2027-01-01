@@ -1159,6 +1159,10 @@ body such as `a && b == b && a`, where `==` binds tighter than `&&`.
 
 ## Next steps
 
+- [First synthesis walkthrough (Japanese)](synthesis-tutorial.ja.md) builds
+  the compiler from this checkout, checks a scalar bundle and exercises an
+  operator's history projection without deploying it.
+
 - [README examples](../README.md#examples) has a command for every example directory,
   including file IO, collections, State, parsing, HTTP, formatting and diagnostics.
 - [stdlib](stdlib.md) gives the exact signature and boundary of every declaration.

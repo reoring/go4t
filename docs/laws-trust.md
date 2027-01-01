@@ -71,6 +71,14 @@ cannot supply a proof or establish a feasible execution of the original Go.
   A chosen implementation still has to agree with the decoded IR even when
   several different behaviors satisfy the input. This comparison is not a
   proof about a backend or the truth of the author's requirements.
+- **History operators.** [Machine synthesis](adr/0068-history-machine-synthesis.md)
+  observes the compiled model on its finite domains. The model, Go export
+  mapping, compiler and execution environment are trusted inputs. Exhaustive
+  selection and replay close the reachable state/history product; ordinary
+  row proofs do not prove that closure. The [controller recipe](adr/0069-history-operators.md)
+  checks the emitted package in the consuming module. This is not a sandbox.
+  It does not prove admission, cache freshness, delivery or garbage collection.
+  A child resourceVersion check does not serialize a concurrent parent pause.
 - **`sample(N)` laws.** They are tested by `go4t test`, reported as *tested,
   not proved*, and cannot be used by `rewrite`.
 - **The counterexample search** ([ADR 0013](adr/0013-failed-proof-diagnostics.md)).

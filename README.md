@@ -474,6 +474,7 @@ The [evaluation](docs/evaluation.md) includes a comparison with randomized Go te
 | [From laws to Go](docs/law-first.md) | Review an AI-written policy, synthesize a function and test a generated reconciler. |
 | [CLI reference](docs/cli.md) | Commands, exit codes and [observation freshness](docs/cli.md#observation-freshness). |
 | [Tutorial for Go developers](docs/tutorial.md) | Types, I/O and laws explained through Go examples. |
+| [First synthesis walkthrough (Japanese)](docs/synthesis-tutorial.ja.md) | Derive a Go function and try a generated operator without a cluster. |
 | [Laws](docs/laws.md) | What you can prove and how to write proofs. |
 | [Go interop](docs/go-interop.md) | Generate Go with `--emit-go` or call Go packages with `go:` imports. |
 | [Runnable examples](examples/README.md) | Commands for each example. |

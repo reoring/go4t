@@ -450,6 +450,7 @@ API が正しい所有者一覧を返すか、実際にどの Pod を退避し�
 | [法則から Go へ](docs/law-first.ja.md) | AI が書いた法則をレビューし、関数を合成して、生成した Reconciler を試す。 |
 | [CLI リファレンス](docs/cli.ja.md) | コマンド、終了コード、[観測した事実の有効期間](docs/cli.ja.md#観測した事実の有効期間)。 |
 | [Go 開発者向けチュートリアル](docs/tutorial.md) | Go と比べながら型、I/O、法則を学ぶ。 |
+| [初めての合成](docs/synthesis-tutorial.ja.md) | 法則から Go 関数を作り、履歴から生成した Operator をクラスタなしで試す。 |
 | [法則](docs/laws.ja.md) | 法則で扱えること、扱えないこと、証明の書き方。 |
 | [Go 連携](docs/go-interop.ja.md) | `--emit-go` で Go を生成する。`go:` で Go のパッケージを呼ぶ。 |
 | [実行例](examples/README.ja.md) | サンプルごとの実行コマンド。 |
