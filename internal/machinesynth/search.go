@@ -78,6 +78,19 @@ func checkHistory(ctx context.Context, o *oracle, got implementation) (Coverage,
 	if err != nil {
 		return Coverage{}, err
 	}
+	// Only the final replay collects evidence. Every state has an outgoing
+	// edge; multiple events or witness replays must not duplicate a pair.
+	var pairs []ProductState
+	seen := make(map[ProductState]bool)
+	valid := check.monitor.Valid
+	check.monitor.Valid = func(prior bool, s, event, next int) bool {
+		p := ProductState{State: o.States[s], Prior: prior}
+		if !seen[p] {
+			seen[p] = true
+			pairs = append(pairs, p)
+		}
+		return valid(prior, s, event, next)
+	}
 	goal, history, err := check.check(ctx)
 	if err != nil {
 		return Coverage{}, err
@@ -88,7 +101,10 @@ func checkHistory(ctx context.Context, o *oracle, got implementation) (Coverage,
 	if !history.Success() {
 		return Coverage{}, fmt.Errorf("history: %s on %v", history.Status, history.Witness.Events)
 	}
-	return Coverage{States: history.States, Edges: history.Edges, Goal: goal.Events}, nil
+	if uint64(len(pairs)) != history.States {
+		return Coverage{}, fmt.Errorf("incomplete product coverage")
+	}
+	return Coverage{States: history.States, Edges: history.Edges, Goal: goal.Events, Pairs: pairs}, nil
 }
 
 func solve(ctx context.Context, o *oracle) (implementation, Counts, error) {

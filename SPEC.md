@@ -1008,6 +1008,16 @@ and outcomes are defined in [ADR 0037](docs/adr/0037-finite-law-synthesis.md).
 [OwnedConfigMap recipe](docs/adr/0038-controller-recipes.md). Both generate
 ordinary go4t source; neither changes the meaning of a law or proof below.
 
+`go4t controller FILE.gt --machine-binding BINDING.json -o NEW_DIR`
+instead takes the [standalone history profile](docs/adr/0068-history-machine-synthesis.md).
+It executes the five model functions, selects a unique complete machine, then
+checks the [bound operator](docs/adr/0069-history-operators.md) in the invoking
+Go module. This profile accepts neither directives nor a supplied `step`.
+It requires distinct Finite IR v1 constructor names (`[A-Z][A-Za-z0-9]*`,
+excluding `State` and `Event`), at most 16,384 rows and 1,000,000 candidate
+tables. `BOUNDED` does not imply `CONFLICT`. Ordinary `check` of the generated
+source verifies the row and recipe laws, not admission, execution or API effects.
+
 The [finite record fragment](docs/adr/0040-finite-record-synthesis.md) admits
 one flat record argument with Bool or nullary-enum fields. Its guards can
 conjoin signed Bool field projections. The exported signature stays a record.
@@ -1797,6 +1807,7 @@ go4t extract GO_PACKAGE --func NAME [-o NEW_FILE.gt]
 go4t synth FILE.gt [--plan auto] [-o FILE.gt]
 go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go DIR [--limit N] [--timeout DURATION]
 go4t controller FILE.gt -o DIR
+go4t controller FILE.gt --machine-binding BINDING.json -o NEW_DIR
 go4t verify --against GO_PACKAGE [--func NAME] [--candidate NAME] [--engine finite|smt] [--ints LOW:HIGH] [--string VALUE]... [--limit N] [--timeout DURATION] FILE.gt|DIR
 go4t explore FILE.gt|DIR [--invariant NAME] [--states N] [--depth N] [--timeout DURATION] [--replay REPORT] [--save-test NEW_test.go]
 go4t linearize FILE.gt|DIR --history FILE [--shrink prefix|core] [--configs N] [--timeout DURATION] [--emit-evidence NEW_DIR | --check-core DIR]

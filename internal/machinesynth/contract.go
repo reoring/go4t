@@ -57,7 +57,14 @@ type Counts struct {
 // Coverage records the reachable product of state and prior history bit for
 // the emitted implementation, and a replayed path to the goal.
 type Coverage struct {
-	States uint64   `json:"states"`
-	Edges  uint64   `json:"edges"`
-	Goal   []string `json:"goal"`
+	States uint64         `json:"states"`
+	Edges  uint64         `json:"edges"`
+	Goal   []string       `json:"goal"`
+	Pairs  []ProductState `json:"pairs"`
+}
+
+// ProductState identifies a reachable prefix, before consuming the next event.
+type ProductState struct {
+	State string `json:"state"`
+	Prior bool   `json:"prior"`
 }

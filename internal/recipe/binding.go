@@ -15,8 +15,9 @@ import (
 	"github.com/reoring/go4t/extern"
 )
 
-// Both profiles expose the same controller-runtime surface. Only the typed
-// binding and the conversions between the two policy ABIs vary.
+const ownedImport = `owned "github.com/reoring/go4t/controller/ownedconfigmap"`
+
+// All profiles expose the same controller-runtime surface.
 func reconciler(pkg, imports string) *strings.Builder {
 	var src strings.Builder
 	src.WriteString(header)
@@ -43,26 +44,31 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	return &src
 }
 
-// Match by constructor, not by ordinal. Only the checked Decide export owns
-// the policy; these switches convert between two independently versioned ABIs.
 func (b binding) adapter(exports codegen.ExportTable) ([]byte, error) {
 	decide, err := exports.Function("decide")
 	if err != nil {
 		return nil, err
 	}
-	src := reconciler(b.pkg, fmt.Sprintf(`api %q
- owned "github.com/reoring/go4t/controller/ownedconfigmap"`, b.path))
+	src := reconciler(b.pkg, fmt.Sprintf("api %q\n %s", b.path, ownedImport))
 	fmt.Fprintf(src, `var binding = owned.Binding[*api.%[1]s]{
  New: func() *api.%[1]s { return new(api.%[1]s) },
  DataKey: %[2]q,
  Project: func(p *api.%[1]s) (bool, string) { return p.%[3]s, p.%[4]s },
  Decide: choose,
 }
+`, b.primary, b.key, b.input, b.value)
+	writeChoose(src, exports, decide)
+	return format.Source([]byte(src.String()))
+}
 
+// Match by constructor, not by ordinal. Only the checked Decide export owns
+// the policy; these switches convert between two independently versioned ABIs.
+func writeChoose(src *strings.Builder, exports codegen.ExportTable, decide string) {
+	src.WriteString(`
 func choose(input bool, child owned.Child) owned.Action {
  var observation Child
  switch child {
-`, b.primary, b.key, b.input, b.value)
+`)
 	for _, v := range exports.Variants["Child"] {
 		fmt.Fprintf(src, "case owned.%s: observation = %s\n", v.Source, v.Name)
 	}
@@ -71,7 +77,6 @@ func choose(input bool, child owned.Child) owned.Action {
 		fmt.Fprintf(src, "case %s: return owned.%s\n", v.Name, v.Source)
 	}
 	src.WriteString("}\npanic(\"invalid generated action\")\n}\n")
-	return format.Source([]byte(src.String()))
 }
 
 func (b binding) connect(pkg codegen.GeneratedPackage) error {

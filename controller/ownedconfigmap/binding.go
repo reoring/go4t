@@ -7,6 +7,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
@@ -25,7 +27,22 @@ func (b Binding[T]) SetupWithManager(mgr ctrl.Manager, r reconcile.Reconciler) e
 // Reconcile makes at most one write. Watches drive the next observation on
 // success; errors (including AlreadyExists and conflicts) go back to the queue.
 func (b Binding[T]) Reconcile(ctx context.Context, c client.Client, req ctrl.Request) (ctrl.Result, error) {
+	return b.ReconcileWithProjection(ctx, c, req, func(primary T) (bool, string, error) {
+		input, value := b.Project(primary)
+		return input, value, nil
+	})
+}
+
+// ReconcileWithProjection uses project in place of Project. A failed
+// projection stops the pass before observing the child or deciding an action.
+func (b Binding[T]) ReconcileWithProjection(ctx context.Context, c client.Client, req ctrl.Request, project func(T) (bool, string, error)) (ctrl.Result, error) {
 	primary := b.New()
+	// Typed primaries use the client's scheme. For an unstructured primary
+	// the kind is part of the requested identity and Get may overwrite it.
+	var wantKind schema.GroupVersionKind
+	if obj, ok := any(primary).(runtime.Unstructured); ok {
+		wantKind = obj.GetObjectKind().GroupVersionKind()
+	}
 	if err := c.Get(ctx, req.NamespacedName, primary); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -39,11 +56,17 @@ func (b Binding[T]) Reconcile(ctx context.Context, c client.Client, req ctrl.Req
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("resolve primary kind: %w", err)
 	}
+	if !wantKind.Empty() && gvk != wantKind {
+		return ctrl.Result{}, fmt.Errorf("unexpected primary kind for %s", req.NamespacedName)
+	}
 	owner := metav1.OwnerReference{
 		APIVersion: gvk.GroupVersion().String(), Kind: gvk.Kind,
 		Name: primary.GetName(), UID: primary.GetUID(),
 	}
-	input, value := b.Project(primary)
+	input, value, err := project(primary)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	return ctrl.Result{}, b.syncChild(ctx, c, req.NamespacedName, owner, input, value)
 }
 

@@ -162,6 +162,21 @@ func TestIncompleteObservationNeverDecides(t *testing.T) {
 	}
 }
 
+func TestProjectionErrorStopsBeforeChildRead(t *testing.T) {
+	c := record(primary(), ownedChild())
+	b := binding(func(bool, Child) Action {
+		t.Fatal("decided after a failed projection")
+		return Noop
+	})
+	invalid := errors.New("invalid projection")
+	result, err := b.ReconcileWithProjection(t.Context(), c, request, func(*appsv1.Deployment) (bool, string, error) {
+		return true, "untrusted", invalid
+	})
+	if !errors.Is(err, invalid) || !result.IsZero() || c.gets != 1 || c.creates+c.patches != 0 {
+		t.Fatalf("result=%+v err=%v gets=%d creates=%d patches=%d", result, err, c.gets, c.creates, c.patches)
+	}
+}
+
 func TestCreateLostReplyThenRestart(t *testing.T) {
 	p := primary()
 	// True need not mean pause. The action, not the raw bit, grants creation.

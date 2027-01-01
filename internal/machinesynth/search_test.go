@@ -57,6 +57,9 @@ func TestSolvePriorBitOnStutters(t *testing.T) {
 	if err != nil || coverage.States != 2 || coverage.Edges != 4 || coverage.Goal == nil || len(coverage.Goal) != 0 {
 		t.Fatalf("expected both prior bits and an empty goal path: %+v %v", coverage, err)
 	}
+	if !slices.Equal(coverage.Pairs, []ProductState{{"Here", false}, {"Here", true}}) {
+		t.Fatalf("lost distinct histories of the same state: %v", coverage.Pairs)
+	}
 	// Record cannot authorize itself. Wait after Record must be checked
 	// separately from Wait at the initial state, even though neither moves.
 	for _, tc := range []struct {

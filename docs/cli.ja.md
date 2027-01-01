@@ -10,6 +10,7 @@
 | `go4t synth FILE.gt --check-bundle DIR` | 元の要求から保存済みの実装を再探索せずに検査する。 |
 | `go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR` | [元の Go 型で候補を生成](#既存の-go-型を使って合成する)し、比較に合格した場合だけ出力。 |
 | `go4t controller FILE.gt -o DIR` | [OwnedConfigMap または WebApplication の Reconciler](../controller/example) を生成。 |
+| `go4t controller FILE.gt --machine-binding BINDING.json -o NEW_DIR` | [履歴から Operator と CRD を生成する](#履歴から-operator-と-crd-を生成する)。 |
 | `go4t analyze ./...` | Go の各関数を抽出できるか調査。証明ではない。 |
 | `go4t check ./...` | `//go4t:verify` の付いた Go 関数を抽出し、各パッケージの法則を検査。[例](../examples/direct-go/check.gt) |
 | `go4t verify --base REV [--head REV]` | 変更した Go 関数を版間で比較。`--head` 省略時は作業ツリー。 |
@@ -219,6 +220,42 @@ invariant recovery(o Seen) requires healthy(o) {
 `--limit` は元の Go との比較件数に対する指定です。
 `obligations` の反例は要件違反、`raw` の反例は Go 関数間の不一致です。証明が終わらなかっただけでは反例とは言えません。
 [有限型合成の仕様](../SPEC.md#finite-synthesis-inputs)
+
+## 履歴から Operator と CRD を生成する
+
+互換性のある `go4t` と `go4t/controller` に依存する、信頼できる Go モジュールで実行します。
+生成時にモデルをコンパイル・実行し、出力パッケージも実行検査します。一時ディレクトリは
+サンドボックスではありません。このリポジトリでは次の例を試せます。
+
+```sh
+cd controller
+go run github.com/reoring/go4t/cmd/go4t controller example/policies/publication/requirements.gt --machine-binding example/policies/publication/binding.json -o out/document
+go run github.com/reoring/go4t/cmd/go4t controller example/policies/configmap/requirements.gt --machine-binding example/policies/configmap/binding.json -o out/settings
+go run github.com/reoring/go4t/cmd/go4t check out/document/source
+go run github.com/reoring/go4t/cmd/go4t check out/settings/source
+```
+
+[要求](../controller/example/policies/publication/requirements.gt)には `State`、`Event`、
+`initial`、`goal`、`safe`、`receipt`、`retain` を書き、`step` やディレクティブは書きません。
+[履歴検査](adr/0068-history-machine-synthesis.md)で完全な遷移表が一つに決まる場合だけ生成します。
+[対応表](../controller/example/policies/configmap/binding.json)は `kind`、`plural`、
+全イベントに重複のない英大文字 1 文字を割り当てる `events` を指定します。
+
+出力先の `operator` を import し、`(&operator.Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr)`
+で登録します。`operator.Object()` は名前空間付きの `machines.go4t.dev/v1` オブジェクトを作ります。
+`operator.Project(events)` は現在の UID の `spec.events`（追記専用、空文字から 64 文字）を先頭から再生します。
+`crd.yaml` の設置、Manager、親の get/list/watch 権限、書き手の一意性は利用側の責任です。
+
+既定では `status.phase` だけを更新します（status の update 権限が必要）。
+`"configMap":{"when":"Enabled","key":"message"}` を付けると、親は読み取り専用になり、
+必須文字列 `spec.value` を同名で自分の所有する ConfigMap の指定キーに反映します。
+core 型を登録し、ConfigMap の get/list/watch/create/patch 権限を与えます。
+停止しても子は削除せず、送信済みの子への書き込みは原子的に取り消せません。
+
+再検証は元の 2 入力から同じモジュール内の別の新規ディレクトリへ生成し、`binding.json`、
+初期状態を含む `machine.ir.json`、`source/`、`crd.yaml`、`operator/` を比較します。
+`report.json` は入力と出力のハッシュ、探索、到達した状態と履歴、行の証明、Go 実行比較を記録します。
+API 操作の保証ではなく、スカラー用 `--check-bundle` の対象にもなりません。
 
 ## 既存の Go 型を使って合成する
 

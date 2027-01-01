@@ -18,6 +18,16 @@ func runSynthesis(flags *flag.FlagSet, args []string) error {
 	out := flags.String("o", "", "output path")
 	var options nativeOptions
 	var scalar scalarOptions
+	var machine string
+	if flags.Name() == "controller" {
+		flags.Func("machine-binding", "JSON resource and event binding", func(path string) error {
+			if machine != "" || path == "" {
+				return errors.New(machineUsage)
+			}
+			machine = path
+			return nil
+		})
+	}
 	if flags.Name() == "synth" {
 		options.register(flags)
 		scalar.register(flags)
@@ -37,6 +47,9 @@ func runSynthesis(flags *flag.FlagSet, args []string) error {
 		return errors.New(usage)
 	}
 	input := flags.Arg(0)
+	if machine != "" {
+		return generateMachine(input, machine, *out)
+	}
 	if scalar.dir != "" || scalar.depthSet {
 		return scalar.run(flags, input)
 	}

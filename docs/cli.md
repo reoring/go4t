@@ -10,6 +10,7 @@
 | `go4t synth FILE.gt --check-bundle DIR` | Check a saved scalar implementation against the original input without searching again. |
 | `go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR` | [Compare a replacement with the original Go function](#keep-the-original-go-signature) before publishing a review bundle. |
 | `go4t controller FILE.gt -o DIR` | [Generate an OwnedConfigMap or WebApplication reconciler](#generate-a-controller) for a typed Kubernetes API. |
+| `go4t controller FILE.gt --machine-binding BINDING.json -o NEW_DIR` | [Derive a history operator](#derive-a-history-operator) and its CRD in the current Go module. |
 | `go4t extract DIR --func NAME [-o NEW_FILE.gt]` | Extract a pure Go function and its local helpers. |
 | `go4t verify --against DIR FILE.gt\|DIR` | Compare executable return values on a finite domain or validate scalar Go via Z3. |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | Check reachable states, reporting a shortest violating event path. |
@@ -1268,6 +1269,48 @@ key, but never adopts them. Do not run competing writers for a projection.
 `Pause` issues no mutation; it neither deletes the child nor cancels a request
 already sent. The [recipe](adr/0038-controller-recipes.md) proves the pure
 decision, not cache freshness, API acceptance or eventual garbage collection.
+
+### Derive a history operator
+
+Run in a trusted Go module with compatible `go4t` and `go4t/controller`
+dependencies. Generation compiles and executes the model and checks the final
+Go package; a temporary directory is not a sandbox. From this checkout:
+
+```sh
+cd controller
+go run github.com/reoring/go4t/cmd/go4t controller example/policies/publication/requirements.gt --machine-binding example/policies/publication/binding.json -o out/document
+go run github.com/reoring/go4t/cmd/go4t controller example/policies/configmap/requirements.gt --machine-binding example/policies/configmap/binding.json -o out/settings
+go run github.com/reoring/go4t/cmd/go4t check out/document/source
+go run github.com/reoring/go4t/cmd/go4t check out/settings/source
+```
+
+The [requirements](../controller/example/policies/publication/requirements.gt)
+supply `State`, `Event`, `initial`, `goal`, `safe`, `receipt` and `retain`,
+not `step` or controller directives. See the [history profile](adr/0068-history-machine-synthesis.md)
+for the prior-bit semantics and bounds. Only a unique complete table is usable.
+The [binding](../controller/example/policies/configmap/binding.json) names
+`kind`, `plural` and exactly one distinct uppercase ASCII letter per event.
+For example, `{"kind":"Notice","plural":"notices","events":{"Approve":"X","Publish":"Y"}}`
+uses the publication model with different wire codes.
+
+Import `<output>/operator` and call
+`(&operator.Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr)`.
+`operator.Object()` creates a namespaced `machines.go4t.dev/v1` object;
+`operator.Project(events)` replays the complete, append-only `spec.events`
+string (0–64 codes) for the current UID. The application installs `crd.yaml`,
+supplies the manager, grants get/list/watch on the primary and ensures a single
+writer. By default only `status.phase` is updated (grant status update).
+With `"configMap":{"when":"Enabled","key":"message"}`, register core types
+and grant get/list/watch/create/patch on ConfigMaps instead of status access.
+The controller maintains only the named key from the required string
+`spec.value` on a same-name, exactly owned ConfigMap. Pause does not delete it
+or atomically cancel an in-flight child write. Do not use for immediate revocation.
+
+Use a fresh directory in the same module each time. Compare `binding.json`,
+`machine.ir.json` (including the initial state), `source/`, `crd.yaml` and
+`operator/` after regeneration from **both** inputs. `report.json` records
+input and artifact digests, search, product coverage, row proofs and Go checks.
+It is neither an API guarantee nor a scalar `--check-bundle` input.
 
 ### WebApplication: multiple children, one writer
 
