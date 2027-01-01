@@ -101,6 +101,8 @@ func (b *bodyChecker) block(block *ast.Block, outer *locals, expected Type) Type
 			b.let(stmt.Pos, stmt.NamePos, stmt.End, stmt.Name, stmt.Pat, stmt.Type, &stmt.Value, env)
 		case *ast.ExprStmt:
 			b.infer(stmt.X, env)
+		default:
+			fail(block.Pos, "unsupported block statement")
 		}
 	}
 	return b.inferTail(&block.Result, env, expected)
@@ -363,6 +365,8 @@ func (b *bodyChecker) inferContext(e ast.Expr, env *locals, expected Type, lift 
 				b.let(stmt.Pos, stmt.NamePos, stmt.End, stmt.Name, stmt.Pat, stmt.Type, &stmt.Value, local)
 			case *ast.DoExpr:
 				b.monadic(stmt.X, head, local)
+			default:
+				fail(e.Pos, "unsupported do statement")
 			}
 		}
 		item := b.c.fresh(KStar{})

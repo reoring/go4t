@@ -14,7 +14,7 @@ import (
 
 // Source parses and formats a complete source file. Parse errors are unchanged.
 func Source(src []byte) ([]byte, error) {
-	f, err := parser.Parse(string(src))
+	f, _, err := parser.ParseDocument(string(src))
 	if err != nil {
 		return nil, err
 	}
@@ -24,9 +24,16 @@ func Source(src []byte) ([]byte, error) {
 // File formats an unchecked parsed AST, retaining comments and surface sugar.
 func File(f *ast.File) []byte {
 	p := &printer{comments: f.Comments, source: f.Source}
-	start := p.offset()
-	p.text("package " + f.Package)
-	p.anchor(f.PackagePos, f.PackageEnd, start, p.offset())
+	// A parsed standalone spec may lack a header. Ordinary generated files
+	// also lack positions, but still need their package declaration.
+	bareSpec := false
+	if f.PackagePos == (ast.Pos{}) && len(f.Decls) > 0 {
+		_, bareSpec = f.Decls[0].(*parser.SpecDecl)
+	}
+	if !bareSpec {
+		p.text("package " + f.Package)
+		p.anchor(f.PackagePos, f.PackageEnd, 0, p.offset())
+	}
 	for i := range f.Imports {
 		imp := &f.Imports[i]
 		p.newline()
@@ -52,8 +59,10 @@ func File(f *ast.File) []byte {
 				continue
 			}
 		}
-		p.newline()
-		p.newline()
+		if p.offset() > 0 {
+			p.newline()
+			p.newline()
+		}
 		p.decl(d)
 	}
 	p.newline()
@@ -107,7 +116,7 @@ func (p *printer) newline() {
 	p.col = 0
 }
 func (p *printer) anchor(pos, end ast.Pos, start, stop int) {
-	if pos.Line != 0 {
+	if len(p.comments) > 0 && pos.Line != 0 {
 		p.spans = append(p.spans, span{pos, end, start, stop, p.indent})
 	}
 }
@@ -130,6 +139,18 @@ func closePos(end ast.Pos) ast.Pos {
 	}
 	return end
 }
+
+// If the header and opening brace carry separate comments, joining them
+// would attach two line comments to the same output offset.
+func (p *printer) openAfter(header, pos ast.Pos) {
+	if header.Line < pos.Line && p.hasComments(header, pos) {
+		p.newline()
+	} else {
+		p.text(" ")
+	}
+	p.open(pos)
+}
+
 func (p *printer) open(pos ast.Pos)  { p.token("{", pos); p.indent++; p.newline() }
 func (p *printer) close(end ast.Pos) { p.indent--; p.newline(); p.token("}", closePos(end)) }
 func (p *printer) comma(i int) {
@@ -165,8 +186,8 @@ func (p *printer) tparams(ts []ast.TypeParam) {
 	}
 	p.text("]")
 }
-func (p *printer) params(params []ast.Param) {
-	p.text("(")
+func (p *printer) params(params []ast.Param, start, end ast.Pos) ast.Pos {
+	p.token("(", p.delimiterBetween('(', start, end))
 	for i, a := range params {
 		p.comma(i)
 		end := p.mark(a.Pos, a.End)
@@ -180,9 +201,21 @@ func (p *printer) params(params []ast.Param) {
 			p.typ(a.Type)
 		}
 		end()
+		start = a.End
 	}
-	p.text(")")
+	close := p.delimiterBetween(')', start, end)
+	p.token(")", close)
+	return close
 }
+
+func (p *printer) signature(d *ast.FuncDecl) {
+	p.text(d.Name)
+	p.tparams(d.TParams)
+	p.params(d.Params, d.Pos, d.End)
+	p.text(" ")
+	p.typ(d.Ret)
+}
+
 func (p *printer) decl(decl ast.Decl) {
 	defer p.mark(decl.GetPos(), decl.GetEnd())()
 	switch d := decl.(type) {
@@ -191,69 +224,51 @@ func (p *printer) decl(decl ast.Decl) {
 	case *ast.FuncDecl:
 		if d.Extern != nil {
 			p.text("extern ")
+		} else if d.Body == nil {
+			p.text("synth ")
 		}
-		p.text("func " + d.Name)
-		p.tparams(d.TParams)
-		p.params(d.Params)
-		p.text(" ")
-		p.typ(d.Ret)
+		p.text("func ")
+		p.signature(d)
 		if d.Extern != nil {
 			p.text(" = " + quote(d.Extern.ImportPath) + "." + d.Extern.Name)
-		} else {
+		} else if d.Body != nil {
 			p.text(" ")
 			p.block(d.Body)
 		}
-	case *ast.LawDecl:
-		p.text("law " + d.Name)
-		p.tparams(d.TParams)
-		p.params(d.Params)
-		bodyStart := d.Pos
-		wrapped := false
-		if d.Requires != nil {
-			clauses := d.RequiresClauses
-			if len(clauses) == 0 {
-				clauses = []ast.Expr{d.Requires}
-			}
-			q := &printer{}
-			q.expr(d.Requires, 0)
-			wrapped = len(clauses) > 1 || strings.Contains(q.b.String(), "\n") || p.col+len(" requires  {")+utf8.RuneCountInString(q.b.String()) > 80
-			if wrapped {
-				p.indent++
-				for _, clause := range clauses {
-					p.newline()
-					p.text("requires ")
-					p.expr(clause, 0)
-				}
-				p.indent--
+	case *parser.AnyDecl:
+		p.text("synth any func ")
+		p.signature(d.FuncDecl)
+	case *parser.SpecDecl:
+		p.text("spec ")
+		p.signature(&d.FuncDecl)
+		p.openAfter(d.Ret.GetEnd(), d.Open)
+		for i, c := range d.Clauses {
+			if i > 0 {
 				p.newline()
-			} else {
-				p.text(" requires ")
-				p.expr(d.Requires, 0)
 			}
-			bodyStart = d.Requires.GetEnd()
-		}
-		if !wrapped {
-			p.text(" ")
-		}
-		p.open(p.delimiterBetween('{', bodyStart, exprStart(d.LHS)))
-		if d.Predicate {
-			p.lawPredicate(d.LHS, 0)
-		} else {
-			// Comparisons do not associate (ADR 0019): a comparison on either side
-			// of the equation keeps its parentheses.
-			p.expr(d.LHS, precedence["=="]+1)
-			p.text(" == ")
-			p.expr(d.RHS, precedence["=="]+1)
+			end := p.mark(c.Pos, c.End)
+			p.clause(c.Guard, c.Predicate)
+			end()
 		}
 		p.close(d.End)
+	case *parser.RulesDecl:
+		p.text("rules " + d.Name)
+		header := p.params(d.Params, d.Pos, d.End)
+		p.openAfter(header, p.delimiterBetween('{', header, d.End))
+		p.ruleRows(d.Rows, nil)
+		p.close(d.End)
+	case *parser.InvariantDecl:
+		p.law("invariant", d.LawDecl)
+	case *ast.LawDecl:
+		p.law("law", d)
 	case *ast.ProofDecl:
 		if d.Implicit {
 			return
 		}
-		p.text("proof")
+		p.token("proof", d.Pos)
 		if !d.Inline {
 			p.text(" " + d.Name)
-			p.params(d.Params)
+			p.params(d.Params, d.Pos, d.End)
 		}
 		p.text(" ")
 		p.tacticBlock(p.delimiterBetween('{', d.Pos, d.Body.GetPos()), d.End, d.Body)
@@ -306,7 +321,7 @@ func (p *printer) decl(decl ast.Decl) {
 			end := p.mark(m.Pos, m.End)
 			p.text(m.Name)
 			p.tparams(m.TParams)
-			p.params(m.Params)
+			p.params(m.Params, m.Pos, m.End)
 			p.text(" ")
 			p.typ(m.Ret)
 			end()
@@ -343,6 +358,119 @@ func (p *printer) decl(decl ast.Decl) {
 	default:
 		panic(fmt.Sprintf("format: unsupported declaration %T", d))
 	}
+}
+
+func (p *printer) clause(guard, value ast.Expr) {
+	if guard == nil {
+		p.statementExpr(value)
+		return
+	}
+	p.statementExpr(guard)
+	p.text(" ")
+	start := exprStart(value)
+	p.token("=>", p.delimiterBetween('=', guard.GetEnd(), start))
+	if guard.GetEnd().Line < start.Line {
+		p.indent++
+		p.newline()
+		p.expr(value, 0)
+		p.indent--
+	} else {
+		p.text(" ")
+		p.expr(value, 0)
+	}
+}
+
+// Rows are flat in the surface tree. Consume the contiguous rows of this
+// group, using shared When nodes (not guard equality) to identify children.
+func (p *printer) ruleRows(rows []parser.RuleRow, parent *parser.When) int {
+	i := 0
+	for i < len(rows) {
+		row := &rows[i]
+		group := row.When
+		if group != parent {
+			for group != nil && group.Parent != parent {
+				group = group.Parent
+			}
+			if group == nil {
+				break
+			}
+		}
+		if i > 0 {
+			p.newline()
+		}
+		if group != parent {
+			p.token("when", group.Pos)
+			p.text(" ")
+			p.expr(group.Guard, 0)
+			header := group.Guard.GetEnd()
+			p.openAfter(header, p.delimiterBetween('{', header, group.End))
+			i += p.ruleRows(rows[i:], group)
+			p.close(group.End)
+			continue
+		}
+		end := p.mark(row.Pos, row.End)
+		p.text(row.Name)
+		p.token(":", p.delimiterBetween(':', row.Pos, exprStart(row.Guard)))
+		p.text(" ")
+		p.clause(row.Guard, row.Result)
+		end()
+		i++
+	}
+	return i
+}
+
+func (p *printer) law(keyword string, d *ast.LawDecl) {
+	p.text(keyword + " " + d.Name)
+	p.tparams(d.TParams)
+	bodyStart := p.params(d.Params, d.Pos, d.End)
+	wrapped := false
+	if d.Requires != nil {
+		clauses := d.RequiresClauses
+		if len(clauses) == 0 {
+			clauses = []ast.Expr{d.Requires}
+		}
+		wrapped = len(clauses) > 1
+		if !wrapped {
+			q := &printer{}
+			q.expr(d.Requires, 0)
+			wrapped = strings.Contains(q.b.String(), "\n") || p.col+len(" requires  {")+utf8.RuneCountInString(q.b.String()) > 80
+		}
+		if wrapped {
+			p.indent++
+		}
+		// Anchor leading comments to each written requires, not its operand.
+		for _, clause := range clauses {
+			if wrapped {
+				p.newline()
+			} else {
+				p.text(" ")
+			}
+			p.token("requires", p.delimiterBetween('r', bodyStart, exprStart(clause)))
+			p.text(" ")
+			p.expr(clause, 0)
+			bodyStart = clause.GetEnd()
+		}
+		if wrapped {
+			p.indent--
+			p.newline()
+		}
+	}
+	open := p.delimiterBetween('{', bodyStart, exprStart(d.LHS))
+	if wrapped {
+		p.open(open)
+	} else {
+		p.openAfter(bodyStart, open)
+	}
+	if d.Predicate {
+		p.lawPredicate(d.LHS, 0)
+	} else {
+		// Comparisons do not associate (ADR 0019): a comparison on either side
+		// of the equation keeps its parentheses.
+		p.expr(d.LHS, precedence["=="]+1)
+		p.text(" == ")
+		p.expr(d.RHS, precedence["=="]+1)
+	}
+	p.close(d.End)
 }
 
 // Comparisons in a predicate's Boolean/pipeline chain need explicit grouping:
@@ -748,7 +876,7 @@ func (p *printer) expr(e ast.Expr, parent int) {
 			}
 		} else {
 			p.text("func")
-			p.params(e.Params)
+			p.params(e.Params, e.Pos, e.End)
 			p.text(" => ")
 			p.expr(e.Body, 0)
 		}
@@ -864,7 +992,9 @@ func (p *printer) binary(e *ast.Binary) {
 			leftPrec++
 		}
 		p.expr(e.L, leftPrec)
-		p.text(" " + e.Op + " ")
+		p.text(" ")
+		p.token(e.Op, e.Pos)
+		p.text(" ")
 		p.expr(e.R, precedence[e.Op]+1)
 		return
 	}

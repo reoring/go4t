@@ -63,7 +63,11 @@ func (c *checker) checkLaws(files []*ast.File) {
 			for i, typ := range info.ParamTypes {
 				if !sampled {
 					// Proved laws keep the existing Float boundary.
-					c.rejectLawFloat(law.Params[i].Pos, typ)
+					pos := law.Params[i].Pos
+					if pos == (ast.Pos{}) {
+						pos = law.Params[i].Type.GetPos()
+					}
+					c.rejectLawFloat(pos, typ)
 				} else {
 					b.sampleParameter(law.Params[i].Pos, typ, make(map[string]bool))
 				}

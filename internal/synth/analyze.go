@@ -52,6 +52,15 @@ func resolveContract(source string) (*analysis, error) {
 	if len(file.Imports) != 0 {
 		return nil, analysisError(&file.Imports[0], "UNSUPPORTED: synthesis does not allow imports")
 	}
+	for _, decl := range file.Decls {
+		switch decl.(type) {
+		case *parser.SpecDecl, *parser.AnyDecl:
+			if _, err := CheckInput(file); err != nil {
+				return nil, err
+			}
+			return nil, analysisError(decl, "UNSUPPORTED: spec and synth any func are analysis-only; finite synthesis requires synth func and defining laws")
+		}
+	}
 	rules, err := expandRules(file)
 	if err != nil {
 		return nil, err

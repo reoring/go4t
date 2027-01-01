@@ -20,12 +20,12 @@ type testClient struct {
 	initialize json.RawMessage
 }
 
-func client(t *testing.T) *testClient {
+func client(t *testing.T, options ...Options) *testClient {
 	t.Helper()
 	in, input := io.Pipe()
 	output, out := io.Pipe()
 	c := &testClient{t: t, input: input, output: bufio.NewReader(output), done: make(chan error, 1)}
-	go func() { c.done <- Serve(in, out); out.Close(); in.Close() }()
+	go func() { c.done <- Serve(in, out, options...); out.Close(); in.Close() }()
 	t.Cleanup(func() {
 		input.Close()
 		output.Close()

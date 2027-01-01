@@ -202,11 +202,22 @@ func (l *Lexer) continuationAhead() (bool, error) {
 
 // All tokenizes the whole input.
 func (l *Lexer) All() ([]Token, error) {
+	tokens, err := l.Prefix()
+	if err != nil {
+		return nil, err
+	}
+	return tokens, nil
+}
+
+// Prefix also returns the successfully scanned tokens on error, terminated
+// by EOF. Editors may classify a broken document but must report the error.
+func (l *Lexer) Prefix() ([]Token, error) {
 	var out []Token
 	for {
 		t, err := l.next()
 		if err != nil {
-			return nil, err
+			pos := ast.Pos{Line: l.line, Col: l.col}
+			return append(out, Token{Kind: EOF, Pos: pos, End: pos}), err
 		}
 		out = append(out, t)
 		if t.Kind == EOF {

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/reoring/go4t/ast"
+	"github.com/reoring/go4t/internal/synth"
 	"github.com/reoring/go4t/laws"
 	"github.com/reoring/go4t/modules"
 	"github.com/reoring/go4t/parser"
@@ -25,13 +26,30 @@ const stdScheme = "go4t-std"
 type document struct {
 	uri, text string
 	version   int
+	input     *snapshot // non-nil even for a broken synthesis request
 }
+
+type analysis interface {
+	PositionIndex() *types.PositionIndex
+	TypeString(types.Type, string) string
+}
+
 type snapshot struct {
 	sources     map[string]string
 	index       *types.PositionIndex
-	program     *types.Program
+	analysis    analysis
 	diagnostics map[string][]Diagnostic
 }
+
+func newSnapshot() *snapshot {
+	return &snapshot{sources: make(map[string]string), diagnostics: make(map[string][]Diagnostic)}
+}
+
+func (s *snapshot) setAnalysis(a analysis) {
+	s.analysis = a
+	s.index = a.PositionIndex()
+}
+
 type server struct {
 	out                   io.Writer
 	initialized, shutdown bool
@@ -180,8 +198,7 @@ func (s *server) handle(m rpcMessage) error {
 		if request {
 			return fail(-32600, "didOpen must be a notification")
 		}
-		s.documents[path] = document{params.TextDocument.URI, params.TextDocument.Text, params.TextDocument.Version}
-		return s.check(filepath.Dir(path), "")
+		return s.update(path, params.TextDocument.URI, params.TextDocument.Text, params.TextDocument.Version)
 	case "textDocument/didChange":
 		if request {
 			return fail(-32600, "didChange must be a notification")
@@ -198,10 +215,7 @@ func (s *server) handle(m rpcMessage) error {
 				return nil
 			}
 		}
-		doc.text = *params.ContentChanges[len(params.ContentChanges)-1].Text
-		doc.version = params.TextDocument.Version
-		s.documents[path] = doc
-		return s.check(filepath.Dir(path), "")
+		return s.update(path, doc.uri, *params.ContentChanges[len(params.ContentChanges)-1].Text, params.TextDocument.Version)
 	case "textDocument/didClose":
 		if request {
 			return fail(-32600, "didClose must be a notification")
@@ -210,28 +224,15 @@ func (s *server) handle(m rpcMessage) error {
 		if err := s.publish(path, nil); err != nil {
 			return err
 		}
-		dir := filepath.Dir(path)
-		for other := range s.documents {
-			if filepath.Dir(other) == dir {
-				return s.check(dir, path)
-			}
-		}
-		if previous := s.programs[dir]; previous != nil {
-			for _, other := range sortedPaths(previous.diagnostics) {
-				if other != path {
-					if err := s.publish(other, nil); err != nil {
-						return err
-					}
-				}
-			}
-		}
-		delete(s.programs, dir)
-		return nil
+		return s.removeOverlay(path)
 	}
 	if !request {
 		return nil
 	}
-	snap := s.programs[filepath.Dir(path)]
+	snap := s.documents[path].input
+	if snap == nil {
+		snap = s.programs[filepath.Dir(path)]
+	}
 	if snap == nil || snap.index == nil {
 		if m.Method == "textDocument/documentSymbol" {
 			return s.reply(m.ID, []DocumentSymbol{}, nil)
@@ -261,13 +262,23 @@ func (s *server) handle(m rpcMessage) error {
 		if def == nil {
 			return s.reply(m.ID, nil, nil)
 		}
-		return s.reply(m.ID, Location{fileURI(def.File), sourceRange(snap.sources[def.File], def.NamePos, def.NameEnd)}, nil)
+		// A standalone request exposes only its own source and the embedded prelude.
+		source, ok := snap.sources[def.File]
+		if !ok && strings.HasPrefix(def.File, "std/") {
+			data, err := std.FS.ReadFile(strings.TrimPrefix(def.File, "std/"))
+			if err != nil {
+				return s.reply(m.ID, nil, nil)
+			}
+			source = string(data)
+			snap.sources[def.File] = source
+		}
+		return s.reply(m.ID, Location{fileURI(def.File), sourceRange(source, def.NamePos, def.NameEnd)}, nil)
 	}
 	text := ""
 	if binding.Type != nil {
-		text = snap.program.TypeString(binding.Type, path)
+		text = snap.analysis.TypeString(binding.Type, path)
 	} else if binding.Definition != nil && binding.Definition.Type != nil {
-		text = snap.program.TypeString(binding.Definition.Type, path)
+		text = snap.analysis.TypeString(binding.Definition.Type, path)
 	}
 	if text != "" && binding.Name != "" {
 		text = binding.Name + " : " + text
@@ -298,45 +309,135 @@ func fileURI(path string) string {
 	}
 	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()
 }
-func (s *server) check(dir, closed string) error {
+
+type parsedSource struct {
+	text      string
+	file      *ast.File
+	synthesis bool
+	err       error
+}
+
+func parseSource(path, text string) parsedSource {
+	file, synthesis, err := parser.ParseDocument(text)
+	if err == nil {
+		file.Name = path
+	}
+	return parsedSource{text, file, synthesis, err}
+}
+
+func readSource(path string) parsedSource {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return parsedSource{err: err}
+	}
+	return parseSource(path, string(data))
+}
+
+func (s *server) update(path, uri, text string, version int) error {
+	doc := document{uri: uri, text: text, version: version}
+	src := parseSource(path, text)
+	// An edit can fail before the parser reaches the first request marker.
+	// Only a successful ordinary parse can move an input back into a package.
+	if !src.synthesis && (src.err == nil || s.documents[path].input == nil) {
+		s.documents[path] = doc
+		return s.check(path, src)
+	}
+
+	snap := newSnapshot()
+	snap.sources[path] = text
+	if src.err != nil {
+		snap.report(path, src.err)
+	} else if input, err := synth.CheckInput(src.file); err != nil {
+		snap.report(path, err)
+	} else {
+		snap.setAnalysis(input)
+	}
+	doc.input = snap
+	s.documents[path] = doc
+	if err := s.publish(path, snap.diagnostics[path]); err != nil {
+		return err
+	}
+	return s.removeOverlay(path)
+}
+
+// removeOverlay drops an ordinary overlay on close or conversion to a request.
+// Only a change to the directory's ordinary files warrants checking that package.
+func (s *server) removeOverlay(path string) error {
+	dir := filepath.Dir(path)
 	previous := s.programs[dir]
-	byFile := map[string][]Diagnostic{}
-	snap := &snapshot{sources: make(map[string]string), diagnostics: byFile}
-	s.programs[dir] = snap
-	report := func(path string, err error) {
-		pos, end := ast.Pos{Line: 1, Col: 1}, ast.Pos{Line: 1, Col: 2}
-		msg := err.Error()
-		if e, ok := err.(*types.Error); ok {
-			if e.File != "" {
-				path = e.File
-			}
-			pos, end, msg = e.Pos, e.End, e.Msg
-		} else if e, ok := err.(*modules.Error); ok {
-			if e.File != "" {
-				path = e.File
-			}
-			pos, end, msg = e.Pos, e.End, e.Msg
-		} else if e, ok := err.(interface {
-			GetPos() ast.Pos
-			GetEnd() ast.Pos
-		}); ok {
-			pos, end = e.GetPos(), e.GetEnd()
-			msg = strings.TrimPrefix(msg, pos.String()+": ")
-		} else {
-			var lexical ast.Pos
-			if n, scanErr := fmt.Sscanf(msg, "%d:%d:", &lexical.Line, &lexical.Col); n == 2 && scanErr == nil && lexical.Line > 0 && lexical.Col > 0 {
-				pos, end = lexical, ast.Pos{}
-				msg = strings.TrimPrefix(msg, pos.String()+": ")
+	if previous == nil {
+		return nil
+	}
+	_, member := previous.sources[path]
+	_, open := s.documents[path]
+	if open && !member {
+		return nil
+	}
+	for other, doc := range s.documents {
+		if doc.input != nil || filepath.Dir(other) != dir {
+			continue
+		}
+		var disk parsedSource
+		if !open {
+			disk = readSource(path)
+			if !member && (disk.synthesis || os.IsNotExist(disk.err)) {
+				return nil
 			}
 		}
-		byFile[path] = append(byFile[path], Diagnostic{sourceRange(snap.sources[path], pos, end), 1, "go4t", msg})
+		return s.check(path, disk)
 	}
+	delete(s.programs, dir)
+	for _, other := range sortedPaths(previous.diagnostics) {
+		if other != path {
+			if err := s.publish(other, nil); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (snap *snapshot) report(path string, err error) {
+	pos, end := ast.Pos{Line: 1, Col: 1}, ast.Pos{Line: 1, Col: 2}
+	msg := err.Error()
+	if e, ok := err.(*types.Error); ok {
+		if e.File != "" {
+			path = e.File
+		}
+		pos, end, msg = e.Pos, e.End, e.Msg
+	} else if e, ok := err.(*modules.Error); ok {
+		if e.File != "" {
+			path = e.File
+		}
+		pos, end, msg = e.Pos, e.End, e.Msg
+	} else if e, ok := err.(interface {
+		GetPos() ast.Pos
+		GetEnd() ast.Pos
+	}); ok {
+		pos, end = e.GetPos(), e.GetEnd()
+		msg = strings.TrimPrefix(msg, pos.String()+": ")
+	} else {
+		var lexical ast.Pos
+		if n, scanErr := fmt.Sscanf(msg, "%d:%d:", &lexical.Line, &lexical.Col); n == 2 && scanErr == nil && lexical.Line > 0 && lexical.Col > 0 {
+			pos, end = lexical, ast.Pos{}
+			msg = strings.TrimPrefix(msg, pos.String()+": ")
+		}
+	}
+	snap.diagnostics[path] = append(snap.diagnostics[path], Diagnostic{sourceRange(snap.sources[path], pos, end), 1, "go4t", msg})
+}
+
+func (s *server) check(changed string, current parsedSource) error {
+	dir := filepath.Dir(changed)
+	previous := s.programs[dir]
+	snap := newSnapshot()
+	byFile := snap.diagnostics
+	s.programs[dir] = snap
 	paths := map[string]bool{}
 	entries, err := os.ReadDir(dir)
 	if err != nil && !os.IsNotExist(err) {
-		for path := range s.documents {
-			if filepath.Dir(path) == dir {
-				report(path, err)
+		for path, doc := range s.documents {
+			if doc.input == nil && filepath.Dir(path) == dir {
+				snap.report(path, err)
 			}
 		}
 	}
@@ -345,8 +446,13 @@ func (s *server) check(dir, closed string) error {
 			paths[filepath.Join(dir, entry.Name())] = true
 		}
 	}
-	for path := range s.documents {
-		if filepath.Dir(path) == dir {
+	for path, doc := range s.documents {
+		if filepath.Dir(path) != dir {
+			continue
+		}
+		if doc.input != nil {
+			delete(paths, path)
+		} else {
 			paths[path] = true
 		}
 	}
@@ -357,25 +463,23 @@ func (s *server) check(dir, closed string) error {
 	sort.Strings(ordered)
 	var files []*ast.File
 	for _, path := range ordered {
-		var source string
-		if doc, ok := s.documents[path]; ok {
-			source = doc.text
+		var src parsedSource
+		if path == changed {
+			src = current
+		} else if doc, ok := s.documents[path]; ok {
+			src = parseSource(path, doc.text)
 		} else {
-			data, err := os.ReadFile(path)
-			if err != nil {
-				report(path, err)
-				continue
-			}
-			source = string(data)
+			src = readSource(path)
 		}
-		snap.sources[path] = source
-		file, err := parser.Parse(source)
-		if err != nil {
-			report(path, err)
+		if src.synthesis {
 			continue
 		}
-		file.Name = path
-		files = append(files, file)
+		snap.sources[path] = src.text
+		if src.err != nil {
+			snap.report(path, src.err)
+			continue
+		}
+		files = append(files, src.file)
 	}
 	if len(byFile) == 0 && len(files) > 0 {
 		var options modules.Options
@@ -393,23 +497,22 @@ func (s *server) check(dir, closed string) error {
 			program, err = types.Check(loaded)
 		}
 		if err != nil {
-			report(ordered[0], err)
+			snap.report(files[0].Name, err)
 		} else {
-			snap.program = program
-			snap.index = program.PositionIndex()
+			snap.setAnalysis(program)
 			failures := laws.CheckProgram(program)
 			for _, warning := range program.Warnings {
 				path := warning.File
 				byFile[path] = append(byFile[path], Diagnostic{sourceRange(snap.sources[path], warning.Pos, warning.End), 2, "go4t", warning.Msg})
 			}
 			for _, failure := range failures {
-				report(ordered[0], failure)
+				snap.report(files[0].Name, failure)
 			}
 		}
 	}
 	publish := map[string]bool{}
-	for path := range s.documents {
-		if filepath.Dir(path) == dir {
+	for path, doc := range s.documents {
+		if doc.input == nil && filepath.Dir(path) == dir {
 			publish[path] = true
 		}
 	}
@@ -423,7 +526,8 @@ func (s *server) check(dir, closed string) error {
 	}
 	ordered = ordered[:0]
 	for path := range publish {
-		if path != closed {
+		doc, open := s.documents[path]
+		if doc.input == nil && (path != changed || open) {
 			ordered = append(ordered, path)
 		}
 	}
@@ -472,7 +576,7 @@ func (s *snapshot) symbol(symbol *types.Symbol) DocumentSymbol {
 	src := s.sources[symbol.File]
 	result := DocumentSymbol{Name: symbol.Name, Kind: kind, Range: sourceRange(src, symbol.Pos, symbol.End), SelectionRange: sourceRange(src, symbol.NamePos, symbol.NameEnd)}
 	if symbol.Type != nil {
-		result.Detail = s.program.TypeString(symbol.Type, symbol.File)
+		result.Detail = s.analysis.TypeString(symbol.Type, symbol.File)
 	}
 	for _, child := range symbol.Children {
 		result.Children = append(result.Children, s.symbol(child))

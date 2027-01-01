@@ -61,7 +61,11 @@ type checker struct {
 // neither declaration is emitted as a function. Tactic split variables retain
 // their types in ProofInfo.PatVars; proof and law binders are documentation,
 // rather than candidates for unused-variable warnings.
-func Check(modules []*ast.Module) (program *Program, err error) {
+func Check(modules []*ast.Module) (*Program, error) {
+	return check(modules, false)
+}
+
+func check(modules []*ast.Module, requirements bool) (program *Program, err error) {
 	var c *checker
 	defer func() {
 		if r := recover(); r != nil {
@@ -125,7 +129,7 @@ func Check(modules []*ast.Module) (program *Program, err error) {
 	for _, con := range []*TCon{Int, Float, String, Bool, Unit, GoError, IO, Map, Set, Array, Fiber, Ref, MutMap, Chan, RecvChan, SendChan} {
 		c.cons[con.Name] = con
 	}
-	c.collectNames(files)
+	target := c.collectNames(files, requirements)
 	c.checkAliases(files)
 	c.checkSuperclasses(files)
 	c.collectSignatures(files)
@@ -141,7 +145,7 @@ func Check(modules []*ast.Module) (program *Program, err error) {
 			c.decl = decl
 			switch decl := decl.(type) {
 			case *ast.FuncDecl:
-				if decl.Extern == nil {
+				if decl.Extern == nil && decl != target {
 					f := c.program.Funcs[decl.Name]
 					b := c.body(f.Scheme.Constraints, paramScope(f.Scheme.TParams))
 					b.check(decl.Params, f.Scheme.Type, decl.Body)
@@ -181,8 +185,10 @@ func Check(modules []*ast.Module) (program *Program, err error) {
 	}
 	c.checkConstantCycles()
 	c.checkLaws(files)
-	c.instantiateForeign()
-	c.program.warnRecursion()
+	if !requirements {
+		c.instantiateForeign()
+		c.program.warnRecursion()
+	}
 	return c.program, nil
 }
 
@@ -246,7 +252,10 @@ func arityKind(arity int) Kind {
 	return KArrow{Params: params, Ret: KStar{}}
 }
 
-func (c *checker) collectNames(files []*ast.File) {
+// The one bodyless target participates in ordinary name and signature
+// collection. Only that declaration is exempt from body checking.
+func (c *checker) collectNames(files []*ast.File, requirements bool) *ast.FuncDecl {
+	var target *ast.FuncDecl
 	for _, file := range files {
 		c.file = file.Name
 		for _, decl := range file.Decls {
@@ -302,6 +311,15 @@ func (c *checker) collectNames(files []*ast.File) {
 				c.reserveType(decl.Pos, decl.Name)
 				c.collectAlias(decl)
 			case *ast.FuncDecl:
+				if decl.Body == nil && decl.Extern == nil {
+					if !requirements || file != files[len(files)-1] {
+						fail(decl.Pos, "function %s has no body", diagnosticName(decl.Name))
+					}
+					if target != nil || len(decl.TParams) != 0 {
+						fail(decl.Pos, "expected exactly one monomorphic synth func")
+					}
+					target = decl
+				}
 				c.reserveValue(decl.Pos, decl.Name)
 				c.program.Funcs[decl.Name] = &FuncInfo{Name: decl.Name, Decl: decl}
 			case *ast.ConstDecl:
@@ -322,9 +340,17 @@ func (c *checker) collectNames(files []*ast.File) {
 					fail(decl.Pos, "duplicate proof %s", diagnosticName(decl.Name))
 				}
 				c.program.Proofs[decl.Name] = &ProofInfo{Decl: decl, PatVars: make(map[*ast.PVar]Type)}
+			case *ast.InstanceDecl:
+				// Instances introduce no names; collect them after signatures.
+			default:
+				fail(decl.GetPos(), "unresolved synthesis declaration")
 			}
 		}
 	}
+	if requirements && target == nil {
+		fail(files[len(files)-1].PackagePos, "expected exactly one monomorphic synth func")
+	}
+	return target
 }
 
 func (c *checker) checkSuperclasses(files []*ast.File) {
@@ -398,12 +424,22 @@ func (c *checker) scheme(pos ast.Pos, tparams []ast.TypeParam, params []ast.Para
 	s.Type = &TFunc{Params: make([]Type, len(params))}
 	seen := make(map[string]bool)
 	for i, p := range params {
-		checkValueName(pos, p.Name)
+		at := p.Pos
+		if at == (ast.Pos{}) {
+			at = pos
+		}
+		checkValueName(at, p.Name)
 		if seen[p.Name] {
-			fail(pos, "duplicate parameter %s", p.DisplayName())
+			fail(at, "duplicate parameter %s", p.DisplayName())
+		}
+		if p.Type == nil {
+			fail(at, "missing type for parameter %s", p.DisplayName())
 		}
 		seen[p.Name] = true
 		s.Type.Params[i] = c.valueType(p.Type, scope)
+	}
+	if ret == nil {
+		fail(pos, "missing return type")
 	}
 	s.Type.Ret = c.valueType(ret, scope)
 	return s

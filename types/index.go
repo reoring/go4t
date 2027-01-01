@@ -47,7 +47,7 @@ type Binding struct {
 	Definition *Symbol
 }
 
-// PositionIndex belongs to a successfully checked Program. It does not change
+// PositionIndex belongs to a checked Program or Requirements. It does not change
 // annotations or checker behavior. Build a fresh index after each check.
 type PositionIndex struct {
 	files   map[string][]Binding
@@ -208,7 +208,21 @@ func docComment(f *ast.File, line int) string {
 }
 func (b *indexBuilder) symbol(f *ast.File, name string, kind SymbolKind, n ast.Node, t Type) *Symbol {
 	name = b.sourceName(name)
-	pos := b.token(f, name, n.GetPos(), n.GetEnd())
+	var pos ast.Pos
+	if fn, ok := n.(*ast.FuncDecl); ok && fn.Body == nil && fn.Extern == nil {
+		// A contextual prefix can have the same spelling as the target.
+		// Only the actual name precedes the monomorphic parameter list.
+		ts := b.tokens[f]
+		i := sort.Search(len(ts), func(i int) bool { return !less(ts[i].Pos, fn.Pos) })
+		for ; i+1 < len(ts) && less(ts[i].Pos, fn.End); i++ {
+			if ts[i].Text == name && ts[i+1].Text == "(" {
+				pos = ts[i].Pos
+				break
+			}
+		}
+	} else {
+		pos = b.token(f, name, n.GetPos(), n.GetEnd())
+	}
 	if pos == (ast.Pos{}) {
 		return nil
 	}
@@ -258,6 +272,14 @@ func (b *indexBuilder) declaration(f *ast.File, d ast.Decl) *Symbol {
 		b.values[d.Name] = s
 		return s
 	case *ast.LawDecl:
+		// A lowered predicate with an implicit result has no written law
+		// name, even if its generated name occurs inside the expression.
+		if d.Predicate && len(d.Params) != 0 {
+			last := d.Params[len(d.Params)-1]
+			if last.Name == "result" && last.Pos == (ast.Pos{}) {
+				return nil
+			}
+		}
 		info := b.p.Laws[d.Name]
 		s := b.symbol(f, d.Name, LawSymbol, d, &TFunc{Params: info.ParamTypes, Ret: exprType(d.LHS)})
 		b.laws[d.Name] = s
@@ -387,10 +409,28 @@ func (b *indexBuilder) params(f *ast.File, ps []ast.Param, t Type, start, end as
 		}
 		if p.Pat != nil {
 			b.pattern(f, p.Pat, typ, start, end)
+		} else if p.Pos != (ast.Pos{}) && less(p.Pos, start) {
+			b.inheritedParam(f, p, end, typ)
 		} else {
 			b.local(f, p.Name, p.Pos, start, end, typ, false)
 		}
 	}
+}
+
+// Inline proofs, rule rows and spec clauses reuse a binder written before
+// their own span. Keep one definition by source position, not just by name,
+// and include enclosing rule guards in its scope.
+func (b *indexBuilder) inheritedParam(f *ast.File, p ast.Param, end ast.Pos, t Type) {
+	for i := len(b.locals) - 1; i >= 0; i-- {
+		s := &b.locals[i]
+		if s.symbol.NamePos == p.Pos && s.symbol.Name == p.Name {
+			if less(s.end, end) {
+				s.end = end
+			}
+			return
+		}
+	}
+	b.local(f, p.Name, p.Pos, p.Pos, end, t, false)
 }
 func (b *indexBuilder) pattern(f *ast.File, p ast.Pattern, t Type, start, end ast.Pos) {
 	if p == nil {

@@ -129,12 +129,17 @@ func TestRepositoryProperties(t *testing.T) {
 
 func assertProperties(t *testing.T, src string) {
 	t.Helper()
-	before, err := parser.Parse(src)
+	assertRoundTrip(t, src, parser.Parse)
+}
+
+func assertRoundTrip(t *testing.T, src string, parse func(string) (*ast.File, error)) {
+	t.Helper()
+	before, err := parse(src)
 	if err != nil {
 		t.Fatal(err)
 	}
 	first := format.File(before)
-	after, err := parser.Parse(string(first))
+	after, err := parse(string(first))
 	if err != nil {
 		t.Fatalf("formatted parse: %v\n%s", err, first)
 	}

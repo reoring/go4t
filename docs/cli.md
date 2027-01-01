@@ -88,6 +88,16 @@ differ. Missing or unparsable entries are regenerated, and cache write failures
 do not prevent compilation. `GO4T_TRACE=1` reports per-package cache hits,
 misses, disabled caching, and cache errors on stderr.
 
+## Edit an unresolved specification
+
+`go4t fmt` and the language server recognize [scalar synthesis requests](../SPEC.md#editing-scalar-synthesis-requests).
+The editor checks each request as its own file, even beside another request
+for the same name. It can report type errors without an implementation or a
+solver. An empty diagnostic list does not establish that a solution exists.
+`spec` and `synth any func` are analysis-only; `synth` does not publish a
+candidate for them. Keep requests separate from ordinary library sources:
+`check DIR` rejects unresolved input rather than silently skipping files.
+
 ## Synthesize a decision
 
 Save as `gate.gt`. The two rules overlap when neither flag is set. They agree,

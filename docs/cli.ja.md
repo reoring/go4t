@@ -81,6 +81,27 @@ Go のビルド診断は stderr に出力し、失敗時は非ゼロで終了し
 終了コード:通常の IO エラーは 1、捕捉されない action panic は 2。プログラム内での回復は
 `io.tryIO(action) : IO[Result[io.IoError, A]]`。
 
+## 実装が未確定の仕様を編集する
+
+`go4t fmt` と言語サーバーは [整数関数の合成入力](../SPEC.md#editing-scalar-synthesis-requests)を扱えます。
+例えば次のファイルを `choice.gt` として保存し、`go4t fmt -w choice.gt` で整形できます。
+
+```text
+package choice
+
+synth any func pick(left Int, right Int) Int
+
+spec pick(a Int, b Int) Int {
+  result == a || result == b
+  a == b => result == a
+}
+```
+
+言語サーバーは合成入力をファイルごとに型検査します。まだ実装がなくても、`result` の型の誤りや、
+ガードでの誤用を元の位置に表示します。解の存在や一意性は判定しません。
+この版で `spec` と `synth any func` が使えるのは解析と整形までです。`synth` は実装を生成しません。
+通常の `check DIR` は未解決の入力を無視しないため、実行するライブラリとはディレクトリを分けてください。
+
 ## 法則から実装を生成する
 
 次の内容を `gate.gt` に保存し、`go4t synth gate.gt -o generated/gate.gt` を実行します。

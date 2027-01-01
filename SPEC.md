@@ -1076,6 +1076,52 @@ conflict between defining laws. A failed proof alone is not a counterexample.
 No failed gate publishes a candidate. Ordinary `law` and `explore` syntax
 and proof checking outside synthesis are unchanged.
 
+### Editing scalar synthesis requests
+
+The [synthesis frontend](docs/adr/0065-synthesis-frontend.md) also recognizes
+`spec` and `synth any func`. They are **analysis-only**: the formatter and
+language server understand them, but they do not add a case to the finite
+solver. Ordinary program loading rejects unresolved requests. Type checking
+a request does not execute code, prove laws, establish satisfiability, select
+an implementation or authorize emission.
+
+```text
+package extrema
+
+synth any func pick(left Int, right Int) Int
+
+spec pick(a Int, b Int) Int {
+  result == a || result == b
+  a == b => result == a
+}
+
+invariant lower(x Int, y Int) requires x <= y { pick(x, y) >= x }
+```
+
+- A request is one import-free file. A `spec` has a function signature
+  followed by a nonempty brace-delimited sequence of predicates. Separate
+  clauses with the ordinary layout separators. An optional `guard =>`
+  restricts one predicate only; clauses are conjunctive, not prioritized.
+- The signature takes one to three `Int` arguments and returns `Int` or
+  `Bool`. In a file starting with `spec`, the omitted package defaults to
+  `specification`. An explicit `synth func` or `synth any func` and a `spec`
+  must agree on the target name, argument types in order and result type.
+  Parameter names are local to each declaration. A `spec` without a request
+  supplies the requested signature. Only one target and one `spec` are
+  allowed. An `invariant` cannot be the only defining requirement.
+- Guards and predicates have type `Bool`. Guards use only inputs; predicates
+  must mention `result`, bound locally to the result type, not to a value.
+  `result` cannot name the spec or its parameters. Clauses use scalar
+  literals, names, comparisons, `+`, `-`, `*`, Boolean operators and pure
+  expression `if` branches. Calls inside clauses are not allowed. Use a
+  `law` to relate different calls. `spec`, `any` and `result` are not new
+  lexer keywords.
+- Without `any`, a request asks for one behavior. `any` permits selecting
+  one satisfying behavior when generating, not a fresh choice on every
+  call. Defining laws and independent requirements retain different roles.
+  Tactics are type-checked, not executed. Sampled proofs and `rewrite`
+  references to independent requirements are not accepted.
+
 ### 6.5 Laws and proofs
 
 A `law` declares an equation universally quantified over its typed parameters

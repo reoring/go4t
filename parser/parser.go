@@ -116,19 +116,29 @@ func ParseDocument(src string) (*ast.File, bool, error) {
 	return parseFile(src, true)
 }
 
-func parseFile(src string, allowSynth bool) (f *ast.File, synthesis bool, err error) {
+func parseFile(src string, allowSynth bool) (*ast.File, bool, error) {
 	l := lexer.New(src)
-	toks, err := l.All()
-	if err != nil {
-		return nil, false, err
+	toks, lexErr := l.Prefix()
+	if lexErr != nil && !allowSynth {
+		return nil, false, lexErr
 	}
 	p := &Parser{toks: toks, source: src}
-	defer func() { synthesis = p.synthesis }()
-	defer recoverParseError(&err)
-	f = p.file(allowSynth)
+	f, err := p.document(allowSynth)
+	if lexErr != nil {
+		// Only the document kind survives; no partial AST escapes.
+		return nil, p.synthesis, lexErr
+	}
+	if err != nil {
+		return nil, p.synthesis, err
+	}
 	f.Source = src
 	f.Comments = l.Comments
 	return f, p.synthesis, nil
+}
+
+func (p *Parser) document(allowSynth bool) (f *ast.File, err error) {
+	defer recoverParseError(&err)
+	return p.file(allowSynth), nil
 }
 
 // ParseExpr parses exactly one expression, starting at the one-based position
@@ -259,7 +269,7 @@ func (p *Parser) file(allowSynth bool) *ast.File {
 	f := &ast.File{}
 	if p.is(lexer.Ident, "spec") {
 		if !allowSynth {
-			p.fail(p.pos(), "unresolved spec; run go4t synth first")
+			p.fail(p.pos(), "unresolved spec; specifications are analysis-only")
 		}
 		f.Package = "specification"
 	} else {
@@ -328,7 +338,7 @@ func (p *Parser) decl(allowSynth bool) (decl ast.Decl) {
 		switch t.Text {
 		case "spec":
 			if !allowSynth {
-				p.fail(t.Pos, "unresolved spec; run go4t synth first")
+				p.fail(t.Pos, "unresolved spec; specifications are analysis-only")
 			}
 			p.synthesis = true
 			return p.specDecl()
@@ -345,6 +355,9 @@ func (p *Parser) decl(allowSynth bool) (decl ast.Decl) {
 				p.next()
 			}
 			if !allowSynth {
+				if choose {
+					p.fail(t.Pos, "unresolved synth any func; explicit selection is analysis-only")
+				}
 				p.fail(t.Pos, "unresolved synth func; run go4t synth first")
 			}
 			d := p.funcSignature()
