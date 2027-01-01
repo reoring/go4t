@@ -222,6 +222,16 @@ func (b *indexBuilder) symbol(f *ast.File, name string, kind SymbolKind, n ast.N
 		}
 	} else {
 		pos = b.token(f, name, n.GetPos(), n.GetEnd())
+		// Invariant declarations lower to laws. Unlike the keyword law,
+		// the introducer can itself be the declared name. A grouped row
+		// named invariant starts at its name and has no second identifier.
+		if kind == LawSymbol && name == "invariant" && pos == n.GetPos() {
+			ts := b.tokens[f]
+			i := sort.Search(len(ts), func(i int) bool { return less(pos, ts[i].Pos) })
+			if i < len(ts) && ts[i].Text == name {
+				pos = ts[i].Pos
+			}
+		}
 	}
 	if pos == (ast.Pos{}) {
 		return nil

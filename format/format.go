@@ -764,6 +764,12 @@ func (p *printer) expr(e ast.Expr, parent int) {
 		prec = 0
 	}
 	parens := prec < parent
+	// A comment between the left operand and '-' puts the operator at
+	// the start of a line. Keep it inside an expression delimiter so the
+	// lexer cannot interpret that line as a new negative expression.
+	if op, ok := e.(*ast.Binary); ok && op.Op == "-" && p.hasComments(op.L.GetEnd(), op.Pos) {
+		parens = true
+	}
 	if parens {
 		p.text("(")
 	}

@@ -36,7 +36,8 @@ func CheckInput(file *ast.File) (*Input, error) {
 	in := &Input{}
 	view := *file
 	view.Decls = slices.Clone(file.Decls)
-	if _, err := expandRules(&view); err != nil {
+	group, err := expandRules(&view)
+	if err != nil {
 		return nil, err
 	}
 	var spec *parser.SpecDecl
@@ -89,6 +90,17 @@ func CheckInput(file *ast.File) (*Input, error) {
 	}
 	if in.Target == nil {
 		return nil, &types.Error{File: file.Name, Pos: file.PackagePos, End: file.PackageEnd, Msg: "expected one synth func or spec"}
+	}
+	// Expansion turns a rules group into ordinary laws. Do not let that
+	// erase the finite-record restriction on the scalar or editor path.
+	if group != nil {
+		param, ok := group.source.Params[0].Type.(*ast.TypeName)
+		if !ok || group.source.Name != in.Target.Name || !slices.ContainsFunc(view.Decls, func(decl ast.Decl) bool {
+			d, ok := decl.(*ast.TypeDecl)
+			return ok && d.Name == param.Name && len(d.TParams) == 0 && len(d.Ctors) == 1 && len(d.Ctors[0].FieldNames) > 0
+		}) {
+			return nil, analysisError(group.source, "UNSUPPORTED: rules require a single finite record target")
+		}
 	}
 	if spec == nil && len(laws) == len(independent) {
 		return nil, analysisError(in.Target, "synthesis requires a defining law or spec; invariants cannot define %s", in.Target.Name)

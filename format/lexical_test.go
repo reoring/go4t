@@ -48,6 +48,14 @@ func TestLexicalComparisonRoundTrip(t *testing.T) {
 	assertProperties(t, "package p; law l() { (a < b) == (c < d) }")
 }
 
+func TestCommentBeforeSubtraction(t *testing.T) {
+	for _, gap := range []string{"\n// decrement\n", " // decrement\n"} {
+		expr := "(x" + gap + "- 1)"
+		assertProperties(t, "package p\nfunc dec(x Int) Int { "+expr+" }")
+		assertRoundTrip(t, "spec dec(x Int) Int { result == "+expr+" }", parser.ParseSynth)
+	}
+}
+
 func TestLexicalFormatDiagnostics(t *testing.T) {
 	for _, expression := range []string{
 		"x == y == z", "a < b == c", "a\n- b", "9223372036854775808", "0xFFFFFFFFFFFFFFFFF",

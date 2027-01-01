@@ -65,6 +65,24 @@ func TestClauseBinderIsNotADeclaration(t *testing.T) {
 	}
 }
 
+func TestInvariantNamedInvariant(t *testing.T) {
+	f, err := parser.ParseSynth("spec f(x Int) Int { result == x }\ninvariant invariant(x Int) { f(x) == x }")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Name = "invariant.gt"
+	in, err := CheckInput(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := in.PositionIndex()
+	pos := ast.Pos{Line: 2, Col: 11}
+	got := index.At(f.Name, pos)
+	if got == nil || got.Definition == nil || got.Definition.NamePos != pos || got.Definition.Name != "invariant" {
+		t.Fatalf("wrong invariant selection: %+v", got)
+	}
+}
+
 func TestCheckInputDoesNotSolve(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	for _, src := range []string{
@@ -103,6 +121,7 @@ func TestCheckInputRejections(t *testing.T) {
 		{sig + `spec g(x Int) Int { result == x }`, "must match"},
 		{sig + `spec f(x Int) Int { result == a }`, "unknown spec input a"},
 		{sig + `invariant safe(a Int) { f(a) == a }`, "defining"},
+		{sig + `rules f(x Int) { identity: true => x }`, "single finite record target"},
 		{sig + law + `proof equal(x) { sample(1) }`, "sample"},
 		{sig + law + `invariant safe(x Int) { f(x) == x }
 proof equal(y) { rewrite safe(y) { refl } }`, "cannot rewrite"},
