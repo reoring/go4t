@@ -1,0 +1,44 @@
+{
+  "inputs": [
+    "State",
+    "Event"
+  ],
+  "machine": {
+    "initial": "Paused"
+  },
+  "name": "step",
+  "result": "State",
+  "rows": [
+    [
+      "Paused",
+      "Toggle",
+      "Enabled"
+    ],
+    [
+      "Paused",
+      "Refresh",
+      "Paused"
+    ],
+    [
+      "Enabled",
+      "Toggle",
+      "Paused"
+    ],
+    [
+      "Enabled",
+      "Refresh",
+      "Enabled"
+    ]
+  ],
+  "types": {
+    "Event": [
+      "Toggle",
+      "Refresh"
+    ],
+    "State": [
+      "Paused",
+      "Enabled"
+    ]
+  },
+  "version": 1
+}

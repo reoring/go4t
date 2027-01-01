@@ -1,0 +1,55 @@
+{
+  "inputs": [
+    "State",
+    "Event"
+  ],
+  "machine": {
+    "initial": "Waiting"
+  },
+  "name": "step",
+  "result": "State",
+  "rows": [
+    [
+      "Waiting",
+      "Approve",
+      "Approved"
+    ],
+    [
+      "Waiting",
+      "Publish",
+      "Waiting"
+    ],
+    [
+      "Approved",
+      "Approve",
+      "Approved"
+    ],
+    [
+      "Approved",
+      "Publish",
+      "Live"
+    ],
+    [
+      "Live",
+      "Approve",
+      "Live"
+    ],
+    [
+      "Live",
+      "Publish",
+      "Live"
+    ]
+  ],
+  "types": {
+    "Event": [
+      "Approve",
+      "Publish"
+    ],
+    "State": [
+      "Waiting",
+      "Approved",
+      "Live"
+    ]
+  },
+  "version": 1
+}
