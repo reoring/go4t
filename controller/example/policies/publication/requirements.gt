@@ -1,0 +1,21 @@
+package publication
+
+type State = Waiting | Approved | Live deriving Eq
+type Event = Approve | Publish deriving Eq
+
+func initial() State { Waiting }
+func goal(s State) Bool { s == Live }
+
+// A receipt is evidence from a previous successful approval, not a request.
+func receipt(prior Bool, s State, e Event, next State) Bool {
+  prior || (s == Waiting && e == Approve && next == Approved)
+}
+
+func safe(prior Bool, s State, e Event, next State) Bool {
+  (s != Live || next == Live) &&
+  (next != Live || s == Live || (e == Publish && prior))
+}
+
+func retain(s State, next State) Bool {
+  s != Approved || next != Waiting
+}

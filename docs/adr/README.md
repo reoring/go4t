@@ -71,6 +71,7 @@ ADRs written in Japanese carry an English summary.
 | [0066](0066-checked-scalar-synthesis.md) | Synthesize a single checked scalar behavior from typed requirements in memory | Proposed |
 | [0067](0067-scalar-bundle-recheck.md) | Publish a versioned scalar bundle and recheck the saved implementation without search | Integration |
 | [0068](0068-history-machine-synthesis.md) | Derive a complete finite transition table and recheck the emitted machine against its history model | Integration |
+| [0069](0069-history-operators.md) | Bind a checked event history to a namespaced CRD and a single controller sink | Integration |
 
 The [standard-library law reach report](../laws-std-reach.md) is a generated
 snapshot maintained by `laws/taint_reach_test.go`, not a decision record.

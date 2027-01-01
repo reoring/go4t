@@ -1,0 +1,6 @@
+{
+  "kind": "ConfigDelivery",
+  "plural": "configdeliveries",
+  "events": {"Toggle": "T", "Refresh": "R"},
+  "configMap": {"when": "Enabled", "key": "message"}
+}

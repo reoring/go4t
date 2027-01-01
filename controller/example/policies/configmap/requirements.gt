@@ -1,0 +1,20 @@
+package configmap
+
+type State = Paused | Enabled deriving Eq
+type Event = Toggle | Refresh deriving Eq
+
+func initial() State { Paused }
+func goal(s State) Bool { s == Enabled }
+
+// The monitor records the parity of the input history, independent of state.
+func receipt(odd Bool, s State, e Event, next State) Bool {
+  odd != (e == Toggle)
+}
+
+// Every prefix, including the empty one, is the source of another edge.
+func safe(odd Bool, s State, e Event, next State) Bool {
+  (goal(s) == odd) && (e != Refresh || next == s)
+}
+
+// Unlike approval, neither state is irreversible. Refresh is guarded above.
+func retain(s State, next State) Bool { true }

@@ -1,0 +1,5 @@
+{
+  "kind": "Publication",
+  "plural": "publications",
+  "events": {"Approve": "A", "Publish": "P"}
+}

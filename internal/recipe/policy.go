@@ -69,6 +69,10 @@ var (
 	dataKey    = regexp.MustCompile(`^[-._a-zA-Z0-9]{1,253}$`)
 )
 
+func validDataKey(key string) bool {
+	return dataKey.MatchString(key) && key != "." && !strings.HasPrefix(key, "..")
+}
+
 func parseControllerInput(source string) (*ast.File, error) {
 	f, err := parser.Parse(source)
 	if err != nil {
@@ -115,7 +119,7 @@ func parseBinding(f *ast.File) (binding, error) {
 				return b, fmt.Errorf("%s: expected exported Go name, got %q", b.pos, name)
 			}
 		}
-		if !dataKey.MatchString(b.key) || b.key == "." || strings.HasPrefix(b.key, "..") {
+		if !validDataKey(b.key) {
 			return b, fmt.Errorf("%s: invalid ConfigMap key %q", b.pos, b.key)
 		}
 	}
