@@ -1,0 +1,24 @@
+package publication
+
+type State = Waiting | Approved | Live deriving Eq
+type Event = Approve | Publish | Revoke deriving Eq
+
+func initial() State { Waiting }
+func goal(s State) Bool { s == Live }
+
+// Revoke invalidates an earlier approval only before publication.
+func receipt(prior Bool, s State, e Event, next State) Bool {
+  (prior && (e != Revoke || s == Live)) ||
+  (s == Waiting && e == Approve && next == Approved)
+}
+
+// At each prefix, the current state must agree with the approval history.
+// Publication still requires a receipt from a strictly earlier event.
+func safe(prior Bool, s State, e Event, next State) Bool {
+  (prior == (s != Waiting)) &&
+  (next != Live || s == Live || (e == Publish && prior))
+}
+
+func retain(s State, next State) Bool {
+  s != Live || next == Live
+}
