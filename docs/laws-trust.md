@@ -63,6 +63,14 @@ cannot supply a proof or establish a feasible execution of the original Go.
   separate from proof of the [stated requirements](adr/0044-independent-obligations.md).
   Neither [projected diagnostic cases](adr/0045-guarded-relational-invariants.md)
   nor a constructed witness for `requires` can discharge a proof obligation.
+- **Scalar synthesis.** The [in-memory scalar engine](adr/0066-checked-scalar-synthesis.md)
+  checks an ordinary program, including the original laws, without introducing
+  a proof tactic. Its additional claims about totality, uniqueness, specification
+  equivalence and serialized IR rely on their respective translations, the
+  `verify/smt` solver boundary and Z3. They cannot prove a law in `check`.
+  A chosen implementation still has to agree with the decoded IR even when
+  several different behaviors satisfy the input. This comparison is not a
+  proof about a backend or the truth of the author's requirements.
 - **`sample(N)` laws.** They are tested by `go4t test`, reported as *tested,
   not proved*, and cannot be used by `rewrite`.
 - **The counterexample search** ([ADR 0013](adr/0013-failed-proof-diagnostics.md)).

@@ -1,0 +1,4 @@
+spec abs(value Int) Int {
+  result >= 0
+  result == value || result == -value
+}

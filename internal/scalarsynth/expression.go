@@ -21,7 +21,7 @@ func term(e *expr) string {
 	case "ite":
 		return "(ite " + term(e.A) + " " + term(e.B) + " " + term(e.C) + ")"
 	}
-	op := map[string]string{"+": "bvadd", "-": "bvsub", "<": "bvslt"}[e.Op]
+	op := binary[e.Op]
 	return "(" + op + " " + term(e.A) + " " + term(e.B) + ")"
 }
 

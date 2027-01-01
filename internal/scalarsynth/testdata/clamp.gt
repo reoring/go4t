@@ -1,0 +1,8 @@
+package interval
+
+spec clamp(value Int, a Int, b Int) Int {
+  (a <= result && result <= b) || (b <= result && result <= a)
+  (a <= value && value <= b) || (b <= value && value <= a) => result == value
+  value < a && value < b => result <= a && result <= b
+  value > a && value > b => result >= a && result >= b
+}

@@ -1,0 +1,6 @@
+package interval
+
+spec between(value Int, a Int, b Int) Bool {
+  a <= b => result == (a <= value && value <= b)
+  b <= a => result == (b <= value && value <= a)
+}

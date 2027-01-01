@@ -16,6 +16,35 @@ The research experiment at `020d6d7400797395c11a840f786008f91aae0888` exhibited 
 - `certify` freezes the body and checks the original statements before checking independent requirements on it. Reuse structural statement comparison and the native law checker. Never ask the learner for a replacement after an invariant fails. A violated independent requirement needs a replayed concrete witness, not just a satisfiable solver query.
 - The driver checks the reparsed emitted body against independently decoded IR on the entire argument domain. Two implementations permitted by `any` are not interchangeable after selection. Discharge only the actual queries recorded for the successful result. The solver and each translation remain assumptions; passing `check` does not prove uniqueness or IR equivalence.
 
+## Reproduction boundary
+
+The only entry is a Go API inside this module. Parse with `parser.ParseSynth`,
+type the resulting document with `synth.CheckInput`, then pass that non-executable
+request to `scalarsynth.Synthesize`. `Result.Checks` contains solver queries
+with a claim kind and subject, not replay instructions or an assertion of
+authorship. `Result.Source` contains the ordinary program and proof scripts.
+The on-disk bundle and read-only verification commands are not enabled here.
+
+The first implementation admits one to three `Int` inputs and an `Int` or
+`Bool` result. Function and argument names follow Expression IR v2's portable
+`[a-z][a-zA-Z0-9]*` spelling. A pointwise law may repeat one tuple of
+arguments in any consistent binder order. The additional relational form
+is an unguarded swap equation for two `Int` arguments and an `Int` result.
+Two different calls are never equated merely because they share a name.
+
+The learner tries input values, zero, pairwise sums, negations and signed
+extrema (or both Boolean constants), with signed comparisons as branch tests.
+The depth bound is 0–3. The row mask holds 64 examples; a swapped pair uses
+two slots. Search is also limited to 1,048,576 tree visits across refinements.
+A full-sort contradiction at an input differs from an empty set of grammar
+leaves at that input. Only the former justifies `CONFLICT`.
+
+To exercise the scalar gates, put Z3 4.13.4 on `PATH` and run
+`go test -count=1 -v ./internal/scalarsynth`. Solver-dependent tests skip
+if Z3 is absent; a run with skips is not evidence of scalar acceptance.
+Keep `go test ./internal/synth` and the finite and native CLI checks runnable
+without installing Z3.
+
 ## Acceptance
 
 Use reordered maxima and minima, a non-unique symmetric choice, guarded Boolean and arithmetic functions, and mixed law/spec inputs. Re-read a derived spec as the only input. Remove a statement, change a guard, replace a proof, swap IR arms and substitute another legal projection; reject each change. Exercise conflicting requirements beside an unconstrained row, `abs` at the minimum Int, a depth limit, unsupported operations and missing Z3. Run finite and native synthesis without Z3. A missing solver or exhaustion must not be reported as a proof, an inconsistency or a concrete counterexample.

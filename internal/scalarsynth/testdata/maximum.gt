@@ -1,0 +1,7 @@
+package extrema
+
+synth func maximum(a Int, b Int) Int
+
+law commutative(a Int, b Int) { maximum(a, b) == maximum(b, a) }
+law upperBound(a Int, b Int) { maximum(a, b) >= a }
+law selective(a Int, b Int) { (maximum(a, b) == a) || (maximum(a, b) == b) }
