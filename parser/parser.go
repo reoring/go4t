@@ -15,7 +15,9 @@
 //	Ctor     := Ident [ '(' [ Type { ',' Type } ] ')' | '{' NamedType { ',' NamedType } [ ',' ] '}' ]
 //	NamedType := Ident ':' Type // records need at least one field; no positional/named mixing
 //	Func     := 'func' Ident [ TParams ] '(' Params ')' Type Block
-//	Synth    := 'synth' 'func' Ident [ TParams ] '(' Params ')' Type  // ParseSynth only
+//	Synth    := 'synth' ['any'] 'func' Ident [ TParams ] '(' Params ')' Type  // ParseSynth only
+//	Spec     := 'spec' Ident '(' Params ')' Type '{' Clause {Separator Clause} '}'
+//	Clause   := [Expr '=>'] Expr
 //	Rules    := 'rules' Ident '(' Param ')' RuleBlock                // ParseSynth only
 //	Invariant := 'invariant' LawTail                                 // ParseSynth only
 //	RuleBlock := '{' Rule { ';' Rule } [ ';' ] '}'
@@ -89,35 +91,44 @@ type Parser struct {
 	i         int
 	source    string // retained for capture-free placeholder names, including interpolation source
 	whenGuard bool   // a following "{ name:" opens a rule block, not a record update
+	synthesis bool   // a synthesis declaration was encountered at top level
 }
 
 func Parse(src string) (*ast.File, error) {
-	return parseFile(src, false)
+	f, _, err := parseFile(src, false)
+	return f, err
 }
 
 // InvariantDecl marks an independent synthesis obligation. The embedded
 // statement is the ordinary law to check, with its original source span.
 type InvariantDecl struct{ *ast.LawDecl }
 
-// ParseSynth additionally accepts top-level synth func signatures, RulesDecl
-// and InvariantDecl. The unresolved file is input to synthesis, not to ordinary
-// type checking or code generation. Source and Comments include the entire input.
+// ParseSynth also accepts synthesis declarations. Unresolved input is not a
+// program. Source and Comments include the entire input.
 func ParseSynth(src string) (*ast.File, error) {
+	f, _, err := ParseDocument(src)
+	return f, err
+}
+
+// ParseDocument parses once and reports whether an editor should handle the
+// document in isolation. A syntax error does not trigger another parse mode.
+func ParseDocument(src string) (*ast.File, bool, error) {
 	return parseFile(src, true)
 }
 
-func parseFile(src string, allowSynth bool) (f *ast.File, err error) {
+func parseFile(src string, allowSynth bool) (f *ast.File, synthesis bool, err error) {
 	l := lexer.New(src)
 	toks, err := l.All()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	p := &Parser{toks: toks, source: src}
+	defer func() { synthesis = p.synthesis }()
 	defer recoverParseError(&err)
 	f = p.file(allowSynth)
 	f.Source = src
 	f.Comments = l.Comments
-	return f, nil
+	return f, p.synthesis, nil
 }
 
 // ParseExpr parses exactly one expression, starting at the one-based position
@@ -245,9 +256,18 @@ func (p *Parser) acceptP(text string) bool {
 
 func (p *Parser) file(allowSynth bool) *ast.File {
 	p.skipSemis()
-	pos := p.expectK("package").Pos
-	f := &ast.File{Package: p.ident(), PackagePos: pos, PackageEnd: p.end()}
-	p.skipSemis()
+	f := &ast.File{}
+	if p.is(lexer.Ident, "spec") {
+		if !allowSynth {
+			p.fail(p.pos(), "unresolved spec; run go4t synth first")
+		}
+		f.Package = "specification"
+	} else {
+		f.PackagePos = p.expectK("package").Pos
+		f.Package = p.ident()
+		f.PackageEnd = p.end()
+		p.skipSemis()
+	}
 	for p.isK("import") {
 		i := ast.Import{Pos: p.next().Pos}
 		if p.tok().Kind == lexer.Ident {
@@ -264,6 +284,7 @@ func (p *Parser) file(allowSynth bool) *ast.File {
 	seenRules := false
 	for p.tok().Kind != lexer.EOF {
 		if allowSynth && p.is(lexer.Ident, "rules") {
+			p.synthesis = true
 			if seenRules {
 				p.fail(p.pos(), "expected at most one rules group")
 			}
@@ -303,20 +324,39 @@ func (p *Parser) file(allowSynth bool) *ast.File {
 func (p *Parser) decl(allowSynth bool) (decl ast.Decl) {
 	defer func() { p.finish(decl) }()
 	t := p.tok()
-	if allowSynth && p.is(lexer.Ident, "invariant") {
-		return &InvariantDecl{p.lawDecl()}
-	}
-	if p.is(lexer.Ident, "synth") && p.toks[p.i+1].Kind == lexer.Keyword && p.toks[p.i+1].Text == "func" {
-		if !allowSynth {
-			p.fail(t.Pos, "unresolved synth func; run go4t synth first")
+	if t.Kind == lexer.Ident {
+		switch t.Text {
+		case "spec":
+			if !allowSynth {
+				p.fail(t.Pos, "unresolved spec; run go4t synth first")
+			}
+			p.synthesis = true
+			return p.specDecl()
+		case "invariant":
+			if allowSynth {
+				p.synthesis = true
+				return &InvariantDecl{p.lawDecl()}
+			}
+		case "synth":
+			p.synthesis = true
+			p.next()
+			choose := p.is(lexer.Ident, "any")
+			if choose {
+				p.next()
+			}
+			if !allowSynth {
+				p.fail(t.Pos, "unresolved synth func; run go4t synth first")
+			}
+			d := p.funcSignature()
+			d.Pos = t.Pos
+			if p.isP("{") {
+				p.fail(p.pos(), "synth func must not have a body")
+			}
+			if choose {
+				return &AnyDecl{d}
+			}
+			return d
 		}
-		p.next()
-		d := p.funcSignature()
-		d.Pos = t.Pos
-		if p.isP("{") {
-			p.fail(p.pos(), "synth func must not have a body")
-		}
-		return d
 	}
 	if t.Kind != lexer.Keyword {
 		p.fail(t.Pos, "expected declaration, found %s", t)
