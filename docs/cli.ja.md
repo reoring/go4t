@@ -435,6 +435,10 @@ go4t explore controller/finalizer/model --progress Cleanup --using-abstraction "
 成功していなくても `Live` に入れば承認済みと判定されます。前件が成立することを確認しても
 「公開より前に承認が成功した」とは言えません。
 
+`explore --history` はモデルに書かれた `step` を検査します。遷移を補うコマンドでは
+ありません。生成した `step` の全行を `check` で証明しても、それだけでは `initial`
+からどの履歴が生じるかを検査したことにはなりません。
+
 ```sh
 model=examples/guided/publication
 go4t explore "$model" --reach Publication --analyze-vacuity --sensitivity

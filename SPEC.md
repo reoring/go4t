@@ -2058,7 +2058,11 @@ go4t lsp
   merging different histories. `//go4t:fact FN COST` measures Boolean
   distinctions on `(History, State)`. A separating set is relative to the
   checked pairs and supplied prices, never permission to remove observations.
-  [History example](docs/cli.md#check-history).
+  [History example](docs/cli.md#check-history). The command checks a supplied
+  transition function. [Internal history synthesis](docs/adr/0068-history-machine-synthesis.md)
+  instead selects a complete table before generating ordinary row laws. Proofs
+  of those laws alone establish neither the initial state nor history safety
+  or goal reachability. No new proof rule or CLI input form is introduced.
 - `shrink` replays an ordinary safety counterexample against the selected
   model. `--progress NAME` instead requires a progress report for the same
   subject, including original `--fairness`, `--states`, `--depth`, `--edges`

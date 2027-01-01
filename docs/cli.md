@@ -605,6 +605,10 @@ event never happened. The [broken publication model](../examples/guided/publicat
 defines `approved` as *not Waiting*. A direct jump to `Live` therefore
 passes `published ⇒ approved`, without an earlier successful `Approve`.
 
+`explore --history` checks the model's existing `step`. It does not fill in
+missing transitions. Even if `check` proves every row of a generated `step`,
+those equalities alone say nothing about which histories start at `initial`.
+
 ```sh
 model=examples/guided/publication
 go4t explore "$model" --reach Publication --analyze-vacuity --sensitivity
