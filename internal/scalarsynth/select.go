@@ -23,7 +23,7 @@ func selectBody(c contract, chooseAny bool, depth int, checks *[]Obligation) (*e
 		return "(not " + c.holds(v) + ")"
 	}
 	g := language(c)
-	budget := fitBudget{ctx: c.ctx, remaining: maxTreeVisits}
+	budget := fitBudget{ctx: c.ctx, remaining: MaxTreeVisits}
 	var rows []choiceRow
 	for {
 		e, err := g.fitChoices(rows, c.swap, depth, &budget)
@@ -45,8 +45,8 @@ func selectBody(c contract, chooseAny bool, depth int, checks *[]Obligation) (*e
 			}
 			return e, nil
 		case smt.SAT:
-			if len(rows) == maxRows {
-				return nil, failure("selection", "BOUNDED", "%s: depth=%d, reached %d counterexample inputs", c.name, depth, maxRows)
+			if len(rows) == MaxRows {
+				return nil, failure("selection", "BOUNDED", "%s: depth=%d, reached %d counterexample inputs", c.name, depth, MaxRows)
 			}
 			args := inputValues(bad.Model)
 			values, err := orbit.leafValues(g, args)

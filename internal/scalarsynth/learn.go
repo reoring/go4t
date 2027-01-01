@@ -48,7 +48,7 @@ func language(c contract) grammar {
 
 // Count every subtree visit, including the root of every assignment of
 // paired outputs. Share the bound across all counterexample refinements.
-const maxTreeVisits = 1 << 20
+const MaxTreeVisits = 1 << 20
 
 type fitBudget struct {
 	ctx       context.Context
@@ -69,7 +69,7 @@ func (g grammar) tree(n, depth int, fits, cuts []uint64, budget *fitBudget) (*ex
 			return nil, failure("selection", "UNKNOWN", "search: %w", err)
 		}
 		if budget.remaining == 0 {
-			return nil, failure("selection", "BOUNDED", "reached %d decision tree visits", maxTreeVisits)
+			return nil, failure("selection", "BOUNDED", "reached %d decision tree visits", MaxTreeVisits)
 		}
 		budget.remaining--
 		k := key{set, left}

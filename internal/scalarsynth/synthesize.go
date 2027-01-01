@@ -10,8 +10,8 @@ import (
 // Synthesize accepts the output of synth.CheckInput. It returns no partial
 // program, even if a previously successful gate has produced usable bytes.
 func Synthesize(ctx context.Context, input *synth.Input, depth int) (*Result, error) {
-	if depth < 0 || depth > maxDepth {
-		return nil, failure("input", "INVALID", "expected depth in 0..%d", maxDepth)
+	if depth < 0 || depth > MaxDepth {
+		return nil, failure("input", "INVALID", "expected depth in 0..%d", MaxDepth)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, failure("input", "UNKNOWN", "%w", err)

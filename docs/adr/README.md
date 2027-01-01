@@ -69,6 +69,7 @@ ADRs written in Japanese carry an English summary.
 | [0061](0061-guided-verification.md) | Guide trials, collect confirmed findings and distinguish hidden histories | Implemented |
 | [0065](0065-synthesis-frontend.md) | Parse, type and edit non-executable synthesis inputs without searching for a body | Proposed |
 | [0066](0066-checked-scalar-synthesis.md) | Synthesize a single checked scalar behavior from typed requirements in memory | Proposed |
+| [0067](0067-scalar-bundle-recheck.md) | Publish a versioned scalar bundle and recheck the saved implementation without search | Integration |
 
 The [standard-library law reach report](../laws-std-reach.md) is a generated
 snapshot maintained by `laws/taint_reach_test.go`, not a decision record.

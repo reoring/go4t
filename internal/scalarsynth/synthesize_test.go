@@ -46,7 +46,7 @@ func requireSolver(t *testing.T) {
 
 func accepted(t *testing.T, in *synth.Input) *Result {
 	t.Helper()
-	out, err := Synthesize(context.Background(), in, maxDepth)
+	out, err := Synthesize(context.Background(), in, MaxDepth)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,6 +226,6 @@ law other(x Int) { f(x) == g(x) }`,
 synth func f(x Int, y Int) Int
 law coupled(a Int, b Int) { (f(a,b) == a) || (f(b,a) == b) }`,
 	} {
-		rejectScalar(t, source, maxDepth, "UNSUPPORTED")
+		rejectScalar(t, source, MaxDepth, "UNSUPPORTED")
 	}
 }

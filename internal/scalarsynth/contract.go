@@ -15,11 +15,12 @@ import (
 )
 
 const (
-	bv        = "(_ BitVec 64)"
-	maxDepth  = 3
-	maxRows   = 64
-	diagonal  = "(=> (= x0 x1) (= x2 x3))"
-	symmetric = "(= x2 x3)"
+	bv           = "(_ BitVec 64)"
+	MaxDepth     = 3
+	MaxRows      = 64
+	QueryTimeout = 5 * time.Second
+	diagonal     = "(=> (= x0 x1) (= x2 x3))"
+	symmetric    = "(= x2 x3)"
 )
 
 type expr = symbolic.Expr
@@ -102,7 +103,7 @@ func (c contract) formula(outputs int, condition string) verify.Formula {
 }
 
 func (c contract) solve(f verify.Formula) smt.Result {
-	ctx, cancel := context.WithTimeout(c.ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(c.ctx, QueryTimeout)
 	defer cancel()
 	return smt.Solve(ctx, f)
 }
