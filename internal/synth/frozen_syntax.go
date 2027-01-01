@@ -186,7 +186,7 @@ func sameBlock(w, g *ast.Block) bool {
 			return ok && sameTerm(w.X, g.X)
 		case *ast.FuncDecl:
 			g, ok := got.(*ast.FuncDecl)
-			return ok && sameStatement(w, g)
+			return ok && SameStatement(w, g)
 		}
 		return false
 	}) && sameTerm(w.Result, g.Result)
@@ -205,7 +205,7 @@ func sameDoStatement(want, got ast.DoStmt) bool {
 		return ok && sameTerm(w.X, g.X)
 	case *ast.FuncDecl:
 		g, ok := got.(*ast.FuncDecl)
-		return ok && sameStatement(w, g)
+		return ok && SameStatement(w, g)
 	}
 	return false
 }

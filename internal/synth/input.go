@@ -17,13 +17,15 @@ type Input struct {
 	Target     *ast.FuncDecl
 	ChooseAny  bool
 	Conditions []Condition
+	Proofs     []*ast.ProofDecl // Authored syntax, before module qualification.
 }
 
 // Condition associates a checked proposition with its role and source. A
 // clause binds result locally; it never grants an implementation permission
 // to assume a corresponding equation about a call.
 type Condition struct {
-	Law         *ast.LawDecl
+	Law         *ast.LawDecl // Typed proposition with resolved references.
+	Original    *ast.LawDecl // Unqualified proposition (including expanded clauses).
 	Clause      *parser.SpecClause
 	Independent bool
 }
@@ -40,7 +42,6 @@ func CheckInput(file *ast.File) (*Input, error) {
 	var spec *parser.SpecDecl
 	laws := make(map[string]*ast.LawDecl)
 	independent := make(map[string]bool)
-	var proofs []*ast.ProofDecl
 	for i, decl := range view.Decls {
 		switch d := decl.(type) {
 		case *parser.SpecDecl:
@@ -56,7 +57,7 @@ func CheckInput(file *ast.File) (*Input, error) {
 			independent[d.Name] = true
 			view.Decls[i] = d.LawDecl
 		case *ast.ProofDecl:
-			proofs = append(proofs, d)
+			in.Proofs = append(in.Proofs, d)
 		case *ast.TypeDecl, *ast.LawDecl, *ast.FuncDecl:
 		default:
 			return nil, analysisError(d, "unsupported synthesis declaration")
@@ -92,7 +93,7 @@ func CheckInput(file *ast.File) (*Input, error) {
 	if spec == nil && len(laws) == len(independent) {
 		return nil, analysisError(in.Target, "synthesis requires a defining law or spec; invariants cannot define %s", in.Target.Name)
 	}
-	for _, proof := range proofs {
+	for _, proof := range in.Proofs {
 		if err := resolveProof(proof, laws[proof.Name]); err != nil {
 			return nil, err
 		}
@@ -139,7 +140,7 @@ func CheckInput(file *ast.File) (*Input, error) {
 	for i, original := range view.Decls {
 		if law, ok := original.(*ast.LawDecl); ok {
 			typed := in.Entry().Decls[i].(*ast.LawDecl)
-			in.Conditions = append(in.Conditions, Condition{Law: typed, Clause: clauses[law.Pos], Independent: independent[law.Name]})
+			in.Conditions = append(in.Conditions, Condition{Law: typed, Original: law, Clause: clauses[law.Pos], Independent: independent[law.Name]})
 		}
 	}
 	return in, nil

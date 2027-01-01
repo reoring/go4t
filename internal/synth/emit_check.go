@@ -83,7 +83,7 @@ func checkStatements(original, file *ast.File) error {
 				continue
 			}
 		}
-		if i == len(original.Decls) || !sameStatement(original.Decls[i], decl) {
+		if i == len(original.Decls) || !SameStatement(original.Decls[i], decl) {
 			return fmt.Errorf("%s: changed or unexpected declaration", decl.GetPos())
 		}
 		i++
@@ -94,10 +94,10 @@ func checkStatements(original, file *ast.File) error {
 	return nil
 }
 
-// Compare the fragment's syntax directly, not through the same formatter that
+// SameStatement compares syntax directly, not through the same formatter that
 // produced the candidate. Only the unresolved target acquires a body; once
 // frozen, its entire block must survive reassembly.
-func sameStatement(want, got ast.Decl) bool {
+func SameStatement(want, got ast.Decl) bool {
 	switch w := want.(type) {
 	case *ast.TypeDecl:
 		g, ok := got.(*ast.TypeDecl)

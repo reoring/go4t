@@ -1,0 +1,21 @@
+# ADR 0066: Check a synthesized scalar function in memory
+
+Status: Proposed for integration, Phase 5.2. Builds on [typed requirements](0065-synthesis-frontend.md) and [independent obligations](0044-independent-obligations.md). No new CLI success path, disk format for bundles, release decision or trusted proof rule.
+
+## Context and decision
+
+The research experiment at `020d6d7400797395c11a840f786008f91aae0888` exhibited a checked path from three laws to maximum and a counterexample to choosing freely on each input of a symmetric function. It also provided its own input parser, guessed signatures, installed a temporary body, and mixed exploration with publication. Do not ship the research command. Keep the ordinary finite API, typed source, checker and [verification boundaries](0036-verification-boundaries.md); integrate only the bounded scalar path.
+
+`internal/scalarsynth.Synthesize(ctx, input, depth)` takes a checked `*synth.Input` and returns either a complete `*Result` or nil and a scoped failure. The result contains ordinary checked go4t source, serialized Expression IR v2, an equivalent standalone definition when available and the actual discharged obligations. No implicit selection of engines. Saving and independently rechecking a bundle belong to Phase 5.3.
+
+## Contracts
+
+- The driver projects one monomorphic signature and the resolved original conditions to a definition, separate invariants and authored proofs. Bind by position and target identity. Each `spec` clause still has one local result, expanded to the same call only for ordinary proof and inference. No solver on the editor path. Only total signed, wrapping 64-bit arithmetic and Boolean operations are admitted. No import, helper, partial operation, nested call or sampled proof may disappear during lowering.
+- `selectBody` sees only the definition and selection policy. Search shallow decision trees (depth 0–3, at most 64 input rows); each counterexample restricts the legal outputs, not an arbitrary satisfying model. Treat swapped inputs together. A certified total implementation establishes existence before a second possible behavior can establish ambiguity. Give a concrete distinguishing input or a reason for an inconclusive search. Bound search independently of the solver timeout.
+- `deriveSpec` may return a standalone specification only after parsing and checking the emitted bytes and proving both directions against the definition, including the diagonal and the two orders of a swapped input. Keep the original relational laws when no equivalent pointwise spec exists. Inferred facts are not extra assumptions.
+- `certify` freezes the body and checks the original statements before checking independent requirements on it. Reuse structural statement comparison and the native law checker. Never ask the learner for a replacement after an invariant fails. A violated independent requirement needs a replayed concrete witness, not just a satisfiable solver query.
+- The driver checks the reparsed emitted body against independently decoded IR on the entire argument domain. Two implementations permitted by `any` are not interchangeable after selection. Discharge only the actual queries recorded for the successful result. The solver and each translation remain assumptions; passing `check` does not prove uniqueness or IR equivalence.
+
+## Acceptance
+
+Use reordered maxima and minima, a non-unique symmetric choice, guarded Boolean and arithmetic functions, and mixed law/spec inputs. Re-read a derived spec as the only input. Remove a statement, change a guard, replace a proof, swap IR arms and substitute another legal projection; reject each change. Exercise conflicting requirements beside an unconstrained row, `abs` at the minimum Int, a depth limit, unsupported operations and missing Z3. Run finite and native synthesis without Z3. A missing solver or exhaustion must not be reported as a proof, an inconsistency or a concrete counterexample.

@@ -39,7 +39,7 @@ func checkFrozen(frozen, final []byte, obligations map[string]bool) error {
 				continue
 			}
 		}
-		if i == len(base.Decls) || !sameStatement(base.Decls[i], decl) {
+		if i == len(base.Decls) || !SameStatement(base.Decls[i], decl) {
 			return fmt.Errorf("%s: UNKNOWN: changed or unexpected frozen declaration", decl.GetPos())
 		}
 		i++
