@@ -189,10 +189,11 @@ func checkRewrites(proof *ast.ProofDecl, independent map[string]string) error {
 func scalarProof(c contract, e *expr, f fact, names map[string]bool) (*ast.LawDecl, ast.Tactic) {
 	law := f.law
 	// A projection may normalize to a bare binder, which cannot be a rewrite
-	// pattern. Let auto split a guarded choice of projections directly.
+	// pattern. Either arm can project a binder, even when the other
+	// returns a constant. Let auto check these guarded choices directly.
 	_, projection := law.RHS.(*ast.Ident)
 	_, binder := law.LHS.(*ast.Ident)
-	if binder || e.Op == "field" || law.Requires != nil && projection && e.Op == "ite" && e.B.Op == "field" && e.C.Op == "field" {
+	if binder || e.Op == "field" || law.Requires != nil && projection && e.Op == "ite" && (e.B.Op == "field" || e.C.Op == "field") {
 		return nil, &ast.TAuto{}
 	}
 	lemma := *law

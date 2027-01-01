@@ -139,6 +139,20 @@ func TestScalarExtrema(t *testing.T) {
 	}
 }
 
+func TestScalarGuardedProjectionAndConstant(t *testing.T) {
+	requireSolver(t)
+	for _, source := range []string{
+		`spec positive(x Int) Int { 0 < x => result == x; x <= 0 => result == 0 }`,
+		`spec negative(x Int) Int { x < 0 => result == x; 0 <= x => result == 0 }`,
+	} {
+		in := checkedInput(t, source)
+		out := accepted(t, in)
+		if len(out.Spec) == 0 {
+			t.Fatalf("missing pointwise spec for %s", source)
+		}
+	}
+}
+
 func TestScalarGuardedResults(t *testing.T) {
 	requireSolver(t)
 	for _, name := range []string{"between", "clamp", "saturatingAdd"} {
