@@ -30,7 +30,9 @@ type machineConfigMap struct {
 }
 
 var (
-	machineKind   = regexp.MustCompile(`^[A-Z][A-Za-z0-9]{0,62}$`)
+	// Kubernetes defaults listKind to kind + "List". Both must fit one
+	// 63-byte DNS label after case folding.
+	machineKind   = regexp.MustCompile(`^[A-Z][A-Za-z0-9]{0,58}$`)
 	machinePlural = regexp.MustCompile(`^[a-z][a-z0-9]{0,62}$`)
 )
 
@@ -39,8 +41,11 @@ func parseMachineBinding(data []byte) (machineBinding, error) {
 	if err := contract.DecodeStrict(data, &b); err != nil {
 		return b, err
 	}
-	if !machineKind.MatchString(b.Kind) || !machinePlural.MatchString(b.Plural) {
-		return b, fmt.Errorf("invalid machine kind or plural")
+	if !machineKind.MatchString(b.Kind) {
+		return b, fmt.Errorf("invalid machine kind: expected 1–59 alphanumeric characters starting with an uppercase letter")
+	}
+	if !machinePlural.MatchString(b.Plural) {
+		return b, fmt.Errorf("invalid machine plural")
 	}
 	if len(b.Events) == 0 {
 		return b, fmt.Errorf("expected a nonempty events mapping")

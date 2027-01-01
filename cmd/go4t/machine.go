@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/reoring/go4t/internal/recipe"
+	"github.com/reoring/go4t/modules"
 )
 
 const machineUsage = "go4t controller FILE.gt --machine-binding BINDING.json -o NEW_DIR"
@@ -28,17 +30,39 @@ func generateMachine(input, binding, dir string) error {
 	if err != nil {
 		return err
 	}
-	root, err := machineModule(cwd)
+	cwd, err = filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return err
+	}
+	root, err := moduleRoot(cwd)
 	if err != nil {
 		return err
 	}
 	stage := func(staging string) error {
-		dest, err := machineModule(staging)
+		parent, err := filepath.Abs(filepath.Dir(staging))
+		if err != nil {
+			return err
+		}
+		parent, err = filepath.EvalSymlinks(parent)
+		if err != nil {
+			return err
+		}
+		dest, err := moduleRoot(parent)
 		if err != nil {
 			return err
 		}
 		if dest != root {
 			return fmt.Errorf("controller: expected output in the invoking Go module %s", root)
+		}
+		// The probe compiles under the temporary basename, not the
+		// destination. Check the path that consumers will actually import.
+		rel, err := filepath.Rel(root, filepath.Join(parent, filepath.Base(filepath.Clean(dir)), "operator"))
+		if err != nil {
+			return err
+		}
+		path := filepath.ToSlash(rel)
+		if !modules.ValidModulePath(path) || strings.Contains(path, "...") || strings.Contains("/"+path, "/vendor/") || strings.Contains(path, "./") {
+			return fmt.Errorf("controller: invalid Go import path %q", path)
 		}
 		return recipe.GenerateMachine(context.Background(), source, mapping, staging)
 	}
@@ -62,16 +86,4 @@ func generateMachine(input, binding, dir string) error {
 	}
 	fmt.Fprintf(os.Stderr, "SYNTHESIZED history operator in %s\n", dir)
 	return nil
-}
-
-func machineModule(dir string) (string, error) {
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return "", err
-	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return "", err
-	}
-	return moduleRoot(resolved)
 }

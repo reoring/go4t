@@ -23,9 +23,13 @@ func TestHistoryBindingRejectsAmbiguousAuthority(t *testing.T) {
 	if err := validate(deliveryBinding); err != nil {
 		t.Fatal(err)
 	}
+	if err := validate(strings.Replace(deliveryBinding, "ConfigDelivery", strings.Repeat("A", 59), 1)); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct{ from, to string }{
 		{`"kind"`, `"Kind"`}, {`"kind"`, `"kind":"Other","kind"`},
 		{`ConfigDelivery`, `Bad-Name`}, {`configdeliveries`, `Resources`},
+		{`ConfigDelivery`, strings.Repeat("A", 60)},
 		{`"Refresh":"R"`, `"Refresh":"T"`}, {`"R"`, `"XY"`}, {`"T"`, `"t"`},
 		{`"T"`, `null`}, {`"T"`, `"\u0000"`}, {`"T"`, `"T","Toggle":"Z"`},
 		{`"Toggle"`, `"Unknown"`}, {`,"Refresh":"R"`, ``}, {`"T"`, `"T","Extra":"X"`},

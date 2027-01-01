@@ -30,6 +30,15 @@ func TestControllerMachineRefusesPartialOutput(t *testing.T) {
 	binding := toolsWrite(t, filepath.Join(dir, "binding.json"), `{"kind":"Notice","plural":"notices","events":{"Approve":"X","Publish":"Y"}}`)
 	mixed := toolsWrite(t, filepath.Join(dir, "mixed.gt"), "package p\n//go4t:owned-config-map example.org/api.Message Spec.Enabled Spec.Value text\n")
 	bad := toolsWrite(t, filepath.Join(dir, "wrong.json"), `{"kind":"Notice","plural":"notices","events":{"Toggle":"T","Refresh":"R"}}`)
+	for _, path := range []string{"bad name", "end.", "bad@v1", "vendor/app"} {
+		out, diag, status := toolsCommand(t, dir, "", "controller", model, "--machine-binding", binding, "-o", path)
+		if status == 0 || out != "" || !strings.Contains(diag, "invalid Go import path") {
+			t.Fatalf("%q: status %d, %s %s", path, status, out, diag)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, path)); !os.IsNotExist(err) {
+			t.Fatalf("published %q: %v", path, err)
+		}
+	}
 	out := filepath.Join(dir, "new")
 	if err := os.Mkdir(out, 0700); err != nil {
 		t.Fatal(err)

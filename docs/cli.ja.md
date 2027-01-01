@@ -240,6 +240,9 @@ go run github.com/reoring/go4t/cmd/go4t check out/settings/source
 [履歴検査](adr/0068-history-machine-synthesis.md)で完全な遷移表が一つに決まる場合だけ生成します。
 [対応表](../controller/example/policies/configmap/binding.json)は `kind`、`plural`、
 全イベントに重複のない英大文字 1 文字を割り当てる `events` を指定します。
+`kind` は英大文字で始まる英数字 1〜59 文字です。API が末尾に `List` を付けるためです。
+`plural` は英小文字で始まる英小文字と数字 1〜63 文字です。出力にはモジュール内で
+Go から import できるパスを使い、空白や `vendor` ディレクトリを含めないでください。
 
 出力先の `operator` を import し、`(&operator.Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr)`
 で登録します。`operator.Object()` は名前空間付きの `machines.go4t.dev/v1` オブジェクトを作ります。

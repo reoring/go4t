@@ -1290,6 +1290,10 @@ not `step` or controller directives. See the [history profile](adr/0068-history-
 for the prior-bit semantics and bounds. Only a unique complete table is usable.
 The [binding](../controller/example/policies/configmap/binding.json) names
 `kind`, `plural` and exactly one distinct uppercase ASCII letter per event.
+Use 1–59 alphanumeric characters starting with an uppercase letter for `kind`
+(the API adds `List`), and 1–63 lowercase letters or digits starting with a
+letter for `plural`. Choose a module-relative Go import path without spaces
+or `vendor` components for the output.
 For example, `{"kind":"Notice","plural":"notices","events":{"Approve":"X","Publish":"Y"}}`
 uses the publication model with different wire codes.
 
