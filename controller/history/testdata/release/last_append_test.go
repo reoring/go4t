@@ -29,7 +29,8 @@ func appendBit(s model.CoreState, e model.Event) permissions {
 func lastTransition(replace, table permissions) transition {
 	c := model.Contract{Guard: model.GuardSameGrant}
 	return func(s model.State, e model.Event) model.State {
-		admit := !slices.Contains(appends[:], e) || table&appendBit(s.Phase, e) != 0
+		last := s.Used.High == model.DigitD7 && s.Used.Low == model.DigitD7
+		admit := !last || !slices.Contains(appends[:], e) || table&appendBit(s.Phase, e) != 0
 		return model.ApplyWithAdmission(s, e, c, replace.allows(s.Phase), admit)
 	}
 }

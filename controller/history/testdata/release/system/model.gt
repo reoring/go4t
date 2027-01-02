@@ -93,7 +93,7 @@ func initial() State {
 }
 
 func _append(s State, e core.Event, admitted Bool) State {
-  if s.used.full || _last(s.used) && !admitted {
+  if s.used.full || !admitted {
     s
   } else {
     let phase = core.step(s.phase, e)
@@ -174,18 +174,18 @@ func step(before State, e Event) State {
   advance(before, e, contract())
 }
 
-func _admitted(s core.State, e Event) Bool {
+func _admitted(s core.State, e Event, used Count) Bool {
   match e {
-    Approve => allowLastAppend(s, core.Approve)
-    Publish => allowLastAppend(s, core.Publish)
-    Revoke => allowLastAppend(s, core.Revoke)
-    Withdraw => allowLastAppend(s, core.Withdraw)
+    Approve => admit(s, core.Approve, used)
+    Publish => admit(s, core.Publish, used)
+    Revoke => admit(s, core.Revoke, used)
+    Withdraw => admit(s, core.Withdraw, used)
     _ => true
   }
 }
 
 func applyEvent(before State, e Event, c Contract, allow Bool) State {
-  let admitted = !c.reserve || !_last(before.used) || _admitted(before.phase, e)
+  let admitted = !c.reserve || _admitted(before.phase, e, before.used)
   applyWithAdmission(before, e, c, allow, admitted)
 }
 

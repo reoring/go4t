@@ -1,0 +1,9 @@
+package system
+
+import "core"
+
+// Earlier experiments only restrict the last slot. The capacity experiment
+// replaces this adapter, not the state machine or the history counter.
+func admit(s core.State, e core.Event, used Count) Bool {
+  !_last(used) || allowLastAppend(s, e)
+}
