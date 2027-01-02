@@ -1,0 +1,236 @@
+package system
+
+import "core"
+
+//go4t:reach Release
+//go4t:unreachable wrongArtifact
+//go4t:unreachable stranded
+//go4t:unreachable staleCommit
+//go4t:reachable published
+//go4t:reachable republished
+
+// The driver supplies one fixed contract per graph. Only Blind is the
+// current ConfigMap API. The other checks happen atomically at the sink.
+type Guard = Blind | LiveOnly | SameGrant deriving Eq
+
+type Contract = {immutable: Bool, reserve: Bool, guard: Guard}
+
+type Artifact = Absent | X | Y deriving Eq
+
+// Two octal digits plus the terminal value, so --reach checks the real
+// 64-event limit without an unbounded integer or a growing history string.
+type Digit = D0 | D1 | D2 | D3 | D4 | D5 | D6 | D7 deriving Eq
+
+type Count = {high: Digit, low: Digit, full: Bool} deriving Eq
+
+func _increment(d Digit) Digit {
+  match d {
+    D0 => D1
+    D1 => D2
+    D2 => D3
+    D3 => D4
+    D4 => D5
+    D5 => D6
+    D6 => D7
+    D7 => D0
+  }
+}
+
+func _last(n Count) Bool {
+  n.high == D7 && n.low == D7
+}
+
+func _advance(n Count) Count {
+  if n.low == D7 {
+    Count(_increment(n.high), D0, _last(n))
+  } else {
+    n{low: _increment(n.low)}
+  }
+}
+
+type Stage = Idle | Observed | Sent deriving Eq
+
+// One outstanding request: equality with a non-reused approval ID needs
+// only one bit. A new grant supersedes the old ID, even for the same X.
+// The separate safety monitor records withdrawal, not token equality.
+type Request = {
+  stage: Stage,
+  payload: Artifact,
+  grant: Artifact,
+  superseded: Bool,
+  revoked: Bool
+}
+
+type Milestone = NewRelease | Delivered | Stopped | DeliveredAgain deriving Eq
+
+// One UID, initially empty history, one append at a time. The generated
+// phase and length suffice for future appends. The approval and revocation
+// witnesses are audit information, not additional input to the controller.
+type State = {
+  phase: core.State,
+  used: Count,
+  artifact: Artifact,
+  approval: Artifact,
+  request: Request,
+  child: Artifact,
+  milestone: Milestone,
+  wrong: Bool,
+  stale: Bool
+}
+
+type Event = Approve | Replace | Publish | Revoke | Observe | Send | Withdraw | Commit | Remove | Restart
+
+func _empty() Request {
+  Request(Idle, Absent, Absent, false, false)
+}
+
+func initial() State {
+  State(core.initial(), Count(D0, D0, false), X, Absent, _empty(), Absent, NewRelease, false, false)
+}
+
+func _admitted(s State, e core.Event) Bool {
+  !s.used.full && (!contract().reserve || !_last(s.used) || e == core.Withdraw)
+}
+
+func _append(s State, e core.Event) State {
+  if !_admitted(s, e) {
+    s
+  } else {
+    let phase = core.step(s.phase, e)
+    let next = s{phase: phase, used: _advance(s.used)}
+    if e == core.Withdraw {
+      let r = s.request
+      let mark = if s.milestone == Delivered {
+        Stopped
+      } else {
+        s.milestone
+      }
+      next{
+        approval: Absent,
+        request: r{revoked: r.stage != Idle},
+        milestone: mark
+      }
+    } else if e == core.Approve && s.phase == core.Waiting && phase == core.Approved {
+      let r = s.request
+      next{approval: s.artifact, request: r{superseded: r.stage != Idle}}
+    } else if e == core.Revoke && s.phase == core.Approved {
+      next{approval: Absent}
+    } else {
+      next
+    }
+  }
+}
+
+// Isolate the first-create race. An existing ConfigMap is not recalled;
+// only an external Remove makes another Create possible. No repair model.
+func _observe(s State) State {
+  if s.request.stage != Idle || s.child != Absent {
+    s
+  } else {
+    match core.decide(s.phase == core.Live, core.Missing) {
+      | core.Create => s{
+        request: Request(Observed, s.artifact, s.approval, false, false)
+      }
+      _ => s
+    }
+  }
+}
+
+func _accepts(s State) Bool {
+  match contract().guard {
+    Blind => true
+    LiveOnly => s.phase == core.Live
+    SameGrant => s.phase == core.Live && !s.request.superseded
+  }
+}
+
+func _commit(s State) State {
+  let r = s.request
+  if r.stage != Sent {
+    s
+  } else if !_accepts(s) {
+    s{request: _empty()}
+  } else {
+    let wrong = r.grant != r.payload
+    let mark = if wrong || r.revoked {
+      s.milestone
+    } else if s.milestone == Stopped || s.milestone == DeliveredAgain {
+      DeliveredAgain
+    } else {
+      Delivered
+    }
+    s{
+      request: _empty(),
+      child: r.payload,
+      wrong: wrong,
+      stale: r.revoked,
+      milestone: mark
+    }
+  }
+}
+
+func step(before State, e Event) State {
+  // A violation is a new commit, never the mere survival of an old child.
+  let s = before{wrong: false, stale: false}
+  let r = s.request
+  match e {
+    Approve => _append(s, core.Approve)
+    Publish => _append(s, core.Publish)
+    Revoke => _append(s, core.Revoke)
+    Withdraw => _append(s, core.Withdraw)
+    | Replace => if contract().immutable {
+      s
+    } else {
+      s{
+        artifact: if s.artifact == X {
+          Y
+        } else {
+          X
+        }
+      }
+    }
+    Observe => _observe(s)
+    | Send => if r.stage == Observed {
+      s{request: r{stage: Sent}}
+    } else {
+      s
+    }
+    Commit => _commit(s)
+    Remove => s{child: Absent}
+    | Restart => if r.stage == Observed {
+      s{request: _empty()}
+    } else {
+      s
+    }
+  }
+}
+
+func wrongArtifact(s State) Bool {
+  s.wrong
+}
+
+func stranded(s State) Bool {
+  s.phase == core.Live && (!_admitted(s, core.Withdraw) || core.step(s.phase, core.Withdraw) != core.Waiting)
+}
+
+func staleCommit(s State) Bool {
+  s.stale
+}
+
+func published(s State) Bool {
+  s.milestone == Delivered
+}
+
+func republished(s State) Bool {
+  s.milestone == DeliveredAgain
+}
+
+func safe(s State) Bool {
+  !wrongArtifact(s) && !stranded(s) && !staleCommit(s)
+}
+
+law restartKeepsSent(s State, r Request) {
+  step(s{request: r{stage: Sent}}, Restart).request == r{stage: Sent}
+} proof {
+  refl
+}
