@@ -13,6 +13,10 @@ against the original rules, and compile it to Go. You can also
 [check an existing Go function](#check-one-go-function) without adding a
 runtime dependency. Neither path needs an AI service.
 
+**New in v0.18.0:** [derive and recheck an integer function](docs/cli.md#publish-and-recheck-a-scalar-bundle)
+with Z3, or [resolve an incomplete history model](docs/cli.md#resolve-an-incomplete-history-model)
+and [compare two versions](docs/cli.md#compare-history-machines) without a solver.
+
 ## Start with the laws
 
 Suppose you ask a coding agent when a release may go out. It gives you
@@ -34,7 +38,7 @@ law unconfirmed(r Bool, v Bool) { canPublish(r, v, false) == false }
 law publishWhenReady() { canPublish(true, false, true) == true }
 ```
 
-From a checkout of `v0.17.0` with Go 1.22 or newer:
+From a checkout of `v0.18.0` with Go 1.22 or newer:
 
 ```sh
 go build -o ./go4t ./cmd/go4t
@@ -50,7 +54,7 @@ and rerun `synth`: `UNDERSPECIFIED` identifies `canPublish(true, false, true)`.
 Both answers are still legal. The compiler asks you to settle the policy
 instead of guessing.
 
-Synthesis accepts Booleans, enums without payloads and flat records of those
+Finite synthesis accepts Booleans, enums without payloads and flat records of those
 types. You still decide which facts matter and whether the laws express
 your intent. [Try a conflict and call the result from Go](docs/law-first.md).
 
@@ -84,7 +88,7 @@ and still produce the wrong replacement for your application.
 `go4t synth --against` compares the generated function with the original
 on the inputs you specify. It keeps private Go types, adds no go4t runtime
 dependency and leaves your source untouched. [Try the one-line mistake](docs/law-first.md#catch-a-wrong-law)
-or [see the v0.17.0 release notes](https://github.com/reoring/go4t/releases/tag/v0.17.0).
+or [see the v0.18.0 release notes](https://github.com/reoring/go4t/releases/tag/v0.18.0).
 
 [Verification contracts](docs/cli.md#verification-contracts) check what the
 Go inputs preserve, report external assumptions separately, and let you
@@ -351,7 +355,7 @@ See [Laws: scope and limits](docs/laws.md) for more examples and
 ## Use go4t in your own Go project
 
 ```sh
-go install github.com/reoring/go4t/cmd/go4t@v0.17.0
+go install github.com/reoring/go4t/cmd/go4t@v0.18.0
 ```
 
 Put the install directory on `PATH`. In your Go module, start with
@@ -482,7 +486,7 @@ The [evaluation](docs/evaluation.md) includes a comparison with randomized Go te
 | [Editor setup](editors/README.md) and [agent skill](skills/go4t-dev/SKILL.md) | VS Code, LSP and coding agent instructions. |
 | [Architecture decisions](docs/adr/README.md) and [design history](docs/history/DESIGN.md) | Why the language works the way it does. |
 
-**Version:** These examples target [v0.17.0](https://github.com/reoring/go4t/tree/v0.17.0).
+**Version:** These examples target [v0.18.0](https://github.com/reoring/go4t/tree/v0.18.0).
 Pin the compiler and examples to the same version. Syntax and Go interop can change before 1.0.
 See [known limitations](SPEC.md#9-known-limitations).
 

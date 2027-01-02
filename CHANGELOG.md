@@ -6,6 +6,25 @@ the grammar, standard library and Go ABI may change between minor versions.
 
 ## [Unreleased]
 
+## [0.18.0] - 2027-01-02
+
+### Added
+
+- Write scalar synthesis requests with laws, `spec` clauses and independent
+  invariants. Format and edit them without running a solver. With Z3,
+  `synth --bundle` generates a checked implementation and evidence;
+  `--check-bundle` checks the saved result against the original request
+  without searching again. [Scope and example](docs/cli.md#publish-and-recheck-a-scalar-bundle).
+- Synthesize finite history machines. `synth --interactive` asks about
+  unresolved transitions and `synth --incremental` reuses candidate checks
+  across revisions while rechecking each selected implementation.
+- `diff` reports a shortest distinguishing history and checks upgrade and
+  rollback compatibility, including event codes and saved Kubernetes objects
+  when bindings and snapshots are supplied.
+- `controller --machine-binding` generates a history operator and CRD in
+  a consuming Go module. The [release approval example](docs/cli.md#release-approval-example)
+  includes experimental contract synthesis tests, not a general contract CLI.
+
 ## [0.17.0] - 2026-12-31
 
 ### Added
@@ -404,7 +423,8 @@ First tagged release: the language, standard library, `go:` imports,
 `--emit-go`, equational laws, LSP server and self-hosted compiler as described
 in `SPEC.md` at that tag.
 
-[Unreleased]: https://github.com/reoring/go4t/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/reoring/go4t/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/reoring/go4t/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/reoring/go4t/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/reoring/go4t/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/reoring/go4t/compare/v0.14.0...v0.15.0
