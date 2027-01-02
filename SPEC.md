@@ -1044,6 +1044,24 @@ must reproduce the selected initial state and all rows and pass the normal
 publishes a fresh review directory. Never change the original input or
 silently prompt on other command paths.
 
+**Incremental history synthesis.**
+
+`go4t synth --incremental [--json] [-o NEW_DIR] FILE.gt...` consumes
+successive standalone revisions in argument order. A lone `-` reads one
+file path per line. Each input is a complete replacement, not a patch.
+Apply the ordinary bounds to every revision. Only a matching ordered
+domain and initial state permit reuse of candidate graph checks. Reuse
+requires agreement on all previously observed goal, edge validity and
+receipt values; apply transition requirements anew, including on unreachable
+rows. No persisted verdict is accepted as input. A selected machine must
+pass fresh row proofs, executable comparisons and history verification.
+
+An exhausted search with zero or several solutions reports `CONFLICT` or
+`UNDERSPECIFIED` and the session continues; the last revision must be
+`SYNTHESIZED` to succeed or publish. Errors, interruption and cutoffs abort.
+Only the last unique result at end of input may be written to a fresh `-o`
+directory. See [ADR 0072](docs/adr/0072-incremental-history-synthesis.md).
+
 The [finite record fragment](docs/adr/0040-finite-record-synthesis.md) admits
 one flat record argument with Bool or nullary-enum fields. Its guards can
 conjoin signed Bool field projections. The exported signature stays a record.
@@ -1832,6 +1850,7 @@ go4t verify --base REV [--head REV] [--func NAME] [--engine auto|finite|smt] [DI
 go4t extract GO_PACKAGE --func NAME [-o NEW_FILE.gt]
 go4t synth FILE.gt [--plan auto] [-o FILE.gt]
 go4t synth FILE.gt --interactive [--answer State,Event=Next]... [--json] [-o NEW_DIR]
+go4t synth --incremental [--json] [-o NEW_DIR] FILE.gt...
 go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go DIR [--limit N] [--timeout DURATION]
 go4t controller FILE.gt -o DIR
 go4t controller FILE.gt --machine-binding BINDING.json -o NEW_DIR

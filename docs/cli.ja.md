@@ -7,6 +7,7 @@
 | `go4t check [--full-types] [--trace-rewrites[=LAW]] FILE.gt\|DIR...` | 読み込み・型検査・法則と証明の検証。warning では失敗しない。foreign ABI はここでは検査しない。 |
 | `go4t synth FILE.gt [--plan auto] [-o FILE.gt]` | [有限型の法則から関数と証明を生成](#法則から実装を生成する)し、検査。 |
 | `go4t synth FILE.gt --interactive [--answer State,Event=Next]... [--json] [-o NEW_DIR]` | [質問に答えて履歴の要求を補う](#質問に答えて履歴の要求を補う)。 |
+| `go4t synth --incremental [--json] [-o NEW_DIR] FILE.gt...` | [履歴要求を変更しながら再合成する](#履歴要求を変更しながら再合成する)。 |
 | `go4t synth FILE.gt --bundle NEW_DIR [--depth N]` | [整数関数を合成し、証明とともに保存する](#整数関数を合成して再検査する)。 |
 | `go4t synth FILE.gt --check-bundle DIR` | 元の要求から保存済みの実装を再探索せずに検査する。 |
 | `go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR` | [元の Go 型で候補を生成](#既存の-go-型を使って合成する)し、比較に合格した場合だけ出力。 |
@@ -509,6 +510,38 @@ go run ./cmd/go4t diff --before "$p/publication-revoke/requirements.gt" --after 
 
 どの回答でも残る候補数の最大値が最も小さくなる行を質問します。全体の質問回数が最小とは
 限りません。候補がゼロの選択肢は出さず、未回答、矛盾、中断の場合は出力先を作りません。
+
+## 履歴要求を変更しながら再合成する
+
+オプションを先に書き、信頼する要求ファイルを古い順に渡します。各版は差分ではなく全文です。
+次の例では「公開後の取り消し」の答えを `Live` に決め、一度撤回して `Waiting` に変更します。
+リポジトリのルートで実行してください。
+
+```sh
+p=controller/example/policies/publication-open/requirements.gt
+out=$(mktemp -d)
+for next in Live Waiting; do
+  cp "$p" "$out/$next.gt"
+  echo "//go4t:transition Live Revoke $next" >> "$out/$next.gt"
+done
+go run ./cmd/go4t synth --incremental --json -o "$out/review" \
+  "$p" "$out/Live.gt" "$p" "$out/Waiting.gt"
+go run ./cmd/go4t check "$out/review/source"
+```
+
+`go4t synth --incremental --json -` なら標準入力から **ファイルパス** を 1 行ずつ受け取ります。
+同じファイルを編集する場合は、結果を受け取ってから次の版を保存し、最後に入力を閉じます。
+
+初回は 19,683 表を検査します。この例の 2 版目以降は遷移指定だけが変わるため、前回選ばれなかった
+候補を含め、全表のグラフ検査結果を再利用できます。述語の振る舞いが変われば影響を受けた候補を
+再検査し、状態・イベントの名前や並び、初期状態が変われば全探索します。プロセスを越えて再利用しません。
+
+各版につき JSON 1 行です。`search` は候補全体の件数、`reuse.rechecked` と `reuse.reused` は
+候補グラフの再検査数と再利用数です。要求の実行と、選択した実装の証明・実行比較・履歴の再検査は
+省きません。`UNDERSPECIFIED` では次の質問を返します。途中の仕様不足や `CONFLICT` からは続行できます。
+最終版が `SYNTHESIZED` のときだけ終了 0 となり、`-o` の新規ディレクトリに `requirements.gt`、
+`source/machine.gt`、`machine.ir.json`、`report.json` を保存します。最終版が未決定の場合や
+エラー時に以前の成功結果を代用しません。互換性の判定には別途 `diff` を使います。
 
 ## 状態機械の意味差分を調べる
 

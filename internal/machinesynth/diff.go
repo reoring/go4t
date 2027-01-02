@@ -84,13 +84,14 @@ type CheckedDiff struct {
 // Diff compares only successful syntheses. Neither an externally supplied
 // table nor a partially explored candidate is a valid side of a comparison.
 func Diff(ctx context.Context, before, after []byte) (*CheckedDiff, error) {
-	a, err := Synthesize(ctx, string(before))
+	var session Session
+	a, err := session.requireUnique(ctx, before)
 	if err != nil {
 		return nil, fmt.Errorf("before: %w", err)
 	}
 	b := a
 	if !bytes.Equal(before, after) {
-		b, err = Synthesize(ctx, string(after))
+		b, err = session.requireUnique(ctx, after)
 		if err != nil {
 			return nil, fmt.Errorf("after: %w", err)
 		}

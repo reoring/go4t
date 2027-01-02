@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/reoring/go4t/internal/recipe"
@@ -15,7 +16,13 @@ import (
 )
 
 func runSynthesis(flags *flag.FlagSet, args []string) error {
+	// Legacy single-file modes allow FILE before the flags.
+	var first []string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		first, args = args[:1], args[1:]
+	}
 	out := flags.String("o", "", "output path")
+	var incremental, jsonOutput bool
 	var options nativeOptions
 	var scalar scalarOptions
 	var dialogue interactiveOptions
@@ -33,6 +40,15 @@ func runSynthesis(flags *flag.FlagSet, args []string) error {
 		options.register(flags)
 		scalar.register(flags)
 		dialogue.register(flags)
+		flags.BoolVar(&jsonOutput, "json", false, "report history results without prompting")
+		flags.BoolFunc("incremental", "process ordered history requirements", func(value string) error {
+			enabled, err := strconv.ParseBool(value)
+			if err != nil || !enabled || first != nil {
+				return errors.New(incrementalUsage)
+			}
+			incremental = true
+			return nil
+		})
 		flags.Func("plan", "automatically project and split a Boolean decision", func(value string) error {
 			if value != "auto" {
 				return errors.New("expected --plan auto")
@@ -44,11 +60,17 @@ func runSynthesis(flags *flag.FlagSet, args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("%s: %w", flags.Name(), err)
 	}
+	if incremental {
+		return runIncremental(flags, *out, jsonOutput)
+	}
 	controller := flags.Name() == "controller"
-	if flags.NArg() != 1 || (controller && *out == "") {
+	if len(first)+flags.NArg() != 1 || (controller && *out == "") {
 		return errors.New(usage)
 	}
 	input := flags.Arg(0)
+	if first != nil {
+		input = first[0]
+	}
 	if machine != "" {
 		return generateMachine(input, machine, *out)
 	}
@@ -57,7 +79,7 @@ func runSynthesis(flags *flag.FlagSet, args []string) error {
 			return err
 		}
 		if dialogue.enabled {
-			return dialogue.run(input, *out)
+			return dialogue.run(input, *out, jsonOutput)
 		}
 	}
 	if scalar.dir != "" || scalar.depthSet {

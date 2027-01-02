@@ -47,13 +47,15 @@ func generatedTestMode(args []string) string {
 func runVerification(command string, args []string) error {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	// Synthesis also accepts an ordered list of revisions. Never rotate it.
+	if command == "synth" || command == "controller" {
+		return runSynthesis(flags, args)
+	}
 	// Allow the single target on either side of the flags.
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		args = append(slices.Clip(args[1:]), args[0])
 	}
 	switch command {
-	case "synth", "controller":
-		return runSynthesis(flags, args)
 	case "diff":
 		return runDiff(flags, args)
 	case "extract":

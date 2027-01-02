@@ -117,13 +117,17 @@ func (o *oracle) resolve(ctx context.Context, ids []uint32, answers []Answer, as
 	if len(answers) != 0 {
 		return implementation{}, fmt.Errorf("INVALID: surplus answer %d", len(r.Decisions)+1)
 	}
-	id := int(ids[0])
+	return o.decodeTable(int(ids[0])), ctx.Err()
+}
+
+func (o *oracle) decodeTable(id int) implementation {
+	base := len(o.States)
 	selected := implementation{Initial: o.Initial, Next: make([]int, base*len(o.Events))}
 	for i := range selected.Next {
 		selected.Next[i] = id % base
 		id /= base
 	}
-	return selected, ctx.Err()
+	return selected
 }
 
 // Minimize the worst remaining bucket, with stable state-major ties.

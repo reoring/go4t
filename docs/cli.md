@@ -7,6 +7,7 @@
 | `go4t check [--full-types] [--trace-rewrites[=LAW]] FILE.gt\|DIR...` | Load, type-check and verify laws/proofs; warnings do not fail; foreign ABI is not checked here. |
 | `go4t synth FILE.gt [--plan auto] [-o FILE.gt]` | [Derive a finite function from its laws](#synthesize-a-decision) and check its proof. |
 | `go4t synth FILE.gt --interactive [--answer State,Event=Next]... [--json] [-o NEW_DIR]` | [Resolve an incomplete history model](#resolve-an-incomplete-history-model) by choosing among satisfying transitions. |
+| `go4t synth --incremental [--json] [-o NEW_DIR] FILE.gt...` | [Recheck successive history revisions](#recheck-successive-history-revisions) in one process. |
 | `go4t synth FILE.gt --bundle NEW_DIR [--depth N]` | [Publish a checked scalar implementation](#publish-and-recheck-a-scalar-bundle) and its evidence. |
 | `go4t synth FILE.gt --check-bundle DIR` | Check a saved scalar implementation against the original input without searching again. |
 | `go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR` | [Compare a replacement with the original Go function](#keep-the-original-go-signature) before publishing a review bundle. |
@@ -642,6 +643,41 @@ instead gives a counterexample on `Approve → Publish → Revoke`. The compiler
 asks a question with the smallest worst-case remaining bucket, not necessarily
 the shortest possible sequence of questions. A zero bucket is never offered.
 No output directory is published on incomplete answers, conflict or cancellation.
+
+## Recheck successive history revisions
+
+Supply trusted, complete files in chronological order, with flags first.
+This example resolves an open question, withdraws the answer and changes
+it. Run from the repository root:
+
+```sh
+p=controller/example/policies/publication-open/requirements.gt
+out=$(mktemp -d)
+for next in Live Waiting; do
+  cp "$p" "$out/$next.gt"
+  echo "//go4t:transition Live Revoke $next" >> "$out/$next.gt"
+done
+go run ./cmd/go4t synth --incremental --json -o "$out/review" \
+  "$p" "$out/Live.gt" "$p" "$out/Waiting.gt"
+go run ./cmd/go4t check "$out/review/source"
+```
+
+Use `go4t synth --incremental --json -` to feed one **path** per line;
+wait for a result before editing the same file again. End input to finish.
+The first revision checks all 19,683 tables. Subsequent edits here only
+change row requirements: all graph classifications can be reused, not
+just the previous solution. Changing observations invalidates affected
+checks. Changing constructor order, names or the initial state restarts
+the full scan. No files or results from a previous process are trusted.
+
+One JSON line per completed revision records `search` (logical counts),
+`reuse.rechecked` and `reuse.reused` (candidate graph checks only).
+The model is still checked and executed; selected code is freshly proved
+and replayed. `UNDERSPECIFIED` includes the next question. An intermediate
+`CONFLICT` or question does not stop later edits. Only a final `SYNTHESIZED`
+can exit 0 and publish `requirements.gt`, `source/machine.gt`, `machine.ir.json`
+and `report.json`. A final unresolved input or an error never publishes
+an earlier solution. Use `diff` separately to judge compatibility.
 
 ## Compare history machines
 

@@ -39,6 +39,7 @@ const usage = "go4t:1:1: usage: go4t init <module-path> | go4t get <path>@<versi
 	" | " + diffUsage +
 	" | " + scalarUsage +
 	" | " + interactiveUsage +
+	" | " + incrementalUsage +
 	" | go4t linearize MODEL --history FILE [--shrink prefix|core] [--emit-evidence DIR | --check-core DIR]" +
 	" | go4t shrink MODEL --witness FILE [--emit-witness DIR] | go4t mutate FILE.gt --plan FILE [--analyze-survivors | --guide-survivors] [--suggest-laws] [--emit-report DIR]" +
 	" | go4t explore MODEL (--reach NAME [--analyze-vacuity [--sensitivity]] | --history NAME) [--emit-evidence DIR]" +

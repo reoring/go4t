@@ -23,13 +23,11 @@ const interactiveUsage = "go4t synth FILE.gt --interactive [--answer State,Event
 
 type interactiveOptions struct {
 	enabled bool
-	json    bool
 	answers []machinesynth.Answer
 }
 
 func (o *interactiveOptions) register(f *flag.FlagSet) {
 	f.BoolVar(&o.enabled, "interactive", false, "resolve ambiguous history transitions explicitly")
-	f.BoolVar(&o.json, "json", false, "report the next question or checked result without prompting")
 	f.Func("answer", "answer a transition question (repeatable)", func(value string) error {
 		state, rest, _ := strings.Cut(value, ",")
 		event, next, _ := strings.Cut(rest, "=")
@@ -64,7 +62,7 @@ func (o interactiveOptions) validate(f *flag.FlagSet) error {
 	return err
 }
 
-func (o interactiveOptions) run(input, dir string) error {
+func (o interactiveOptions) run(input, dir string, jsonOutput bool) error {
 	if dir != "" {
 		if err := freshOutput("synth", dir); err != nil {
 			return err
@@ -77,40 +75,31 @@ func (o interactiveOptions) run(input, dir string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	var ask func(machinesynth.Question) (string, error)
-	if !o.json {
-		in := bufio.NewScanner(os.Stdin)
-		ask = func(q machinesynth.Question) (string, error) { return askTransition(ctx, in, q) }
+	if !jsonOutput {
+		next := synthesisLines(ctx, os.Stdin)
+		ask = func(q machinesynth.Question) (string, error) { return askTransition(next, q) }
 	}
 	result, err := machinesynth.Interact(ctx, source, o.answers, ask)
 	if err != nil {
 		return fmt.Errorf("synth %s: %w", input, err)
 	}
 	var report []byte
-	if o.json || dir != "" {
+	if jsonOutput || dir != "" {
 		report, err = abstractJSON(result)
 		if err != nil {
 			return err
 		}
 	}
-	recheck := func() error {
-		current, err := os.ReadFile(input)
-		if err != nil {
-			return err
-		}
-		if !bytes.Equal(current, source) {
-			return fmt.Errorf("synth: %s changed during synthesis", input)
-		}
-		return ctx.Err()
-	}
+	recheck := historyRecheck(ctx, input, source)
 	if dir != "" && result.Machine != nil {
-		err = publishInteraction(dir, result, report, recheck)
+		err = publishHistoryReview(dir, result.Requirements, result.Machine, report, recheck)
 	} else {
 		err = recheck()
 	}
 	if err != nil {
 		return err
 	}
-	if o.json {
+	if jsonOutput {
 		if _, err := os.Stdout.Write(report); err != nil {
 			return err
 		}
@@ -128,28 +117,45 @@ func (o interactiveOptions) run(input, dir string) error {
 	return nil
 }
 
-func askTransition(ctx context.Context, in *bufio.Scanner, q machinesynth.Question) (string, error) {
-	fmt.Fprintf(os.Stderr, "%d candidates: step(%s, %s) = ?\n", q.Candidates, q.State, q.Event)
-	for i, option := range q.Options {
-		fmt.Fprintf(os.Stderr, "  %d. %s (%d remaining)\n", i+1, option.Next, option.Remaining)
-	}
+// Read only on demand, but allow an interrupt to end a blocked terminal read.
+func synthesisLines(ctx context.Context, r io.Reader) func() (string, error) {
+	in := bufio.NewScanner(r)
 	ready := make(chan bool, 1)
-	for {
-		fmt.Fprint(os.Stderr, "Choose a state name or number, or cancel: ")
-		// An interrupt must end the CLI even while the terminal read blocks.
+	return func() (string, error) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		go func() { ready <- in.Scan() }()
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
 		case ok := <-ready:
-			if !ok {
-				if err := in.Err(); err != nil {
-					return "", err
-				}
-				return "", fmt.Errorf("no answer for %s,%s: %w", q.State, q.Event, io.EOF)
+			if ok {
+				return in.Text(), nil
 			}
+			if err := in.Err(); err != nil {
+				return "", err
+			}
+			return "", io.EOF
 		}
-		choice := strings.TrimSpace(in.Text())
+	}
+}
+
+func askTransition(next func() (string, error), q machinesynth.Question) (string, error) {
+	fmt.Fprintf(os.Stderr, "%d candidates: step(%s, %s) = ?\n", q.Candidates, q.State, q.Event)
+	for i, option := range q.Options {
+		fmt.Fprintf(os.Stderr, "  %d. %s (%d remaining)\n", i+1, option.Next, option.Remaining)
+	}
+	for {
+		fmt.Fprint(os.Stderr, "Choose a state name or number, or cancel: ")
+		line, err := next()
+		if err == io.EOF {
+			return "", fmt.Errorf("no answer for %s,%s: %w", q.State, q.Event, err)
+		}
+		if err != nil {
+			return "", err
+		}
+		choice := strings.TrimSpace(line)
 		if choice == "cancel" {
 			return "", context.Canceled
 		}
@@ -162,8 +168,21 @@ func askTransition(ctx context.Context, in *bufio.Scanner, q machinesynth.Questi
 	}
 }
 
-func publishInteraction(dir string, result *machinesynth.Interaction, report []byte, recheck func() error) error {
-	ir, err := json.MarshalIndent(result.Machine.IR, "", "  ")
+func historyRecheck(ctx context.Context, input string, source []byte) func() error {
+	return func() error {
+		current, err := os.ReadFile(input)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(current, source) {
+			return fmt.Errorf("synth: %s changed during synthesis", input)
+		}
+		return ctx.Err()
+	}
+}
+
+func publishHistoryReview(dir string, requirements []byte, machine *machinesynth.Result, report []byte, recheck func() error) error {
+	ir, err := json.MarshalIndent(machine.IR, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -172,8 +191,8 @@ func publishInteraction(dir string, result *machinesynth.Interaction, report []b
 			return err
 		}
 		for name, data := range map[string][]byte{
-			"requirements.gt":   result.Requirements,
-			"source/machine.gt": result.Machine.Source,
+			"requirements.gt":   requirements,
+			"source/machine.gt": machine.Source,
 			"machine.ir.json":   append(ir, '\n'),
 			"report.json":       report,
 		} {
