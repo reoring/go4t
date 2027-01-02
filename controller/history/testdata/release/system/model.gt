@@ -174,8 +174,8 @@ func step(before State, e Event) State {
   advance(before, e, contract())
 }
 
-// Both discovery replay and the fixed-contract CLI use the same transition.
-func advance(before State, e Event, c Contract) State {
+// Only the Replace decision is supplied by the policy under study.
+func applyEvent(before State, e Event, c Contract, allow Bool) State {
   // A violation is a new commit, never the mere survival of an old child.
   let s = before{wrong: false, stale: false}
   let r = s.request
@@ -184,7 +184,7 @@ func advance(before State, e Event, c Contract) State {
     Publish => _append(s, core.Publish, c)
     Revoke => _append(s, core.Revoke, c)
     Withdraw => _append(s, core.Withdraw, c)
-    | Replace => if c.lock == Immutable || c.lock == WhileApproved && s.phase != core.Waiting {
+    | Replace => if !allow {
       s
     } else {
       s{

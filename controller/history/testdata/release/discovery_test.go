@@ -77,10 +77,7 @@ type discovery struct {
 	Minimal  []string  `json:"minimal"`
 }
 
-// The generated transition takes an explicit contract. A witness is only
-// a reason to reject a different candidate if its own replay still fails.
-// A missing positive witness rules out just the graph already closed.
-func discover(ctx context.Context, choices []candidate, limits verify.Limits) (*discovery, error) {
+func releasePlan() ([]model.Event, []string, []reach.Site[model.State], *reach.Plan[model.State], error) {
 	events := []model.Event{model.EventApprove, model.EventReplace, model.EventPublish, model.EventRevoke, model.EventObserve, model.EventSend, model.EventWithdraw, model.EventCommit, model.EventRemove, model.EventRestart}
 	names := make([]string, len(events))
 	for i, e := range events {
@@ -94,6 +91,14 @@ func discover(ctx context.Context, choices []candidate, limits verify.Limits) (*
 		{Name: "reachable republished", Kind: reach.Reachable, When: model.Republished},
 	}
 	plan, err := reach.NewPlan("Release", sites...)
+	return events, names, sites, plan, err
+}
+
+// The generated transition takes an explicit contract. A witness is only
+// a reason to reject a different candidate if its own replay still fails.
+// A missing positive witness rules out just the graph already closed.
+func discover(ctx context.Context, choices []candidate, limits verify.Limits) (*discovery, error) {
+	events, names, sites, plan, err := releasePlan()
 	if err != nil {
 		return nil, err
 	}

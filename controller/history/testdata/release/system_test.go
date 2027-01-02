@@ -14,6 +14,26 @@ import (
 	"github.com/reoring/go4t/verify/reach"
 )
 
+func checkWorld(t *testing.T, dir, evidence string) reach.Report {
+	t.Helper()
+	cli := os.Getenv("GO4T_TEST_CLI")
+	if out, err := exec.CommandContext(t.Context(), cli, "check", dir).CombinedOutput(); err != nil {
+		t.Fatalf("%s check: %v\n%s", dir, err, out)
+	}
+	cmd := exec.CommandContext(t.Context(), cli, "explore", dir, "--reach", "Release", "--emit-evidence", evidence)
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1 || !json.Valid(out)) {
+		t.Fatalf("%s: %v: %s", dir, err, out)
+	}
+	var report reach.Report
+	must(t, json.Unmarshal(out, &report))
+	if report.Traversal != verify.Exhaustive || report.Success() != (err == nil) {
+		t.Fatalf("%s incomplete or inconsistent: %s", dir, out)
+	}
+	return report
+}
+
 // One checked v5 source, never a handwritten transition table. Keep each
 // model and its report next to the generated consumer in -artifacts output.
 func TestReleaseSystem(t *testing.T) {
@@ -34,20 +54,7 @@ func TestReleaseSystem(t *testing.T) {
 		must(t, os.CopyFS(dir, os.DirFS("system")))
 		source := fmt.Sprintf("package system\n\nfunc contract() Contract {\n  %s\n}\n", c)
 		must(t, os.WriteFile(dir+"/contract.gt", []byte(source), 0600))
-		if out, err := exec.CommandContext(t.Context(), cli, "check", dir).CombinedOutput(); err != nil {
-			t.Fatalf("%s check: %v\n%s", dir, err, out)
-		}
-		cmd := exec.CommandContext(t.Context(), cli, "explore", dir, "--reach", "Release", "--emit-evidence", "evidence/"+name)
-		out, err := cmd.CombinedOutput()
-		var exit *exec.ExitError
-		if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1 || !json.Valid(out)) {
-			t.Fatalf("%s: %v: %s", dir, err, out)
-		}
-		var report reach.Report
-		must(t, json.Unmarshal(out, &report))
-		if report.Traversal != verify.Exhaustive || report.Success() != (err == nil) {
-			t.Fatalf("%s incomplete or inconsistent: %s", dir, out)
-		}
+		report := checkWorld(t, dir, "evidence/"+name)
 		reference[c] = report
 		denied := c.Guard == model.GuardDenyAll
 		for site, violated := range map[string]bool{"wrongArtifact": !denied && c.Lock == model.LockMutable, "stranded": !c.Reserve, "staleCommit": !denied && c.Guard != model.GuardSameGrant} {

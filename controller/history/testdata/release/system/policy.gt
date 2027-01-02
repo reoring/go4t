@@ -1,0 +1,10 @@
+package system
+
+import "core"
+
+// The catalogue experiment supplies named restrictions. Function synthesis
+// replaces this entire file and never calls this decision.
+func advance(before State, e Event, c Contract) State {
+  let deny = c.lock == Immutable || c.lock == WhileApproved && before.phase != core.Waiting
+  applyEvent(before, e, c, !deny)
+}
