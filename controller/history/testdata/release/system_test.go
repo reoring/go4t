@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"example.org/consumer/model"
 	"github.com/reoring/go4t/verify"
 	"github.com/reoring/go4t/verify/reach"
 )
@@ -17,29 +18,26 @@ import (
 // model and its report next to the generated consumer in -artifacts output.
 func TestReleaseSystem(t *testing.T) {
 	cli := os.Getenv("GO4T_TEST_CLI")
+	// Neither run sees the CLI reference outcomes. Check every candidate,
+	// including the ones rejected by replay, in a fixed-contract compilation.
+	limits := verify.Limits{States: 100000, Depth: -1}
+	base, err := discover(t.Context(), catalogue(false), limits)
+	must(t, err)
+	choices := catalogue(true)
+	extended, err := discover(t.Context(), choices, limits)
+	must(t, err)
+	reference := make(map[candidate]reach.Report)
 	var raw, installed reach.Report
-	for _, tc := range []struct {
-		name               string
-		immutable, reserve bool
-		guard              string
-	}{
-		{"raw", false, false, "Blind"},
-		{"immutable", true, false, "Blind"},
-		{"reserved", false, true, "Blind"},
-		{"installed", true, true, "Blind"},
-		{"live-only", true, true, "LiveOnly"},
-		{"epoch-only", false, false, "SameGrant"},
-		{"fenced", true, true, "SameGrant"},
-	} {
-		dir := "world/" + tc.name
+	for _, c := range choices {
+		name := profile(c)
+		dir := "world/" + name
 		must(t, os.CopyFS(dir, os.DirFS("system")))
-		must(t, os.CopyFS(dir+"/core", os.DirFS("v5/source")))
-		source := fmt.Sprintf("package system\n\nfunc contract() Contract {\n  Contract(%t, %t, %s)\n}\n", tc.immutable, tc.reserve, tc.guard)
+		source := fmt.Sprintf("package system\n\nfunc contract() Contract {\n  %s\n}\n", c)
 		must(t, os.WriteFile(dir+"/contract.gt", []byte(source), 0600))
 		if out, err := exec.CommandContext(t.Context(), cli, "check", dir).CombinedOutput(); err != nil {
 			t.Fatalf("%s check: %v\n%s", dir, err, out)
 		}
-		cmd := exec.CommandContext(t.Context(), cli, "explore", dir, "--reach", "Release", "--emit-evidence", "evidence/"+tc.name)
+		cmd := exec.CommandContext(t.Context(), cli, "explore", dir, "--reach", "Release", "--emit-evidence", "evidence/"+name)
 		out, err := cmd.CombinedOutput()
 		var exit *exec.ExitError
 		if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1 || !json.Valid(out)) {
@@ -50,7 +48,9 @@ func TestReleaseSystem(t *testing.T) {
 		if report.Traversal != verify.Exhaustive || report.Success() != (err == nil) {
 			t.Fatalf("%s incomplete or inconsistent: %s", dir, out)
 		}
-		for site, violated := range map[string]bool{"wrongArtifact": !tc.immutable, "stranded": !tc.reserve, "staleCommit": tc.guard != "SameGrant"} {
+		reference[c] = report
+		denied := c.Guard == model.GuardDenyAll
+		for site, violated := range map[string]bool{"wrongArtifact": !denied && c.Lock == model.LockMutable, "stranded": !c.Reserve, "staleCommit": !denied && c.Guard != model.GuardSameGrant} {
 			r := report.Sites["unreachable "+site]
 			if violated {
 				if r.Status != reach.Violated || r.Witness == nil || len(r.Witness.Events) == 0 {
@@ -62,24 +62,32 @@ func TestReleaseSystem(t *testing.T) {
 		}
 		for _, site := range []string{"published", "republished"} {
 			r := report.Sites["reachable "+site]
+			if denied {
+				if r.Status != reach.Violated || r.Hits != 0 || r.Witness != nil {
+					t.Fatalf("%s: denial credited as %s", dir, site)
+				}
+				continue
+			}
 			if r.Status != reach.Reached || r.Witness == nil || len(r.Witness.Events) == 0 || r.Witness.Events[len(r.Witness.Events)-1] != "Commit" {
 				t.Fatalf("%s missing %s: %+v", dir, site, r)
 			}
 		}
-		if tc.name == "live-only" {
+		if name == "live-only" {
 			path := report.Sites["unreachable staleCommit"].Witness.Events
 			if !slices.Equal(path, []string{"Approve", "Publish", "Observe", "Send", "Withdraw", "Approve", "Publish", "Commit"}) {
 				t.Fatalf("want reauthorization of a stale send, got %v", path)
 			}
 		}
-		if tc.name == "raw" {
+		if name == "raw" {
 			raw = report
 		}
-		if tc.name == "installed" {
+		if name == "installed" {
 			installed = report
 		}
-		t.Logf("%s: %s states=%d edges=%d identity=%s withdrawal-slot=%s stale-commit=%s", tc.name, report.Traversal, report.States, report.Edges, report.Sites["unreachable wrongArtifact"].Status, report.Sites["unreachable stranded"].Status, report.Sites["unreachable staleCommit"].Status)
+		t.Logf("%s: %s states=%d edges=%d identity=%s withdrawal-slot=%s stale-commit=%s publication=%s", name, report.Traversal, report.States, report.Edges, report.Sites["unreachable wrongArtifact"].Status, report.Sites["unreachable stranded"].Status, report.Sites["unreachable staleCommit"].Status, report.Sites["reachable published"].Status)
 	}
+	checkDiscovery(t, "original", base, catalogue(false), reference, model.LockImmutable)
+	checkDiscovery(t, "extended", extended, choices, reference, model.LockWhileApproved)
 	// A restart can forget a local read, not a create request already sent.
 	path := installed.Sites["unreachable staleCommit"].Witness.Events
 	i := slices.Index(path, "Send")

@@ -11,9 +11,13 @@ import "core"
 
 // The driver supplies one fixed contract per graph. Only Blind is the
 // current ConfigMap API. The other checks happen atomically at the sink.
-type Guard = Blind | LiveOnly | SameGrant deriving Eq
+type Guard = Blind | LiveOnly | SameGrant | DenyAll deriving Eq
 
-type Contract = {immutable: Bool, reserve: Bool, guard: Guard}
+// Ordered by restriction. WhileApproved allows edits before a grant and
+// after it expires. This model has separate Replace and append operations.
+type Lock = Mutable | WhileApproved | Immutable deriving Eq
+
+type Contract = {lock: Lock, reserve: Bool, guard: Guard}
 
 type Artifact = Absent | X | Y deriving Eq
 
@@ -88,12 +92,8 @@ func initial() State {
   State(core.initial(), Count(D0, D0, false), X, Absent, _empty(), Absent, NewRelease, false, false)
 }
 
-func _admitted(s State, e core.Event) Bool {
-  !s.used.full && (!contract().reserve || !_last(s.used) || e == core.Withdraw)
-}
-
-func _append(s State, e core.Event) State {
-  if !_admitted(s, e) {
+func _append(s State, e core.Event, c Contract) State {
+  if s.used.full || c.reserve && _last(s.used) && e != core.Withdraw {
     s
   } else {
     let phase = core.step(s.phase, e)
@@ -136,19 +136,20 @@ func _observe(s State) State {
   }
 }
 
-func _accepts(s State) Bool {
-  match contract().guard {
+func _accepts(s State, guard Guard) Bool {
+  match guard {
     Blind => true
     LiveOnly => s.phase == core.Live
     SameGrant => s.phase == core.Live && !s.request.superseded
+    DenyAll => false
   }
 }
 
-func _commit(s State) State {
+func _commit(s State, guard Guard) State {
   let r = s.request
   if r.stage != Sent {
     s
-  } else if !_accepts(s) {
+  } else if !_accepts(s, guard) {
     s{request: _empty()}
   } else {
     let wrong = r.grant != r.payload
@@ -170,15 +171,20 @@ func _commit(s State) State {
 }
 
 func step(before State, e Event) State {
+  advance(before, e, contract())
+}
+
+// Both discovery replay and the fixed-contract CLI use the same transition.
+func advance(before State, e Event, c Contract) State {
   // A violation is a new commit, never the mere survival of an old child.
   let s = before{wrong: false, stale: false}
   let r = s.request
   match e {
-    Approve => _append(s, core.Approve)
-    Publish => _append(s, core.Publish)
-    Revoke => _append(s, core.Revoke)
-    Withdraw => _append(s, core.Withdraw)
-    | Replace => if contract().immutable {
+    Approve => _append(s, core.Approve, c)
+    Publish => _append(s, core.Publish, c)
+    Revoke => _append(s, core.Revoke, c)
+    Withdraw => _append(s, core.Withdraw, c)
+    | Replace => if c.lock == Immutable || c.lock == WhileApproved && s.phase != core.Waiting {
       s
     } else {
       s{
@@ -195,7 +201,7 @@ func step(before State, e Event) State {
     } else {
       s
     }
-    Commit => _commit(s)
+    Commit => _commit(s, c.guard)
     Remove => s{child: Absent}
     | Restart => if r.stage == Observed {
       s{request: _empty()}
@@ -210,7 +216,7 @@ func wrongArtifact(s State) Bool {
 }
 
 func stranded(s State) Bool {
-  s.phase == core.Live && (!_admitted(s, core.Withdraw) || core.step(s.phase, core.Withdraw) != core.Waiting)
+  s.phase == core.Live && (s.used.full || core.step(s.phase, core.Withdraw) != core.Waiting)
 }
 
 func staleCommit(s State) Bool {

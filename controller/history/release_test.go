@@ -108,5 +108,11 @@ func TestReleaseApproval(t *testing.T) {
 	if !bytes.Equal(read("v3/crd.yaml"), read("v4/crd.yaml")) {
 		t.Fatal("breaking control must have identical schema")
 	}
+	// Link the verified v5 source once. Candidate replay calls the exported
+	// parameterized transition; the CLI oracle compiles each fixed contract.
+	if err := os.CopyFS(filepath.Join(dir, "system/core"), os.DirFS(filepath.Join(dir, "v5/source"))); err != nil {
+		t.Fatal(err)
+	}
+	run(dir, cli, "build", "--emit-go", "model", "--package", "model", "system")
 	run(dir, "go", "test", "-count=1", "-v", "-timeout=110s", ".")
 }
