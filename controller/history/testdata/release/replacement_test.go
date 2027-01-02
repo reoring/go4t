@@ -61,18 +61,27 @@ type refinement struct {
 // Replay against every remaining function. No assumption that changing one
 // particular bit fixes a trace, or that safety is monotone under edits.
 func synthesizeReplacement(ctx context.Context, limits verify.Limits) ([]refinement, error) {
+	contract := model.Contract{Reserve: true, Guard: model.GuardSameGrant}
+	return synthesizePermissions(ctx, limits, allPermissions, func(p permissions) transition {
+		return func(s model.State, e model.Event) model.State {
+			return model.ApplyEvent(s, e, contract, p.allows(s.Phase))
+		}
+	}, nil)
+}
+
+type transition func(model.State, model.Event) model.State
+
+// Some properties (such as whether a withdrawal is possible) depend on
+// the candidate transition as well as the observed state. Rebind on replay.
+func synthesizePermissions(ctx context.Context, limits verify.Limits, maximum int, step func(permissions) transition, bind func(transition) func(model.State) bool) ([]refinement, error) {
 	events, names, sites, plan, err := releasePlan()
 	if err != nil {
 		return nil, err
 	}
-	contract := model.Contract{Reserve: true, Guard: model.GuardSameGrant}
-	step := func(p permissions) func(model.State, model.Event) model.State {
-		return func(s model.State, e model.Event) model.State {
-			return model.ApplyEvent(s, e, contract, p.allows(s.Phase))
-		}
-	}
+	const withdrawal = "unreachable stranded"
+	slot := slices.IndexFunc(sites, func(site reach.Site[model.State]) bool { return site.Name == withdrawal })
 	var remaining []permissions
-	for i := 0; i <= allPermissions; i++ {
+	for i := 0; i <= maximum; i++ {
 		remaining = append(remaining, permissions(i))
 	}
 	var rounds []refinement
@@ -87,6 +96,13 @@ func synthesizeReplacement(ctx context.Context, limits verify.Limits) ([]refinem
 			return nil, fmt.Errorf("inconclusive: remaining candidates have no single greatest element: %v", remaining)
 		}
 		advance := step(p)
+		if bind != nil {
+			sites[slot].When = bind(advance)
+			plan, err = reach.NewPlan("Release", sites...)
+			if err != nil {
+				return nil, err
+			}
+		}
 		graph := temporal.Model[model.State]{Initial: model.Initial(), Names: names, Step: func(s model.State, i int) model.State { return advance(s, events[i]) }}
 		r := reach.Search(ctx, plan, graph, limits)
 		if err := ctx.Err(); err != nil {
@@ -105,29 +121,39 @@ func synthesizeReplacement(ctx context.Context, limits verify.Limits) ([]refinem
 				continue
 			}
 			round.Witness = site.Name
+			kept := remaining[:0]
 			for _, q := range remaining {
-				replay := explore.Replay(graph.Initial, events, step(q), func(s model.State) bool { return !site.When(s) }, result.Witness.Events)
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				next, violates := step(q), site.When
+				if bind != nil && site.Name == withdrawal {
+					violates = bind(next)
+				}
+				replay := explore.Replay(graph.Initial, events, next, func(s model.State) bool { return !violates(s) }, result.Witness.Events)
 				switch replay.Verdict {
 				case verify.Counterexample:
 					round.Rejected = append(round.Rejected, q)
 				case verify.Tested:
+					kept = append(kept, q)
 				default:
 					return nil, fmt.Errorf("replay: %s %s", replay.Verdict, replay.Reason)
 				}
 			}
+			remaining = kept
 			break
 		}
 		// Absence of a required positive witness excludes only this table.
 		if round.Witness == "" {
 			round.Rejected = []permissions{p}
+			remaining = slices.DeleteFunc(remaining, func(q permissions) bool { return q == p })
 		}
 		if !slices.Contains(round.Rejected, p) {
 			return nil, fmt.Errorf("witness did not refute table %d", p)
 		}
-		remaining = slices.DeleteFunc(remaining, func(q permissions) bool { return slices.Contains(round.Rejected, q) })
 		rounds = append(rounds, round)
 	}
-	return nil, fmt.Errorf("no admissible replacement table")
+	return nil, fmt.Errorf("no admissible permission table")
 }
 
 // The reference path compiles a concrete match for each table. The selected
@@ -138,6 +164,11 @@ func replacementWorld(t *testing.T, name string, p permissions, formula bool) re
 	dir := "replacement/" + name
 	must(t, os.CopyFS(dir, os.DirFS("system")))
 	must(t, os.WriteFile(dir+"/contract.gt", []byte("package system\n\nfunc contract() Contract {\n  Contract(Mutable, true, SameGrant)\n}\n"), 0600))
+	must(t, os.WriteFile(dir+"/policy.gt", []byte(replacementSource(p, formula)), 0600))
+	return checkWorld(t, dir, "evidence/replacement/"+name)
+}
+
+func replacementSource(p permissions, formula bool) string {
 	var src strings.Builder
 	src.WriteString("package system\n\nimport \"core\"\n\nfunc allowReplacement(s core.State) Bool {\n")
 	if formula {
@@ -155,8 +186,7 @@ func replacementWorld(t *testing.T, name string, p permissions, formula bool) re
 			fmt.Fprintf(&src, "\nlaw replacement%d() {\n  allowReplacement(core.%s) == %t\n} proof {\n  refl\n}\n", i, phase, p&(1<<i) != 0)
 		}
 	}
-	must(t, os.WriteFile(dir+"/policy.gt", []byte(src.String()), 0600))
-	return checkWorld(t, dir, "evidence/replacement/"+name)
+	return src.String()
 }
 
 func TestReplacementSynthesis(t *testing.T) {

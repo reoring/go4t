@@ -1,0 +1,12 @@
+package system
+
+import "core"
+
+// The original release profile reserves the final position for withdrawal.
+func allowLastAppend(s core.State, e core.Event) Bool {
+  e == core.Withdraw
+}
+
+func unfinished(s State) Bool {
+  false
+}

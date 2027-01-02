@@ -92,8 +92,8 @@ func initial() State {
   State(core.initial(), Count(D0, D0, false), X, Absent, _empty(), Absent, NewRelease, false, false)
 }
 
-func _append(s State, e core.Event, c Contract) State {
-  if s.used.full || c.reserve && _last(s.used) && e != core.Withdraw {
+func _append(s State, e core.Event, admitted Bool) State {
+  if s.used.full || _last(s.used) && !admitted {
     s
   } else {
     let phase = core.step(s.phase, e)
@@ -174,16 +174,30 @@ func step(before State, e Event) State {
   advance(before, e, contract())
 }
 
-// Only the Replace decision is supplied by the policy under study.
+func _admitted(s core.State, e Event) Bool {
+  match e {
+    Approve => allowLastAppend(s, core.Approve)
+    Publish => allowLastAppend(s, core.Publish)
+    Revoke => allowLastAppend(s, core.Revoke)
+    Withdraw => allowLastAppend(s, core.Withdraw)
+    _ => true
+  }
+}
+
 func applyEvent(before State, e Event, c Contract, allow Bool) State {
+  let admitted = !c.reserve || !_last(before.used) || _admitted(before.phase, e)
+  applyWithAdmission(before, e, c, allow, admitted)
+}
+
+func applyWithAdmission(before State, e Event, c Contract, allow Bool, admitted Bool) State {
   // A violation is a new commit, never the mere survival of an old child.
   let s = before{wrong: false, stale: false}
   let r = s.request
   match e {
-    Approve => _append(s, core.Approve, c)
-    Publish => _append(s, core.Publish, c)
-    Revoke => _append(s, core.Revoke, c)
-    Withdraw => _append(s, core.Withdraw, c)
+    Approve => _append(s, core.Approve, admitted)
+    Publish => _append(s, core.Publish, admitted)
+    Revoke => _append(s, core.Revoke, admitted)
+    Withdraw => _append(s, core.Withdraw, admitted)
     | Replace => if !allow {
       s
     } else {
@@ -216,7 +230,7 @@ func wrongArtifact(s State) Bool {
 }
 
 func stranded(s State) Bool {
-  s.phase == core.Live && (s.used.full || core.step(s.phase, core.Withdraw) != core.Waiting)
+  s.phase == core.Live && step(s, Withdraw).phase != core.Waiting || unfinished(s)
 }
 
 func staleCommit(s State) Bool {
