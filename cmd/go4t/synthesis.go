@@ -18,6 +18,7 @@ func runSynthesis(flags *flag.FlagSet, args []string) error {
 	out := flags.String("o", "", "output path")
 	var options nativeOptions
 	var scalar scalarOptions
+	var dialogue interactiveOptions
 	var machine string
 	if flags.Name() == "controller" {
 		flags.Func("machine-binding", "JSON resource and event binding", func(path string) error {
@@ -31,6 +32,7 @@ func runSynthesis(flags *flag.FlagSet, args []string) error {
 	if flags.Name() == "synth" {
 		options.register(flags)
 		scalar.register(flags)
+		dialogue.register(flags)
 		flags.Func("plan", "automatically project and split a Boolean decision", func(value string) error {
 			if value != "auto" {
 				return errors.New("expected --plan auto")
@@ -49,6 +51,14 @@ func runSynthesis(flags *flag.FlagSet, args []string) error {
 	input := flags.Arg(0)
 	if machine != "" {
 		return generateMachine(input, machine, *out)
+	}
+	if !controller {
+		if err := dialogue.validate(flags); err != nil {
+			return err
+		}
+		if dialogue.enabled {
+			return dialogue.run(input, *out)
+		}
 	}
 	if scalar.dir != "" || scalar.depthSet {
 		return scalar.run(flags, input)

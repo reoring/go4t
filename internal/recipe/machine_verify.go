@@ -93,9 +93,9 @@ func TestGo4tMachine(t *testing.T) {
 	} else {
 		src.WriteString(" if binding.Child != nil { t.Fatal(\"unexpected child sink\") }\n")
 	}
-	// A unique total table cannot have an unreachable state: its outgoing
-	// rows could otherwise be changed freely. Exercise the wire encoding on
-	// one shortest prefix for every source state, not only the goal path.
+	// An explicit transition requirement may fix even an unreachable row.
+	// Exercise Step everywhere, and Project on a shortest prefix for each
+	// reachable source. No wire history can start from an unreachable state.
 	paths := map[string]string{ir.Machine.Initial: ""}
 	queue := []string{ir.Machine.Initial}
 	for len(queue) > 0 {
@@ -112,11 +112,10 @@ func TestGo4tMachine(t *testing.T) {
 		}
 	}
 	for _, row := range ir.Rows {
-		path, ok := paths[row[0]]
-		if !ok {
-			return nil, fmt.Errorf("no path to state %q", row[0])
+		fmt.Fprintf(&src, " if got := %s(valuesState[%q],valuesEvent[%q]); got.String() != %q { t.Fatal(\"step mismatch\",%q,%q,got) }\n", exports.Functions["step"], row[0], row[1], row[2], row[0], row[1])
+		if path, ok := paths[row[0]]; ok {
+			fmt.Fprintf(&src, " check(%q,%q)\n", path+b.Events[row[1]], row[2])
 		}
-		fmt.Fprintf(&src, " if got := %s(valuesState[%q],valuesEvent[%q]); got.String() != %q { t.Fatal(\"step mismatch\",%q,%q,got) }\n check(%q,%q)\n", exports.Functions["step"], row[0], row[1], row[2], row[0], row[1], path+b.Events[row[1]], row[2])
 	}
 	src.WriteString("}\n")
 	return []byte(src.String()), nil

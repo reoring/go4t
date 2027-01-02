@@ -64,6 +64,10 @@ func Synthesize(ctx context.Context, source string) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	return emitChecked(ctx, o, selected, counts)
+}
+
+func emitChecked(ctx context.Context, o *oracle, selected implementation, counts Counts) (*Result, error) {
 	ir := o.finiteIR(selected)
 	code, err := ir.emit()
 	if err != nil {

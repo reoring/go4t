@@ -6,6 +6,7 @@
 | --- | --- |
 | `go4t check [--full-types] [--trace-rewrites[=LAW]] FILE.gt\|DIR...` | 読み込み・型検査・法則と証明の検証。warning では失敗しない。foreign ABI はここでは検査しない。 |
 | `go4t synth FILE.gt [--plan auto] [-o FILE.gt]` | [有限型の法則から関数と証明を生成](#法則から実装を生成する)し、検査。 |
+| `go4t synth FILE.gt --interactive [--answer State,Event=Next]... [--json] [-o NEW_DIR]` | [質問に答えて履歴の要求を補う](#質問に答えて履歴の要求を補う)。 |
 | `go4t synth FILE.gt --bundle NEW_DIR [--depth N]` | [整数関数を合成し、証明とともに保存する](#整数関数を合成して再検査する)。 |
 | `go4t synth FILE.gt --check-bundle DIR` | 元の要求から保存済みの実装を再探索せずに検査する。 |
 | `go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR` | [元の Go 型で候補を生成](#既存の-go-型を使って合成する)し、比較に合格した場合だけ出力。 |
@@ -470,6 +471,44 @@ go4t explore controller/finalizer/model --progress Cleanup --using-abstraction "
 
 詳細モデルの全探索は省略できません。単発の検査より、同じグラフで公平性を変えて繰り返し検査する
 場合に向いています。[上限と出力形式](cli.md#build-a-checked-quotient)・[ADR 0052](adr/0052-checked-behavioral-abstraction.md)。
+
+## 質問に答えて履歴の要求を補う
+
+「公開した**後**に取り消したらどうするか」だけを未決にした[入力例](../controller/example/policies/publication-open/requirements.gt)
+です。信頼できるモデルを使ってください。検査時にコンパイルして実行します。
+リポジトリのルートで次を実行し、表示された番号または状態名を入力します。
+
+```sh
+go run ./cmd/go4t synth controller/example/policies/publication-open/requirements.gt --interactive
+```
+
+`Waiting`、`Approved`、`Live` のどれも、選択後に残る完全な遷移表は 1 件です。
+質問は標準エラーに表示します。既定の回答はありません。`-o` がなければ、確定した要求を
+標準出力に返します。スカラー合成や既存の Go 関数との比較には使えません。
+
+自動処理では `--interactive --json` で標準入力を読まずに次の質問を取得できます。
+未解決なら `outcome: UNDERSPECIFIED` の JSON を出して終了 1 です。質問の順に
+`--answer 状態,イベント=遷移先` を繰り返します。例えば公開状態を維持する選択は次のとおりです。
+
+```sh
+p=controller/example/policies
+out=$(mktemp -d)
+go run ./cmd/go4t synth "$p/publication-open/requirements.gt" --interactive --json \
+  --answer Live,Revoke=Live -o "$out/choice"
+go run ./cmd/go4t check "$out/choice/source"
+go run ./cmd/go4t diff --before "$p/publication-revoke/requirements.gt" --after "$out/choice/requirements.gt" \
+  --before-binding "$p/publication-revoke/binding.json" --after-binding "$p/publication-revoke/binding.json"
+```
+
+`requirements.gt` に追記された `//go4t:transition Live Revoke Live` をレビューします。
+元のファイルは変更しません。`report.json` は元の探索件数、質問、回答、残った候補数と
+入力のハッシュ、`machine.ir.json` と `source/machine.gt` は検査済みの結果です。
+再生成や比較には確定した **要求** を渡します。`check` だけでは遷移指定を検査できません。
+`diff` に `--before-objects` を足せば、保存済みデータへの影響も調べられます。
+`Waiting` を選んだ場合の反例は `Approve → Publish → Revoke` です。
+
+どの回答でも残る候補数の最大値が最も小さくなる行を質問します。全体の質問回数が最小とは
+限りません。候補がゼロの選択肢は出さず、未回答、矛盾、中断の場合は出力先を作りません。
 
 ## 状態機械の意味差分を調べる
 

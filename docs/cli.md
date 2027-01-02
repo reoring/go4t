@@ -6,6 +6,7 @@
 | --- | --- |
 | `go4t check [--full-types] [--trace-rewrites[=LAW]] FILE.gt\|DIR...` | Load, type-check and verify laws/proofs; warnings do not fail; foreign ABI is not checked here. |
 | `go4t synth FILE.gt [--plan auto] [-o FILE.gt]` | [Derive a finite function from its laws](#synthesize-a-decision) and check its proof. |
+| `go4t synth FILE.gt --interactive [--answer State,Event=Next]... [--json] [-o NEW_DIR]` | [Resolve an incomplete history model](#resolve-an-incomplete-history-model) by choosing among satisfying transitions. |
 | `go4t synth FILE.gt --bundle NEW_DIR [--depth N]` | [Publish a checked scalar implementation](#publish-and-recheck-a-scalar-bundle) and its evidence. |
 | `go4t synth FILE.gt --check-bundle DIR` | Check a saved scalar implementation against the original input without searching again. |
 | `go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR` | [Compare a replacement with the original Go function](#keep-the-original-go-signature) before publishing a review bundle. |
@@ -600,6 +601,47 @@ State, edge, depth and time bounds apply to the detailed model. Defaults:
 restoration. A cut graph is never published. Opt in for repeated checks;
 enumeration and correspondence can cost more than a single direct search.
 See [ADR 0052](adr/0052-checked-behavioral-abstraction.md) for scope.
+
+## Resolve an incomplete history model
+
+What should `Revoke` do **after** publication? The [open model](../controller/example/policies/publication-open/requirements.gt)
+leaves this one transition undecided. From the repository root, run the
+following in a terminal and enter a listed state name or its number:
+
+```sh
+go run ./cmd/go4t synth controller/example/policies/publication-open/requirements.gt --interactive
+```
+
+The prompt on stderr lists `Waiting`, `Approved` and `Live`, each leaving one
+complete table. There is no default. Without `-o`, stdout contains the refined
+requirements. Only trusted inputs should be used: the model is compiled and
+executed. This is not a scalar or native synthesis option.
+
+For a script, `--interactive --json` returns the next question without
+reading stdin. A pending question exits 1 with `outcome: UNDERSPECIFIED`;
+other errors have no successful transcript. Repeat `--answer` in order,
+using the exact row and destination. For example, keep publication irreversible:
+
+```sh
+p=controller/example/policies
+out=$(mktemp -d)
+go run ./cmd/go4t synth "$p/publication-open/requirements.gt" --interactive --json \
+  --answer Live,Revoke=Live -o "$out/choice"
+go run ./cmd/go4t check "$out/choice/source"
+go run ./cmd/go4t diff --before "$p/publication-revoke/requirements.gt" --after "$out/choice/requirements.gt" \
+  --before-binding "$p/publication-revoke/binding.json" --after-binding "$p/publication-revoke/binding.json"
+```
+
+Review the appended `//go4t:transition Live Revoke Live` in `requirements.gt`.
+The input is untouched. `report.json` records the original search counts,
+questions, choices, remaining counts and input digests; `machine.ir.json`
+and `source/machine.gt` contain the checked result. Keep the refined requirements
+for `diff` and `controller`; `check` alone does not validate transition directives.
+Use `--before-objects` with `diff` to inspect stored histories. Selecting `Waiting`
+instead gives a counterexample on `Approve → Publish → Revoke`. The compiler
+asks a question with the smallest worst-case remaining bucket, not necessarily
+the shortest possible sequence of questions. A zero bucket is never offered.
+No output directory is published on incomplete answers, conflict or cancellation.
 
 ## Compare history machines
 

@@ -94,6 +94,57 @@ func TestSolveAmbiguityOnUnreachableRows(t *testing.T) {
 	}
 }
 
+func TestEnumerateConstrainedUnreachableRows(t *testing.T) {
+	// Both Cold rows stutter. Warm is unreachable, but its rows are still
+	// part of the implementation. A string literal is not a directive.
+	const source = bindingRequirements + `func note() String { "//go4t:transition Warm Flip Cold" }
+//go4t:transition Cold Sync Cold
+//go4t:transition Cold Flip Cold
+//go4t:transition Warm Sync Warm
+`
+	ctx := context.Background()
+	o, err := loadOracle(ctx, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int
+	counts, err := enumerate(ctx, o, func(id int, table []int) {
+		ids = append(ids, id)
+		if !slices.Equal(table, []int{0, 0, 1, id / 8}) {
+			t.Errorf("id %d: wrong rows %v", id, table)
+		}
+	})
+	if err != nil || counts != (Counts{Tables: 16, ReachPass: 16, Solutions: 2}) || !slices.Equal(ids, []int{4, 12}) {
+		t.Fatalf("filtered search: %v %+v %v", ids, counts, err)
+	}
+	got, partial, err := solve(ctx, o)
+	if got.Next != nil || partial != counts || err == nil || err.Error() != "UNDERSPECIFIED: (Warm, Flip) permits Cold or Warm" {
+		t.Fatalf("remaining ambiguity: %+v %+v %v", got, partial, err)
+	}
+
+	o.transitions[3] = 1
+	got, counts, err = solve(ctx, o)
+	if err != nil || counts != (Counts{Tables: 16, ReachPass: 16, Solutions: 1}) || !slices.Equal(got.Next, []int{0, 0, 1, 1}) {
+		t.Fatalf("fixed table: %+v %+v %v", got, counts, err)
+	}
+	if coverage, err := checkHistory(ctx, o, got); err != nil || coverage.States != 1 || coverage.Edges != 2 {
+		t.Fatalf("reachable history: %+v %v", coverage, err)
+	}
+	got.Next[2] = 0
+	if _, err := checkHistory(ctx, o, got); err == nil || !strings.Contains(err.Error(), "step(Warm, Sync) violates //go4t:transition") {
+		t.Fatalf("expected a mismatch on an unreachable row, got %v", err)
+	}
+
+	// No explicit choice can authorize an unsafe edge from the initial state.
+	o.Safe[0] = false
+	counts, err = enumerate(ctx, o, func(id int, _ []int) {
+		t.Errorf("visited unsafe table %d", id)
+	})
+	if err == nil || !strings.HasPrefix(err.Error(), "CONFLICT:") || counts != (Counts{Tables: 16, ReachPass: 16}) {
+		t.Fatalf("contradiction: %+v %v", counts, err)
+	}
+}
+
 func TestSolveBounds(t *testing.T) {
 	for _, size := range []struct{ states, events int }{{1, MaxRows + 1}, {2, 10}} {
 		o := &oracle{domains: domains{States: make([]string, size.states), Events: make([]string, size.events)}}
@@ -118,5 +169,11 @@ func TestCanceledMachineSearch(t *testing.T) {
 	}
 	if _, err := checkHistory(ctx, o, implementation{Next: []int{0}}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled replay: %v", err)
+	}
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	counts, err = enumerate(ctx, o, func(_ int, _ []int) { cancel() })
+	if !errors.Is(err, context.Canceled) || counts != (Counts{Tables: 1, ReachPass: 1, Solutions: 1}) {
+		t.Fatalf("canceled on last visit: %+v %v", counts, err)
 	}
 }

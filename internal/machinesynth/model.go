@@ -26,7 +26,10 @@ func loadOracle(ctx context.Context, source string) (*oracle, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &oracle{domains: m.domains, Initial: r.Initial, Goal: r.Goal, Retain: r.Retain, Safe: r.Safe, Receipt: r.Receipt}, nil
+	return &oracle{
+		domains: m.domains, Initial: r.Initial, Goal: r.Goal, Retain: r.Retain,
+		Safe: r.Safe, Receipt: r.Receipt, transitions: m.transitions,
+	}, nil
 }
 
 func runImplementation(ctx context.Context, d domains, source []byte) (implementation, error) {
@@ -43,8 +46,9 @@ func runImplementation(ctx context.Context, d domains, source []byte) (implement
 
 type machineModel struct {
 	domains
-	program *types.Program
-	emitted bool
+	program     *types.Program
+	emitted     bool
+	transitions []int
 }
 
 type machineRole struct {
@@ -75,10 +79,9 @@ func checkMachine(ctx context.Context, source string, want *domains) (*machineMo
 		return nil, err
 	}
 	file.Name = "machine.gt"
-	for _, c := range file.Comments {
-		if strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(c.Text, "//")), "go4t:") {
-			return nil, fmt.Errorf("%s: machine synthesis does not accept directives", c.Pos)
-		}
+	directives, err := transitionDirectives(file.Comments, want != nil)
+	if err != nil {
+		return nil, err
 	}
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
@@ -105,6 +108,9 @@ func checkMachine(ctx context.Context, source string, want *domains) (*machineMo
 	}
 	m := &machineModel{program: p, emitted: want != nil}
 	if err := m.bind(mods[len(mods)-1].Path); err != nil {
+		return nil, err
+	}
+	if err := m.bindTransitions(directives); err != nil {
 		return nil, err
 	}
 	if want != nil {
@@ -180,6 +186,67 @@ func (m *machineModel) bind(owner string) error {
 		roots = append(roots, f.Name)
 	}
 	return laws.CheckModelDependencies(p, roots)
+}
+
+type transitionDirective struct {
+	pos ast.Pos
+	Answer
+}
+
+// Reject unrelated recipe directives before trying to bind history roles.
+func transitionDirectives(comments []ast.Comment, emitted bool) ([]transitionDirective, error) {
+	var rows []transitionDirective
+	for _, c := range comments {
+		text := strings.TrimSpace(strings.TrimPrefix(c.Text, "//"))
+		if !strings.HasPrefix(text, "go4t:") {
+			continue
+		}
+		fields := strings.Fields(text)
+		if emitted || fields[0] != "go4t:transition" {
+			return nil, fmt.Errorf("%s: unsupported machine directives: //%s", c.Pos, fields[0])
+		}
+		if c.Trailing {
+			return nil, fmt.Errorf("%s: //go4t:transition directives must be standalone comments", c.Pos)
+		}
+		if len(fields) != 4 {
+			return nil, fmt.Errorf("%s: expected //go4t:transition STATE EVENT NEXT", c.Pos)
+		}
+		rows = append(rows, transitionDirective{c.Pos, Answer{fields[1], fields[2], fields[3]}})
+	}
+	return rows, nil
+}
+
+// Bind source spellings against the checked enums, never compiler ordinals.
+func (m *machineModel) bindTransitions(rows []transitionDirective) error {
+	for _, d := range rows {
+		state := slices.Index(m.States, d.State)
+		event := slices.Index(m.Events, d.Event)
+		next := slices.Index(m.States, d.Next)
+		switch {
+		case state < 0:
+			return fmt.Errorf("%s: //go4t:transition: unknown State %q", d.pos, d.State)
+		case event < 0:
+			return fmt.Errorf("%s: //go4t:transition: unknown Event %q", d.pos, d.Event)
+		case next < 0:
+			return fmt.Errorf("%s: //go4t:transition: unknown next State %q", d.pos, d.Next)
+		}
+		if m.transitions == nil {
+			m.transitions = make([]int, len(m.States)*len(m.Events))
+			for i := range m.transitions {
+				m.transitions[i] = -1
+			}
+		}
+		row := state*len(m.Events) + event
+		if prev := m.transitions[row]; prev >= 0 {
+			kind := "duplicate"
+			if prev != next {
+				kind = "conflicting"
+			}
+			return fmt.Errorf("%s: %s //go4t:transition for (%s, %s)", d.pos, kind, d.State, d.Event)
+		}
+		m.transitions[row] = next
+	}
+	return nil
 }
 
 // CheckProgram proves the statements it is given. Also require one actual,

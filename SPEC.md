@@ -1012,11 +1012,37 @@ ordinary go4t source; neither changes the meaning of a law or proof below.
 instead takes the [standalone history profile](docs/adr/0068-history-machine-synthesis.md).
 It executes the five model functions, selects a unique complete machine, then
 checks the [bound operator](docs/adr/0069-history-operators.md) in the invoking
-Go module. This profile accepts neither directives nor a supplied `step`.
+Go module. This profile rejects a supplied `step` and all directives except
+explicit transition requirements described below.
 It requires distinct Finite IR v1 constructor names (`[A-Z][A-Za-z0-9]*`,
 excluding `State` and `Event`), at most 16,384 rows and 1,000,000 candidate
 tables. `BOUNDED` does not imply `CONFLICT`. Ordinary `check` of the generated
 source verifies the row and recipe laws, not admission, execution or API effects.
+
+**Interactive history synthesis.**
+
+`go4t synth FILE.gt --interactive` uses the same history model and limits.
+A standalone `//go4t:transition STATE EVENT NEXT` constrains the destination
+of one `(State, Event)` row, including an unreachable row. All names must
+belong to their declared enums. Reject duplicate rows even with equal
+answers. Constraints never exempt a reachable edge from history validation.
+Only history synthesis interprets these directives, not ordinary `check`.
+
+After exhaustive enumeration, consider only rows on which surviving complete
+tables differ. Choose a row minimizing the largest answer bucket, breaking
+ties by `State`, then `Event` declaration order. Offer only positive buckets
+in state declaration order. Each explicit choice selects one bucket. Never
+infer an answer from its order or size. A named `--answer State,Event=Next`
+must match the next question; surplus or impossible answers are errors.
+Zero tables is `CONFLICT`; incomplete search is neither a choice nor a
+conflict. Only a unique complete table may be emitted. The refined input
+must reproduce the selected initial state and all rows and pass the normal
+[history checks](docs/adr/0071-interactive-history-synthesis.md).
+
+`--json` never reads stdin. A remaining question produces an
+`UNDERSPECIFIED` transcript, exit 1 and no directory. Successful `-o`
+publishes a fresh review directory. Never change the original input or
+silently prompt on other command paths.
 
 The [finite record fragment](docs/adr/0040-finite-record-synthesis.md) admits
 one flat record argument with Bool or nullary-enum fields. Its guards can
@@ -1805,6 +1831,7 @@ go4t check [--full-types] [--trace-rewrites[=LAW]] DIR/...
 go4t verify --base REV [--head REV] [--func NAME] [--engine auto|finite|smt] [DIR|DIR/...]
 go4t extract GO_PACKAGE --func NAME [-o NEW_FILE.gt]
 go4t synth FILE.gt [--plan auto] [-o FILE.gt]
+go4t synth FILE.gt --interactive [--answer State,Event=Next]... [--json] [-o NEW_DIR]
 go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go DIR [--limit N] [--timeout DURATION]
 go4t controller FILE.gt -o DIR
 go4t controller FILE.gt --machine-binding BINDING.json -o NEW_DIR

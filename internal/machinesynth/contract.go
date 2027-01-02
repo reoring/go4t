@@ -38,6 +38,7 @@ type oracle struct {
 	domains
 	Initial                     int
 	Goal, Retain, Safe, Receipt []bool
+	transitions                 []int // required next by row; -1 for free rows, nil if none are fixed
 }
 
 // implementation is a total table, state-major, with a separate initial value.

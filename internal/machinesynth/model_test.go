@@ -57,12 +57,39 @@ func TestMachineRejectsIgnoredInputs(t *testing.T) {
 	}
 }
 
+func TestMachineRejectsInvalidTransitionsBeforeBuild(t *testing.T) {
+	t.Setenv("PATH", "")
+	const row = "//go4t:transition Cold Sync Cold\n"
+	for _, tc := range []struct{ extra, want string }{
+		{"//go4t:transition", "expected //go4t:transition STATE EVENT NEXT"},
+		{"//go4t:transition Cold Sync", "expected //go4t:transition STATE EVENT NEXT"},
+		{"//go4t:transition Cold Sync Warm extra", "expected //go4t:transition STATE EVENT NEXT"},
+		{"func extra() Bool { true } //go4t:transition Cold Sync Warm", "standalone"},
+		{"//go4t:transition Hot Sync Cold", `unknown State "Hot"`},
+		{"//go4t:transition Sync Sync Cold", `unknown State "Sync"`},
+		{"//go4t:transition Cold Warm Cold", `unknown Event "Warm"`},
+		{"//go4t:transition Cold Sync Flip", `unknown next State "Flip"`},
+		{row + row, "duplicate //go4t:transition"},
+		{row + "//go4t:transition Cold Sync Warm", "conflicting //go4t:transition"},
+		{row + "//go4t:allowed legal", "unsupported machine directive"},
+		{row + "func step(s State, e Event) State { s }", "must not supply step"},
+	} {
+		o, err := loadOracle(context.Background(), bindingRequirements+tc.extra)
+		if o != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: want %q before execution, got %+v, %v", tc.extra, tc.want, o, err)
+		}
+	}
+}
+
 func TestOracleBoundsBeforeBuild(t *testing.T) {
 	// Two states and ten events would require 2^20 complete tables.
 	source := strings.Replace(bindingRequirements, "Sync | Flip", "A | B | C | D | E | F | G | H | I | J", 1)
 	t.Setenv("PATH", "")
-	if o, err := loadOracle(context.Background(), source); o != nil || err == nil || !strings.Contains(err.Error(), "BOUNDED") {
-		t.Fatalf("expected the table bound without invoking Go, got %+v, %v", o, err)
+	// Fixing one row would halve the candidate space, but not the budget.
+	for _, extra := range []string{"", "//go4t:transition Cold A Cold"} {
+		if o, err := loadOracle(context.Background(), source+extra); o != nil || err == nil || !strings.Contains(err.Error(), "BOUNDED") {
+			t.Fatalf("expected the table bound without invoking Go, got %+v, %v", o, err)
+		}
 	}
 }
 
@@ -78,6 +105,7 @@ law row1() { step(Warm, Sync) == Warm } proof { refl }
 func TestImplementationRequiresCompleteCheckedRows(t *testing.T) {
 	d := domains{States: []string{"Cold", "Warm"}, Events: []string{"Sync"}}
 	for _, tc := range []struct{ old, replacement, want string }{
+		{"package core", "package core\n//go4t:transition Cold Sync Cold", "unsupported machine directive"},
 		{"Cold | Warm", "Warm | Cold", "domain"},
 		{"Sync deriving", "Sync | Flip deriving", "domain"},
 		{"law row1() { step(Warm, Sync) == Warm } proof { refl }", "", "missing step equation"},
