@@ -1,0 +1,12 @@
+source TestPause
+cut live.paused
+invoke reconcile
+client h.client
+track newHarness hooks *v1.ConfigMap
+watch target peer
+case expiry withdraw
+target.Data["state"] = "expired"
+update target
+case label preserve
+target.Labels = map[string]string{"note": "updated"}
+update target

@@ -75,6 +75,7 @@ ADRs written in Japanese carry an English summary.
 | [0070](0070-history-api-compatibility.md) | Compare generated history API contracts and replay stored objects in both directions | Integration |
 | [0071](0071-interactive-history-synthesis.md) | Resolve history ambiguity through minimax questions and recheck explicit answers | Integration |
 | [0072](0072-incremental-history-synthesis.md) | Reuse per-table observations across revisions and freshly certify the result | Integration |
+| [0073](0073-test-observation.md) | Observe existing fake-client tests and amplify selected branches | Experimental |
 
 The [standard-library law reach report](../laws-std-reach.md) is a generated
 snapshot maintained by `laws/taint_reach_test.go`, not a decision record.

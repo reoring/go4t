@@ -1837,6 +1837,8 @@ go4t check [--full-types] [--trace-rewrites[=LAW]] FILE.gt|DIR...
 go4t build [--full-types] [-o FILE | --emit-go DIR [--package NAME]] FILE.gt|DIR...
 go4t run [--full-types] FILE.gt|DIR... [-- args...]
 go4t test FILE.gt|DIR...
+go4t observe DIR [--timeout DURATION]
+go4t amplify DIR --plan FILE [--timeout DURATION]
 go4t test MODEL --property NAME [--trials N] [--seed N] [--shrink] [--timeout DURATION] [--emit-witness NEW_DIR]
 go4t test MODEL --replay DIR
 go4t test MODEL (--campaign NAME [--guide NAME|coverage] | --property NAME --guide NAME|coverage) [--harvest first|all] [--trials N] [--seed N] [--max-findings N] [--shrink] [--timeout DURATION] [--regressions DIR] [--corpus DIR] [--emit-report NEW_DIR]
@@ -2367,6 +2369,24 @@ and `go4t`; otherwise the diagnostic is
 `extern "<pkg>" requires a Go module: run inside a directory with go.mod that provides it`.
 The temporary module never copies unrelated application dependencies or downloads
 third-party packages.
+
+#### Experimental Go test observation
+
+`observe` and `amplify` compile private overlays of one trusted local Go
+package. The total positive `--timeout` defaults to two minutes. These
+commands execute tests, including initialization, in the target directory;
+they do not isolate I/O. The program and any amplification plan must be
+trusted. Neither command modifies the law checker or produces a proof.
+
+`observe` checks an exact-delete hypothesis for an exercised fake-client
+call site and concrete type, using separate UID and resourceVersion omission
+trials against existing assertions. No inferred rule applies to a different
+site by type alone. `amplify` replays a selected Go test prefix with explicit
+variations and checks independently specified preservation or withdrawal.
+See [the CLI contract](docs/cli.md#observe-and-amplify-go-tests) for supported
+syntax and limits. Only `TESTED` exits zero. `UNKNOWN`, `VIOLATION` and
+`TEST_FAILED` are nonzero JSON outcomes. Invalid inputs and operational
+errors are diagnostics, not evidence of a violation.
 
 ### 8.3 Externs and bind
 

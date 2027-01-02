@@ -15,6 +15,8 @@
 | `go4t controller FILE.gt --machine-binding BINDING.json -o NEW_DIR` | [履歴から Operator と CRD を生成する](#履歴から-operator-と-crd-を生成する)。 |
 | `go4t diff --before OLD.gt --after NEW.gt [--json]` | [状態機械の意味差分を調べる](#状態機械の意味差分を調べる)。最短の相違履歴も表示。 |
 | `go4t diff --before OLD.gt --after NEW.gt --before-binding OLD.json --after-binding NEW.json` | [API と保存済み履歴の互換性を調べる](#api-と保存済み履歴の互換性を調べる)。 |
+| `go4t observe DIR [--timeout DURATION]` | [既存のテストから削除条件を検査する](#既存-go-テストの観測と増幅)（実験機能）。 |
+| `go4t amplify DIR --plan FILE [--timeout DURATION]` | [既存テストの入力を変えて追加検査する](#既存-go-テストの観測と増幅)（実験機能）。 |
 | `go4t analyze ./...` | Go の各関数を抽出できるか調査。証明ではない。 |
 | `go4t check ./...` | `//go4t:verify` の付いた Go 関数を抽出し、各パッケージの法則を検査。[例](../examples/direct-go/check.gt) |
 | `go4t verify --base REV [--head REV]` | 変更した Go 関数を版間で比較。`--head` 省略時は作業ツリー。 |
@@ -87,6 +89,52 @@ Go のビルド診断は stderr に出力し、失敗時は非ゼロで終了し
 
 終了コード:通常の IO エラーは 1、捕捉されない action panic は 2。プログラム内での回復は
 `io.tryIO(action) : IO[Result[io.IoError, A]]`。
+
+## 既存 Go テストの観測と増幅
+
+どちらもローカルの Go パッケージを一つ指定します。パッケージの初期化処理、
+テスト、計画内の Go コードを実行します。**信頼できる、何度実行してもよい
+テスト専用の環境**で使ってください。一時的なオーバーレイはサンドボックスでは
+ありません。実環境の接続先や資格情報は渡さないでください。実行時は `GOFLAGS`
+を空にして `-mod=readonly` を指定し、モジュールの取得を無効にします。
+例では `controller/go.mod` に合う Go と取得済みの依存が必要です。
+
+```sh
+cd controller
+go mod download
+go4t observe ./testdata/observe
+go4t amplify ./testdata/observe --plan testdata/observe/changes.amp
+```
+
+`observe` に注釈や対応表は不要です。パッケージ内テストの
+`fake.NewClientBuilder()…Build()` と、削除の UID・resourceVersion を検査する
+箇所を探します。二つの前提条件を一つずつ外して同じ検査が失敗した場合に、
+同じ呼び出し箇所・同じ型の別の削除にもその条件が必要と仮定して調べます。
+根拠となったテストしか実行できなければ、ほかのテストへの適用は未判定です。
+対象はトップレベルのテストで、二つのポインタの nil 検査と参照先の `!=` 比較を
+`||` で結び、失敗時に `t.Fatal` または `t.Fatalf` を一度呼ぶ形式です。
+名前付きの型へのポインタと、削除オプションなし、または `client.Preconditions`
+の値一つに対応します。根拠を探す実行は最大 32 回。`limited`、`unknown`、
+`skipped`、`excluded` も確認してください。一致は全削除を検査した意味ではありません。
+照合対象は `Delete` に渡されたオブジェクトです。実サーバーの最新状態や
+所有権は証明しません。例外が正当な場合もあるため、検出結果は確認してください。
+
+`amplify` は[計画](../controller/testdata/observe/changes.amp)で[元のテスト](../controller/testdata/observe/cleanup_test.go)
+と変更点を指定します。`source` はテスト名、`cut` は差し替える代入、
+`invoke` は再実行する操作、`client` は利用するクライアント、`track` は
+初期化関数・インターセプター変数・対象のポインタ型、`watch` は対象と
+保護する別オブジェクトです。各 `case` で準備をやり直し、入力を変えて操作を
+再実行します。`preserve` は同じ UID のまま削除なし、`withdraw` は削除 1 回と
+対象の消失を要求します。同期クライアントと毎回同じ初期状態を使い、`ctx` と
+二つのオブジェクトのポインタを用意します。一意な代入の前後で同じ操作文を
+使い、インターセプターは `:=` で宣言します。削除時は最新の UID と
+resourceVersion を `client.Preconditions` の値一つで渡します。
+通常のテストは別に実行してください。
+
+JSON の `TESTED`（終了 0）は実行した検査の一致だけを示します。
+`VIOLATION`、`TEST_FAILED`、`UNKNOWN` は終了 1。入力エラー、ビルド失敗、
+時間切れは反例に数えません。全体の `--timeout` は既定 `2m`、テスト出力は
+1 回 8 MiB までです。[ADR 0073](adr/0073-test-observation.md) も参照してください。
 
 ## 実装が未確定の仕様を編集する
 

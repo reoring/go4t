@@ -3,7 +3,7 @@ module github.com/reoring/go4t/controller
 go 1.26.9
 
 require (
-	github.com/reoring/go4t v0.0.0
+	github.com/reoring/go4t v0.18.0
 	k8s.io/api v0.37.0
 	k8s.io/apiextensions-apiserver v0.36.0
 	k8s.io/apimachinery v0.37.0

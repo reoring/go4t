@@ -15,6 +15,8 @@
 | `go4t controller FILE.gt --machine-binding BINDING.json -o NEW_DIR` | [Derive a history operator](#derive-a-history-operator) and its CRD in the current Go module. |
 | `go4t diff --before OLD.gt --after NEW.gt [--json]` | [Compare history machines](#compare-history-machines) and find a shortest distinguishing history. |
 | `go4t diff --before OLD.gt --after NEW.gt --before-binding OLD.json --after-binding NEW.json` | [Check API and saved histories](#check-api-and-saved-histories) for an upgrade or rollback. |
+| `go4t observe DIR [--timeout DURATION]` | [Check exact deletions across existing fake-client tests](#observe-and-amplify-go-tests) (experimental). |
+| `go4t amplify DIR --plan FILE [--timeout DURATION]` | [Exercise variations of a Go test](#observe-and-amplify-go-tests) (experimental). |
 | `go4t extract DIR --func NAME [-o NEW_FILE.gt]` | Extract a pure Go function and its local helpers. |
 | `go4t verify --against DIR FILE.gt\|DIR` | Compare executable return values on a finite domain or validate scalar Go via Z3. |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | Check reachable states, reporting a shortest violating event path. |
@@ -94,6 +96,71 @@ Checking and building can have separate entries because their shim import paths
 differ. Missing or unparsable entries are regenerated, and cache write failures
 do not prevent compilation. `GO4T_TRACE=1` reports per-package cache hits,
 misses, disabled caching, and cache errors on stderr.
+
+## Observe and amplify Go tests
+
+These experimental commands execute **trusted local code**, including package
+initializers and test helpers. A plan contains executable Go. Use repeatable,
+disposable tests without access to live services, credentials or important
+data. A private test overlay is not a sandbox. Run from a checkout with the
+target toolchain and dependencies already available (the commands disable
+module downloads, clear `GOFLAGS` and use `-mod=readonly`). The example
+needs the separate `controller` module's Go version.
+
+```sh
+cd controller
+go mod download
+go4t observe ./testdata/observe
+go4t amplify ./testdata/observe --plan testdata/observe/changes.amp
+```
+
+`observe` needs no annotations or plan. It looks for direct
+`fake.NewClientBuilder()…Build()` calls in internal tests and evidence of
+both UID and resourceVersion checks. It runs selected tests repeatedly,
+omitting one deletion precondition at a time. If both changes trigger the
+same existing guard, it tests the hypothesis that other exercised deletes
+from the same call site and concrete type require both matching values.
+The calibration test itself does not establish propagation. There must
+be an observation in a different test. The current profile recognizes
+a top-level test with an `if` disjunction checking each captured pointer
+for nil and comparing its dereferenced value with `!=`, then one
+`t.Fatal` or `t.Fatalf`. It supports named pointer objects and either a
+single `client.Preconditions` value or no delete options. It does not
+execute arbitrary option methods a second time. Calibration stops after
+32 test invocations; the report distinguishes `limited`, `anchors`,
+`unknown`, `excluded`, `skipped`, `matched` and `violations`. A match
+does not imply every deletion or test was instrumented.
+The reference is the object passed to `Delete`, **not** a live server read.
+This cannot certify ownership, an unexercised branch, or a legitimate
+exception to the hypothesis. Unsupported calls and absent evidence are
+not matches. Recalibrate on every build; never transfer a result by line
+number to another revision.
+
+`amplify` uses the [plan](../controller/testdata/observe/changes.amp) and
+[original test](../controller/testdata/observe/cleanup_test.go). `source`
+selects a test, `cut` identifies the first assignment to replace and `invoke`
+selects the action to repeat. `client` identifies the fake client. `track`
+names a helper, its interceptor variable and a concrete pointer type;
+`watch` names the target and peer. Each `case NAME preserve|withdraw` runs
+the setup prefix afresh, applies the following trusted Go statements
+(`update NAME` writes a fixture change), and repeats the action.
+The plan supplies the expected outcome, never a recording of the result.
+Check the actual target and peer after the action. Retention requires the
+same target and no deletion; withdrawal requires absence and one deletion.
+Use synchronous clients and a deterministic prefix with `ctx` and two
+named object pointers in scope. The named action statement must be the
+same on both sides of the unique cut assignment. The harness must declare
+the interceptor with `:=`. When deleting, pass one `client.Preconditions`
+value containing the live UID and resourceVersion. Other option forms
+are not evaluated by the instrument. Generated cases supplement, not
+replace, ordinary tests.
+
+Both commands report JSON. `TESTED` (exit 0) means only the observed checks
+matched. `VIOLATION`, `TEST_FAILED` and `UNKNOWN` exit 1. Inspect the
+evidence before acting on a finding. A malformed plan, build failure or
+timeout is an error, not a counterexample. `--timeout` bounds the whole
+command (default `2m`); test output is limited to 8 MiB per invocation.
+See [ADR 0073](adr/0073-test-observation.md).
 
 ## Edit an unresolved specification
 

@@ -1,0 +1,237 @@
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"os"
+	"reflect"
+	"testing"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+)
+
+// Only the exported fields cross the process boundary. Neither the objects
+// nor their seed digests are written to logs or to the observation file.
+type go4tAmplifySample struct {
+	Code string
+	Deletes int
+	Present, Same, Peer bool
+
+	seed [sha256.Size]byte
+	seeded bool
+	target, peer go4tAmplifyObject
+	reader client.Reader
+	hook *go4tAmplifyHook
+}
+
+func go4tAmplifyRun(t *testing.T, names []string, replay func(*testing.T, *go4tAmplifySample, int)) {
+	samples := make([]go4tAmplifySample, len(names))
+	t.Cleanup(func() {
+		var first *[sha256.Size]byte
+		for i := range samples {
+			if !samples[i].seeded {
+				continue
+			}
+			if first == nil {
+				first = &samples[i].seed
+			} else if *first != samples[i].seed {
+				for j := range samples {
+					samples[j].Code = "unstable"
+				}
+				break
+			}
+		}
+		data, err := json.Marshal(samples)
+		if err != nil || os.WriteFile(os.Getenv("GO4T_AMPLIFY_RESULT"), data, 0600) != nil {
+			t.Fatal("amplify: cannot save observations")
+		}
+	})
+	for i, name := range names {
+		t.Run(name, func(t *testing.T) {
+			s := &samples[i]
+			t.Cleanup(func() {
+				if t.Skipped() {
+					s.Code = "skipped"
+				}
+			})
+			replay(t, s, i)
+		})
+	}
+}
+
+func go4tAmplifyUpdate(t *testing.T, ctx context.Context, c client.Writer, obj client.Object) {
+	if err := c.Update(ctx, obj); err != nil {
+		t.Fatal("amplify: update failed")
+	}
+}
+
+type go4tAmplifyObject struct {
+	typ reflect.Type
+	key client.ObjectKey
+	uid string
+}
+
+func (o *go4tAmplifyObject) matches(obj client.Object) bool {
+	return reflect.TypeOf(obj) == o.typ && client.ObjectKeyFromObject(obj) == o.key
+}
+
+// A zero destination is essential: a Get that omits a field must never
+// inherit an ID, version or payload from the expected object.
+func (o *go4tAmplifyObject) read(ctx context.Context, c client.Reader) (client.Object, bool) {
+	x := reflect.New(o.typ.Elem()).Interface().(client.Object)
+	err := c.Get(ctx, o.key, x)
+	if apierrors.IsNotFound(err) {
+		return nil, true
+	}
+	return x, err == nil && o.matches(x)
+}
+
+func (o *go4tAmplifyObject) load(ctx context.Context, c client.Reader, dst client.Object) bool {
+	v := reflect.ValueOf(dst)
+	if v.Kind() != reflect.Pointer || v.IsNil() || dst.GetName() == "" {
+		return false
+	}
+	o.typ, o.key = v.Type(), client.ObjectKeyFromObject(dst)
+	x, ok := o.read(ctx, c)
+	if !ok || x == nil || x.GetUID() == "" {
+		return false
+	}
+	o.uid = string(x.GetUID())
+	v.Elem().Set(reflect.ValueOf(x).Elem())
+	return true
+}
+
+func (o *go4tAmplifyObject) same(x client.Object) bool {
+	return x != nil && string(x.GetUID()) == o.uid
+}
+
+func (s *go4tAmplifySample) load(ctx context.Context, c client.Reader, target, peer client.Object) bool {
+	// This one private lookup also binds the action window to the actual
+	// intercepted client. Zero observed deletes without a hook prove nothing.
+	lookup := context.WithValue(ctx, go4tAmplifyLookup{}, s)
+	loaded := s.target.load(lookup, c, target)
+	if s.hook == nil {
+		s.Code = "hook"
+		return false
+	}
+	if !loaded || !s.peer.load(ctx, s.reader, peer) || s.target.matches(peer) {
+		s.Code = "seed"
+		return false
+	}
+	data, err := json.Marshal([]client.Object{target, peer})
+	if err != nil {
+		s.Code = "seed"
+		return false
+	}
+	s.seed, s.seeded = sha256.Sum256(data), true
+	return true
+}
+
+func (s *go4tAmplifySample) start(ctx context.Context) bool {
+	// The perturbation itself must not already have removed or replaced a
+	// watched object. Only the replayed action may satisfy the relation.
+	for _, o := range []*go4tAmplifyObject{&s.target, &s.peer} {
+		x, ok := o.read(ctx, s.reader)
+		if !ok || !o.same(x) {
+			s.Code = "before"
+			return false
+		}
+	}
+	s.hook.active = s
+	return true
+}
+
+func (s *go4tAmplifySample) stop() { s.hook.active = nil }
+
+func (s *go4tAmplifySample) finish(ctx context.Context) {
+	s.stop()
+	if s.Code != "" {
+		return
+	}
+	target, ok := s.target.read(ctx, s.reader)
+	peer, otherOK := s.peer.read(ctx, s.reader)
+	if !ok || !otherOK {
+		s.Code = "read"
+		return
+	}
+	s.Present, s.Same, s.Peer = target != nil, s.target.same(target), s.peer.same(peer)
+	s.Code = "observed"
+}
+
+func (s *go4tAmplifySample) deleting(ctx context.Context, c client.Reader, obj client.Object, opts []client.DeleteOption) {
+	s.Deletes++
+	if s.Deletes > 1 {
+		s.Code = "duplicate"
+		return
+	}
+	if !s.target.matches(obj) {
+		s.Code = "operation"
+		return
+	}
+	// Re-read immediately before forwarding the call. The action may itself
+	// have changed resourceVersion since the perturbation was persisted.
+	live, ok := s.target.read(ctx, c)
+	if !ok || live == nil || live.GetResourceVersion() == "" {
+		s.Code = "read"
+		return
+	}
+	// Don't execute user-defined option methods twice.
+	var pre client.Preconditions
+	if len(opts) != 0 {
+		var known bool
+		pre, known = opts[0].(client.Preconditions)
+		if !known || len(opts) != 1 {
+			s.Code = "options"
+			return
+		}
+	}
+	if !s.target.same(live) || pre.UID == nil || *pre.UID != live.GetUID() ||
+		pre.ResourceVersion == nil || *pre.ResourceVersion != live.GetResourceVersion() {
+		s.Code = "preconditions"
+	}
+}
+
+// One synchronous action at a time per harness, including callers that derive
+// a new context. Keep the original interceptors and delegate exactly once.
+type go4tAmplifyHook struct { active *go4tAmplifySample }
+type go4tAmplifyLookup struct{}
+
+func go4tAmplifyTrack[T client.Object](hooks interceptor.Funcs) interceptor.Funcs {
+	hook := new(go4tAmplifyHook)
+	get, del, all := hooks.Get, hooks.Delete, hooks.DeleteAllOf
+	hooks.Get = func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+		if s, ok := ctx.Value(go4tAmplifyLookup{}).(*go4tAmplifySample); ok {
+			if _, tracked := obj.(T); tracked {
+				s.hook, s.reader = hook, c
+			}
+			return c.Get(ctx, key, obj, opts...)
+		}
+		if get != nil {
+			return get(ctx, c, key, obj, opts...)
+		}
+		return c.Get(ctx, key, obj, opts...)
+	}
+	hooks.Delete = func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+		if s := hook.active; s != nil {
+			if _, tracked := obj.(T); tracked || s.peer.matches(obj) {
+				s.deleting(ctx, c, obj, opts)
+			}
+		}
+		if del != nil {
+			return del(ctx, c, obj, opts...)
+		}
+		return c.Delete(ctx, obj, opts...)
+	}
+	hooks.DeleteAllOf = func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteAllOfOption) error {
+		if s := hook.active; s != nil && s.Code == "" && (reflect.TypeOf(obj) == s.target.typ || reflect.TypeOf(obj) == s.peer.typ) {
+			s.Code = "bulk"
+		}
+		if all != nil {
+			return all(ctx, c, obj, opts...)
+		}
+		return c.DeleteAllOf(ctx, obj, opts...)
+	}
+	return hooks
+}

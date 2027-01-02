@@ -1,0 +1,110 @@
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+// These events stay inside the runner. Never serialize objects, options,
+// error messages or test output into the public evidence.
+type go4tObserveDelete struct {
+	Test, Function, File, Type string
+	Line int
+	Serial uint64
+	Excluded, Known, UID, RV bool
+	Omit string
+}
+
+var go4tObserveTarget go4tObserveDelete
+var go4tObserveSerial atomic.Uint64
+
+func init() {
+	if target := os.Getenv("GO4T_OBSERVE_OMIT"); target != "" {
+		if err := json.Unmarshal([]byte(target), &go4tObserveTarget); err != nil {
+			panic("invalid go4t observation request")
+		}
+	}
+	fmt.Println("\ngo4t-observe: start")
+}
+
+func go4tObserveEmit(event any) {
+	data, _ := json.Marshal(event)
+	fmt.Printf("\ngo4t-observe: %s\n", data)
+}
+
+func go4tObserveNil(t *testing.T, guard int, field string, missing bool) bool {
+	if !t.Failed() && !t.Skipped() {
+		go4tObserveEmit(struct {
+			Test string
+			Guard int
+			Field string
+			Missing bool
+		}{t.Name(), guard, field, missing})
+	}
+	return missing
+}
+
+type go4tObserveClient struct {
+	client.WithWatch
+	t *testing.T
+}
+
+func go4tObserveWrap(t *testing.T, c client.WithWatch) client.WithWatch {
+	return &go4tObserveClient{c, t}
+}
+
+func (c *go4tObserveClient) Unwrap() client.WithWatch { return c.WithWatch }
+
+func (c *go4tObserveClient) Delete(ctx context.Context, obj client.Object, opts ...client.DeleteOption) error {
+	fmt.Println("\ngo4t-observe: pending")
+	e := go4tObserveDelete{Test: c.t.Name(), Serial: go4tObserveSerial.Add(1)}
+	var pcs [1]uintptr
+	n := runtime.Callers(2, pcs[:])
+	frame, _ := runtime.CallersFrames(pcs[:n]).Next()
+	e.Function, e.File, e.Line = frame.Function, filepath.Base(frame.File), frame.Line
+	e.Excluded = strings.HasSuffix(e.File, "_test.go")
+	v := reflect.ValueOf(obj)
+	if !e.Excluded && e.Function != "" && frame.File != "" && e.Line > 0 && v.Kind() == reflect.Pointer && !v.IsNil() {
+		typ := v.Type().Elem()
+		e.Type = typ.PkgPath() + "." + typ.Name()
+		// Never replay arbitrary ApplyToDelete methods. Only a single value
+		// Preconditions or an empty option list has a known interpretation.
+		var pre client.Preconditions
+		known := len(opts) == 0
+		if len(opts) == 1 {
+			pre, known = opts[0].(client.Preconditions)
+		}
+		if known && typ.Name() != "" && typ.PkgPath() != "" {
+			uid, rv := obj.GetUID(), obj.GetResourceVersion()
+			e.Known = uid != "" && rv != ""
+			e.UID = pre.UID != nil && *pre.UID == uid
+			e.RV = pre.ResourceVersion != nil && *pre.ResourceVersion == rv
+		}
+		if e.Known && e.UID && e.RV && go4tObserveTarget.Omit != "" {
+			// Perturb just this occurrence, not every call in the test.
+			target := go4tObserveTarget
+			target.Omit = ""
+			if e == target {
+				e.Omit = go4tObserveTarget.Omit
+				if e.Omit == "UID" {
+					pre.UID = nil
+				} else {
+					pre.ResourceVersion = nil
+				}
+				opts = []client.DeleteOption{pre}
+			}
+		}
+	}
+	err := c.WithWatch.Delete(ctx, obj, opts...)
+	go4tObserveEmit(e)
+	return err
+}
