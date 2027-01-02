@@ -16,6 +16,8 @@ runtime dependency. Neither path needs an AI service.
 **New in v0.18.0:** [derive and recheck an integer function](docs/cli.md#publish-and-recheck-a-scalar-bundle)
 with Z3, or [resolve an incomplete history model](docs/cli.md#resolve-an-incomplete-history-model)
 and [compare two versions](docs/cli.md#compare-history-machines) without a solver.
+You can also [observe and amplify existing Go tests](docs/cli.md#observe-and-amplify-go-tests)
+with the experimental fake-client tools.
 
 ## Start with the laws
 

@@ -24,6 +24,10 @@ the grammar, standard library and Go ABI may change between minor versions.
 - `controller --machine-binding` generates a history operator and CRD in
   a consuming Go module. The [release approval example](docs/cli.md#release-approval-example)
   includes experimental contract synthesis tests, not a general contract CLI.
+- Experimental `observe` and `amplify` reuse existing controller-runtime
+  fake-client tests. Check deletion preconditions across exercised calls or
+  replay a test with explicit changes. Run only on trusted local code.
+  [Scope and examples](docs/cli.md#observe-and-amplify-go-tests).
 
 ## [0.17.0] - 2026-12-31
 
