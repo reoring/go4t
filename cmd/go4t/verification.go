@@ -54,6 +54,8 @@ func runVerification(command string, args []string) error {
 	switch command {
 	case "synth", "controller":
 		return runSynthesis(flags, args)
+	case "diff":
+		return runDiff(flags, args)
 	case "extract":
 		return runExtract(flags, args)
 	case "verify":

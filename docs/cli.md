@@ -11,6 +11,7 @@
 | `go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR` | [Compare a replacement with the original Go function](#keep-the-original-go-signature) before publishing a review bundle. |
 | `go4t controller FILE.gt -o DIR` | [Generate an OwnedConfigMap or WebApplication reconciler](#generate-a-controller) for a typed Kubernetes API. |
 | `go4t controller FILE.gt --machine-binding BINDING.json -o NEW_DIR` | [Derive a history operator](#derive-a-history-operator) and its CRD in the current Go module. |
+| `go4t diff --before OLD.gt --after NEW.gt [--json]` | [Compare history machines](#compare-history-machines) and find a shortest distinguishing history. |
 | `go4t extract DIR --func NAME [-o NEW_FILE.gt]` | Extract a pure Go function and its local helpers. |
 | `go4t verify --against DIR FILE.gt\|DIR` | Compare executable return values on a finite domain or validate scalar Go via Z3. |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | Check reachable states, reporting a shortest violating event path. |
@@ -598,6 +599,38 @@ State, edge, depth and time bounds apply to the detailed model. Defaults:
 restoration. A cut graph is never published. Opt in for repeated checks;
 enumeration and correspondence can cost more than a single direct search.
 See [ADR 0052](adr/0052-checked-behavioral-abstraction.md) for scope.
+
+## Compare history machines
+
+Compare two trusted [history requirements](adr/0068-history-machine-synthesis.md)
+files. The command compiles and executes both models and checks their unique
+implementations. It does not consume a saved IR, require Z3, load a binding or
+contact Kubernetes. From this checkout:
+
+```sh
+policies=controller/example/policies
+go run ./cmd/go4t diff --before "$policies/publication/requirements.gt" --after "$policies/publication-revoke/requirements.gt"
+```
+
+The original six transitions are unchanged. `Revoke` adds three rows. All
+histories over `Approve` and `Publish` agree, so this exits 0. The old machine
+cannot read even a single `Revoke`: rollback is incompatible. Swap the inputs
+to check the reverse direction as a gate.
+
+Names, not enum ordinals, identify states and events. The table comparison
+includes every row; the behavior check explores reachable **pairs** from
+the two initial states, breadth first, using only shared events. A differing
+state label produces a shortest witness (alphabetical tie-break, `<initial>`
+for zero events). A missing event is already a one-step witness. These are
+model-level results: a changed API code or a different side effect is invisible.
+
+`--json` writes one version 1 `history` report: input hashes and search counts,
+state/event sets, transition counts and changed rows, `shared` traversal and
+`backward`/`rollback` verdicts. An omitted side of a change or witness means
+the input is absent there; an empty `events` array means an initial mismatch.
+Exit 1 with a report means some old history is no longer supported or gives a
+different state. A failed check such as `BOUNDED`, `UNDERSPECIFIED` or
+`CONFLICT` exits nonzero with diagnostics on stderr and no comparison on stdout.
 
 ## Check history
 

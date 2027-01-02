@@ -11,6 +11,7 @@
 | `go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go NEW_DIR` | [元の Go 型で候補を生成](#既存の-go-型を使って合成する)し、比較に合格した場合だけ出力。 |
 | `go4t controller FILE.gt -o DIR` | [OwnedConfigMap または WebApplication の Reconciler](../controller/example) を生成。 |
 | `go4t controller FILE.gt --machine-binding BINDING.json -o NEW_DIR` | [履歴から Operator と CRD を生成する](#履歴から-operator-と-crd-を生成する)。 |
+| `go4t diff --before OLD.gt --after NEW.gt [--json]` | [状態機械の意味差分を調べる](#状態機械の意味差分を調べる)。最短の相違履歴も表示。 |
 | `go4t analyze ./...` | Go の各関数を抽出できるか調査。証明ではない。 |
 | `go4t check ./...` | `//go4t:verify` の付いた Go 関数を抽出し、各パッケージの法則を検査。[例](../examples/direct-go/check.gt) |
 | `go4t verify --base REV [--head REV]` | 変更した Go 関数を版間で比較。`--head` 省略時は作業ツリー。 |
@@ -468,6 +469,35 @@ go4t explore controller/finalizer/model --progress Cleanup --using-abstraction "
 
 詳細モデルの全探索は省略できません。単発の検査より、同じグラフで公平性を変えて繰り返し検査する
 場合に向いています。[上限と出力形式](cli.md#build-a-checked-quotient)・[ADR 0052](adr/0052-checked-behavioral-abstraction.md)。
+
+## 状態機械の意味差分を調べる
+
+信頼する二つの[履歴要求](adr/0068-history-machine-synthesis.md)から、それぞれ一意な
+実装を合成・実行検査して比較します。保存済み IR や API 対応表は読みません。Z3 も
+クラスタも不要です。リポジトリのルートで次を実行します。
+
+```sh
+policies=controller/example/policies
+go run ./cmd/go4t diff --before "$policies/publication/requirements.gt" --after "$policies/publication-revoke/requirements.gt"
+```
+
+この例では旧版の 6 遷移を維持し、`Revoke` の 3 遷移が増えます。`Approve` と `Publish`
+だけからなる任意長の履歴で結果が一致するため、終了コードは 0 です。一方、旧版は
+`Revoke` 一つでも読めません。逆方向の互換性を終了コードで判定するには入力を入れ替えます。
+
+- `Transitions` は列挙順ではなく状態名・イベント名の組で全行を照合します。
+- `Shared histories` は共通イベントだけで初期状態から到達する状態の組を幅優先で探索し、
+  状態名を比較します。最短の反例が複数ならイベント名の辞書順で選びます。初期状態の違いは
+  `<initial>`、未対応イベントは `<unsupported>` です。
+- `Backward` は旧版の全履歴を新版で同じように扱えるか、`Rollback` はその逆です。
+  対象はモデルの名前と状態遷移です。API の符号変更、保存データの移行、外部作用は判定しません。
+
+`--json` は `profile: history`、版 1 のレポートを標準出力に返します。元の入力のハッシュと
+探索件数、状態・イベントの集合、遷移の件数と差分、共通履歴と両方向の判定を記録します。
+差分や反例で片側が省略されていれば、その側に該当する入力がありません。反例の `events: []`
+は初期状態の違いです。旧履歴に非互換があればレポートを出して終了 1、合成できなかった場合は
+レポートを出さず非ゼロで終了します。`BOUNDED`、`UNDERSPECIFIED`、`CONFLICT` などの
+診断は標準エラーで確認してください。
 
 ## 履歴を検査する
 

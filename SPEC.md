@@ -1808,6 +1808,7 @@ go4t synth FILE.gt [--plan auto] [-o FILE.gt]
 go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] --emit-go DIR [--limit N] [--timeout DURATION]
 go4t controller FILE.gt -o DIR
 go4t controller FILE.gt --machine-binding BINDING.json -o NEW_DIR
+go4t diff --before OLD.gt --after NEW.gt [--json]
 go4t verify --against GO_PACKAGE [--func NAME] [--candidate NAME] [--engine finite|smt] [--ints LOW:HIGH] [--string VALUE]... [--limit N] [--timeout DURATION] FILE.gt|DIR
 go4t explore FILE.gt|DIR [--invariant NAME] [--states N] [--depth N] [--timeout DURATION] [--replay REPORT] [--save-test NEW_test.go]
 go4t linearize FILE.gt|DIR --history FILE [--shrink prefix|core] [--configs N] [--timeout DURATION] [--emit-evidence NEW_DIR | --check-core DIR]
@@ -1830,6 +1831,21 @@ go4t lsp
   `//go4t:verify` on a named Go function selects it as a root; helpers remain
   private. Recursive `check` validates selected extractions and checks `.gt`
   packages. Recursive `explore` selects packages declaring `initial` and `step`.
+- `diff --before OLD.gt --after NEW.gt` compares two [history synthesis
+  inputs](docs/adr/0068-history-machine-synthesis.md), not Go revisions or
+  stored transition tables. Each must yield one checked, total machine.
+  Align states and events by exact constructor name, regardless of order.
+  Classify all transition keys `(state, event)` separately from checking
+  reachable behavior. Two machines agree on shared histories iff their
+  initial states and state names after every word over the intersection of
+  event names agree. Backward compatibility additionally requires every
+  old event to remain available; rollback reverses that inclusion. Witnesses
+  are shortest, ties broken lexicographically by event name. The empty word
+  distinguishes unequal initial states. Only backward compatibility exits 0.
+  A completed comparison writes a report even on incompatibility; invalid or
+  incomplete synthesis produces no report. No claim about wire encodings,
+  persistence, effects or equivalence of the requirements themselves follows.
+  See [semantic diff](docs/cli.md#compare-history-machines).
 - `verify --base` compares changed Go functions against another revision or
   the current working tree. Isolation checks purity without requiring a
   go4t translation. It emits one JSON report per selected change.
