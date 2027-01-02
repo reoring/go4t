@@ -1,0 +1,6 @@
+{
+  "kind": "ReleaseApproval",
+  "plural": "releaseapprovals",
+  "events": {"Approve": "A", "Publish": "P"},
+  "configMap": {"when": "Live", "key": "artifact"}
+}

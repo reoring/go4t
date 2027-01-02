@@ -1,0 +1,33 @@
+# Installation prerequisite, separate from the generated CRD. A trusted
+# event writer appends one decision at a time for a single artifact per UID.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: release-approval.machines.go4t.dev
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [machines.go4t.dev]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: [releaseapprovals]
+  validations:
+  - expression: "object.spec.value.matches('^sha256:[0-9a-f]{64}$')"
+    message: supply an artifact digest
+  - expression: "oldObject == null || object.spec.value == oldObject.spec.value"
+    message: the artifact is immutable
+  - expression: "oldObject != null || object.spec.events == ''"
+    message: a release starts without decisions
+  - expression: "oldObject == null || size(object.spec.events) <= size(oldObject.spec.events) + 1"
+    message: append one event at a time
+  - expression: "size(object.spec.events) < 64 || object.spec.events.endsWith('W')"
+    message: reserve the final slot for withdrawal
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: release-approval.machines.go4t.dev
+spec:
+  policyName: release-approval.machines.go4t.dev
+  validationActions: [Deny]

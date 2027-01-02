@@ -1470,6 +1470,30 @@ Use a fresh directory in the same module each time. Compare `binding.json`,
 input and artifact digests, search, product coverage, row proofs and Go checks.
 It is neither an API guarantee nor a scalar `--check-bundle` input.
 
+### Release approval example
+
+The [release requirements](../controller/example/policies/release/requirements.gt)
+use `A` (approve), `P` (publish), `R` (cancel pending approval) and `W`
+(withdraw). `APR` keeps delivering the approved artifact. `APW` stops
+maintenance; `APWP` cannot restart it, but `APWAP` can. A breaking proposal
+to reinterpret `R` is rejected before updating any persisted release.
+
+From `controller/`, with `KUBEBUILDER_ASSETS` set to the envtest binary
+directory, run `go test -count=1 -v -run '^TestReleaseApproval$' ./history`.
+It generates five versions in a separate consumer module and tests them
+against an isolated API server. Without those binaries only the generation
+and history comparisons run. Use `-artifacts -outputdir DIR` to keep the
+generated packages, inputs, snapshots and compatibility reports.
+
+The example requires a trusted event writer and the separate, fixed
+[admission policy](../controller/example/policies/release/admission.yaml).
+The generated CRD alone does **not** freeze `spec.value`. Admission binds
+one digest to a UID, starts with an empty log, accepts at most one new
+event per update and reserves slot 64 for `W`. Use a new release for a new
+digest. The policy does not authenticate approvers or verify artifacts.
+Delivery means maintaining `data.artifact` in the owned ConfigMap. Withdrawal
+neither deletes earlier copies nor fences in-flight writes.
+
 ### WebApplication: multiple children, one writer
 
 The [four laws](../controller/example/policies/web/policy.gt) decide when to

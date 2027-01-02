@@ -13,15 +13,15 @@ import (
 
 // Generate and import the bindings as an application outside both
 // go4t modules. No generated sources need to exist in the checkout.
-func TestHistoryConsumer(t *testing.T) {
+func newConsumer(t *testing.T, dir string) (policies, cli string, run func(string, string, ...string) []byte) {
+	t.Helper()
 	controller, err := filepath.Abs("..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), 165*time.Second)
-	defer cancel()
-	run := func(wd, program string, args ...string) []byte {
+	t.Cleanup(cancel)
+	run = func(wd, program string, args ...string) []byte {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, program, args...)
 		cmd.Dir = wd
@@ -50,9 +50,21 @@ func TestHistoryConsumer(t *testing.T) {
 		"-replace=github.com/reoring/go4t="+filepath.Dir(controller),
 		"-replace=github.com/reoring/go4t/controller="+controller)
 
-	cli := filepath.Join(dir, "go4t")
+	cli = filepath.Join(t.TempDir(), "go4t")
 	run(controller, "go", "build", "-o", cli, "github.com/reoring/go4t/cmd/go4t")
-	policies := filepath.Join(controller, "example", "policies")
+	if assets := os.Getenv("KUBEBUILDER_ASSETS"); assets != "" && !filepath.IsAbs(assets) {
+		abs, err := filepath.Abs(assets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("KUBEBUILDER_ASSETS", abs)
+	}
+	return filepath.Join(controller, "example", "policies"), cli, run
+}
+
+func TestHistoryConsumer(t *testing.T) {
+	dir := t.TempDir()
+	policies, cli, run := newConsumer(t, dir)
 	before := filepath.Join(policies, "publication")
 	after := filepath.Join(policies, "publication-revoke")
 	generate := func(input, name string) {
@@ -76,16 +88,8 @@ func TestHistoryConsumer(t *testing.T) {
 	if err := os.CopyFS(dir, os.DirFS("testdata/consumer")); err != nil {
 		t.Fatal(err)
 	}
-	assets := os.Getenv("KUBEBUILDER_ASSETS")
-	if assets != "" && !filepath.IsAbs(assets) {
-		abs, err := filepath.Abs(assets)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("KUBEBUILDER_ASSETS", abs)
-	}
 	run(dir, "go", "test", "-count=1", "-v", "-timeout=90s", ".")
-	if assets != "" {
+	if os.Getenv("KUBEBUILDER_ASSETS") != "" {
 		out := run(dir, cli, "diff",
 			"--before", filepath.Join(before, "requirements.gt"), "--before-binding", filepath.Join(before, "binding.json"),
 			"--after", filepath.Join(after, "requirements.gt"), "--after-binding", filepath.Join(after, "binding.json"),

@@ -511,6 +511,25 @@ go run ./cmd/go4t diff --before "$p/publication-revoke/requirements.gt" --after 
 どの回答でも残る候補数の最大値が最も小さくなる行を質問します。全体の質問回数が最小とは
 限りません。候補がゼロの選択肢は出さず、未回答、矛盾、中断の場合は出力先を作りません。
 
+## リリース承認の例
+
+[リリースの要求仕様](../controller/example/policies/release/requirements.gt)では、
+`A` は承認、`P` は公開、`R` は公開前の承認取消、`W` は配布の停止です。
+`APR` では配布を続け、`APW` では止めます。`APWP` だけでは再開せず、
+`APWAP` のように再承認が必要です。保存済みの `APR` の意味を変える案は更新前に拒否します。
+
+`KUBEBUILDER_ASSETS` に envtest のバイナリのディレクトリを指定し、`controller/` で
+`go test -count=1 -v -run '^TestReleaseApproval$' ./history` を実行します。
+独立した利用側モジュールで 5 版を生成し、隔離した API Server で検証します。
+未指定なら生成と履歴の比較までです。`-artifacts -outputdir DIR` を加えると
+入力、生成物、保存データ、互換性の判定結果が残ります。
+
+信頼するイベント記録者と、全版共通の[受付規則](../controller/example/policies/release/admission.yaml)が
+必要です。生成 CRD だけでは `spec.value` の変更を防げません。受付規則で UID ごとに
+ダイジェストを固定し、空の履歴から 1 回に最大 1 文字の追記だけを許し、64 文字目を `W` 用に残します。
+別の成果物には新しい申請を作ります。承認者の本人確認や成果物の検証は行いません。
+配布対象は所有する ConfigMap の `data.artifact` です。停止しても既存の値は消えず、処理中の書き込みも取り消せません。
+
 ## 履歴要求を変更しながら再合成する
 
 オプションを先に書き、信頼する要求ファイルを古い順に渡します。各版は差分ではなく全文です。

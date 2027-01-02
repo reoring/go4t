@@ -1,0 +1,28 @@
+package release
+
+type State = Waiting | Approved | Live deriving Eq
+
+type Event = Approve | Publish | Revoke | Withdraw deriving Eq
+
+func initial() State {
+  Waiting
+}
+
+func goal(s State) Bool {
+  s == Live
+}
+
+// Revoke cancels a pending approval only. Withdraw stops further delivery
+// and consumes the approval, even after publication.
+func receipt(prior Bool, s State, e Event, next State) Bool {
+  prior && e != Withdraw && (e != Revoke || s == Live) || s == Waiting && e == Approve && next == Approved
+}
+
+// A release cannot authorize itself. Only Withdraw can interrupt delivery.
+func safe(prior Bool, s State, e Event, next State) Bool {
+  prior == (s != Waiting) && (next != Live || s == Live || e == Publish && prior) && (s != Live || e == Withdraw || next == Live)
+}
+
+func retain(s State, next State) Bool {
+  true
+}
