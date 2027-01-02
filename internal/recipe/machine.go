@@ -55,13 +55,15 @@ func GenerateMachine(ctx context.Context, source, mapping []byte, staging string
 		}
 		files["operator/"+name] = data
 	}
-	for name, value := range map[string]any{"crd.yaml": b.crd(m.IR.Types.State), "machine.ir.json": m.IR} {
-		data, err := json.MarshalIndent(value, "", "  ")
-		if err != nil {
-			return err
-		}
-		files[name] = append(data, '\n')
+	files["crd.yaml"], err = b.crdBytes(m.IR.Types.State)
+	if err != nil {
+		return err
 	}
+	ir, err := json.MarshalIndent(m.IR, "", "  ")
+	if err != nil {
+		return err
+	}
+	files["machine.ir.json"] = append(ir, '\n')
 	for _, dir := range []string{"source", "operator"} {
 		if err := os.Mkdir(filepath.Join(staging, dir), 0700); err != nil {
 			return err

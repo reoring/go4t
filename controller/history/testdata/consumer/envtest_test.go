@@ -51,6 +51,8 @@ func TestEnvtest(t *testing.T) {
 	t.Run("ConfigAdmission", func(t *testing.T) { testConfigAdmission(t, c) })
 	t.Run("ConfigReconcile", func(t *testing.T) { testConfigReconcile(t, c, requests) })
 	t.Run("ConfigColdManager", func(t *testing.T) { testConfigManager(t, cfg, c) })
+	// Replace the schema only after both managers have stopped.
+	t.Run("PublicationUpgrade", func(t *testing.T) { testPublicationUpgrade(t, c, requests) })
 }
 
 func startManager(t *testing.T, cfg *rest.Config, setup func(ctrl.Manager) error) {

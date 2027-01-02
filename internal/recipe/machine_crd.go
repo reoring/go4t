@@ -1,9 +1,19 @@
 package recipe
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 )
+
+// Both publication and compatibility pin the very same serialized schema.
+func (b machineBinding) crdBytes(states []string) ([]byte, error) {
+	data, err := json.MarshalIndent(b.crd(states), "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}
 
 // JSON is a YAML subset. Keep Kubernetes dependencies in the consuming
 // module and derive admission and replay from the same validated binding.

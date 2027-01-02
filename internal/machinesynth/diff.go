@@ -74,9 +74,16 @@ type Difference struct {
 	After  string   `json:"after,omitempty"`
 }
 
+// CheckedDiff keeps the verified tables for projection checks without
+// serializing them as part of the model-only report or synthesizing twice.
+type CheckedDiff struct {
+	Model         *DiffReport
+	Before, After FiniteIR
+}
+
 // Diff compares only successful syntheses. Neither an externally supplied
 // table nor a partially explored candidate is a valid side of a comparison.
-func Diff(ctx context.Context, before, after []byte) (*DiffReport, error) {
+func Diff(ctx context.Context, before, after []byte) (*CheckedDiff, error) {
 	a, err := Synthesize(ctx, string(before))
 	if err != nil {
 		return nil, fmt.Errorf("before: %w", err)
@@ -97,7 +104,7 @@ func Diff(ctx context.Context, before, after []byte) (*DiffReport, error) {
 	}
 	r.Before = DiffInput{fmt.Sprintf("%x", sha256.Sum256(before)), a.IR.Machine.Initial, a.Search}
 	r.After = DiffInput{fmt.Sprintf("%x", sha256.Sum256(after)), b.IR.Machine.Initial, b.Search}
-	return r, nil
+	return &CheckedDiff{Model: r, Before: a.IR, After: b.IR}, nil
 }
 
 func domainDiff(before, after []string) DomainDiff {

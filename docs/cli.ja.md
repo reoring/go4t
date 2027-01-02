@@ -12,6 +12,7 @@
 | `go4t controller FILE.gt -o DIR` | [OwnedConfigMap または WebApplication の Reconciler](../controller/example) を生成。 |
 | `go4t controller FILE.gt --machine-binding BINDING.json -o NEW_DIR` | [履歴から Operator と CRD を生成する](#履歴から-operator-と-crd-を生成する)。 |
 | `go4t diff --before OLD.gt --after NEW.gt [--json]` | [状態機械の意味差分を調べる](#状態機械の意味差分を調べる)。最短の相違履歴も表示。 |
+| `go4t diff --before OLD.gt --after NEW.gt --before-binding OLD.json --after-binding NEW.json` | [API と保存済み履歴の互換性を調べる](#api-と保存済み履歴の互換性を調べる)。 |
 | `go4t analyze ./...` | Go の各関数を抽出できるか調査。証明ではない。 |
 | `go4t check ./...` | `//go4t:verify` の付いた Go 関数を抽出し、各パッケージの法則を検査。[例](../examples/direct-go/check.gt) |
 | `go4t verify --base REV [--head REV]` | 変更した Go 関数を版間で比較。`--head` 省略時は作業ツリー。 |
@@ -498,6 +499,42 @@ go run ./cmd/go4t diff --before "$policies/publication/requirements.gt" --after 
 は初期状態の違いです。旧履歴に非互換があればレポートを出して終了 1、合成できなかった場合は
 レポートを出さず非ゼロで終了します。`BOUNDED`、`UNDERSPECIFIED`、`CONFLICT` などの
 診断は標準エラーで確認してください。
+
+### API と保存済み履歴の互換性を調べる
+
+対応表を新旧両方とも指定すると、生成対象の `machines.go4t.dev/v1` の契約も比較します。
+信頼できるモデルを使い、リポジトリのルートで実行します。
+
+```sh
+old=controller/example/policies/publication
+new=controller/example/policies/publication-revoke
+go run ./cmd/go4t diff --before "$old/requirements.gt" --after "$new/requirements.gt" \
+  --before-binding "$old/binding.json" --after-binding "$new/binding.json" --json
+```
+
+`history-api` 版 1 の `model` は従来の判定です。`before` と `after` に対応表と生成 CRD の
+SHA-256 が入ります。`backward` は旧版から新版への移行、`rollback` はその逆です。
+終了 0 は `backward.compatible` が真の場合だけです。非互換ならレポート付きで終了 1。
+逆方向を必須にする場合は、要求・対応表・保存データをすべて入れ替えます。
+
+この例では旧版の入力を維持していますが、旧版は `R` を読めません（`CODE_REMOVED`）。
+同じ符号を別のイベントに割り当てると、CRD が同じでも `CODE_REASSIGNED` になります。
+状態の変化、保存できなくなる `status.phase`、Kind と複数形、書き込み先、`spec.value` の
+要否、管理キー、有効化条件も確認します。自動移行を前提としません。
+
+旧版で保存したオブジェクトは `--before-objects old.json`、新版で保存したものは
+`--after-objects new.json` を追加します。名前空間と名前を持つリソース単体または
+Kubernetes の List 形式の JSON です。次は**新版側**の例です。
+
+```json
+{"apiVersion":"machines.go4t.dev/v1","kind":"Publication","metadata":{"namespace":"default","name":"article"},"spec":{"events":"AR"},"status":{"phase":"Waiting"}}
+```
+
+旧版では `default/article` の `AR` が読めません。`A` だけなら再生できます。
+`status.phase` は遅れている場合があるため初期状態には使いません。未指定なら保存データは
+未検査です。全件再生できても今後の書き込みが互換とは限りません。入力側の形式が不正なら
+レポートを出さずエラーにします。任意の YAML、実クラスタの admission、RBAC、実際の子の
+内容は検査しません。データの書き換えやクラスタ操作も行いません。
 
 ## 履歴を検査する
 

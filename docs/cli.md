@@ -12,6 +12,7 @@
 | `go4t controller FILE.gt -o DIR` | [Generate an OwnedConfigMap or WebApplication reconciler](#generate-a-controller) for a typed Kubernetes API. |
 | `go4t controller FILE.gt --machine-binding BINDING.json -o NEW_DIR` | [Derive a history operator](#derive-a-history-operator) and its CRD in the current Go module. |
 | `go4t diff --before OLD.gt --after NEW.gt [--json]` | [Compare history machines](#compare-history-machines) and find a shortest distinguishing history. |
+| `go4t diff --before OLD.gt --after NEW.gt --before-binding OLD.json --after-binding NEW.json` | [Check API and saved histories](#check-api-and-saved-histories) for an upgrade or rollback. |
 | `go4t extract DIR --func NAME [-o NEW_FILE.gt]` | Extract a pure Go function and its local helpers. |
 | `go4t verify --against DIR FILE.gt\|DIR` | Compare executable return values on a finite domain or validate scalar Go via Z3. |
 | `go4t explore FILE.gt\|DIR --invariant NAME` | Check reachable states, reporting a shortest violating event path. |
@@ -631,6 +632,48 @@ the input is absent there; an empty `events` array means an initial mismatch.
 Exit 1 with a report means some old history is no longer supported or gives a
 different state. A failed check such as `BOUNDED`, `UNDERSPECIFIED` or
 `CONFLICT` exits nonzero with diagnostics on stderr and no comparison on stdout.
+
+### Check API and saved histories
+
+Add both binding files to compare the generated `machines.go4t.dev/v1`
+contracts. The CLI reads local JSON only. As above, use trusted models.
+From the repository root:
+
+```sh
+old=controller/example/policies/publication
+new=controller/example/policies/publication-revoke
+go run ./cmd/go4t diff --before "$old/requirements.gt" --after "$new/requirements.gt" \
+  --before-binding "$old/binding.json" --after-binding "$new/binding.json" --json
+```
+
+The `history-api` version 1 report nests the unchanged `model` result.
+`before` and `after` pin the binding and generated CRD bytes with SHA-256.
+`backward` checks whether the new API preserves the old one; `rollback`
+reverses that direction. Exit 0 requires `backward.compatible`. A completed
+incompatibility prints the report and exits 1. To gate rollback, exchange
+the two versions, **including** their bindings and any object files.
+
+The example admits old inputs, but the old reader cannot consume `R`.
+`CODE_REMOVED` means a byte is no longer accepted. `CODE_REASSIGNED` means
+the byte still parses but names a different event, even if the CRD bytes
+are identical. Also inspect state changes, removed phase values, kind and
+plural changes, and switches in writer, required value, key or activation.
+This check assumes no migration. It is not a diff of arbitrary YAML, live
+admission, RBAC, deployed binaries, or the current contents of child objects.
+
+Add `--before-objects old.json` to check objects saved by the old API, or
+`--after-objects new.json` to assess rollback of newer data. Each file is a
+single namespaced resource or a Kubernetes JSON List. For example:
+
+```json
+{"apiVersion":"machines.go4t.dev/v1","kind":"Publication","metadata":{"namespace":"default","name":"article"},"spec":{"events":"AR"},"status":{"phase":"Waiting"}}
+```
+
+Use this example on the **after** side. The replay reports `default/article`
+at `AR`; `A` alone still works. A stored phase can lag: it is not the starting
+state. A missing snapshot is not checked. Even if all supplied objects pass,
+new writes may prevent rollback. Invalid source data produces a diagnostic
+instead of a compatibility report. No data or cluster is modified.
 
 ## Check history
 

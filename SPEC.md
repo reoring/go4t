@@ -1809,6 +1809,7 @@ go4t synth FILE.gt [--plan auto] --against DIR --func NAME [--domain FILE.json] 
 go4t controller FILE.gt -o DIR
 go4t controller FILE.gt --machine-binding BINDING.json -o NEW_DIR
 go4t diff --before OLD.gt --after NEW.gt [--json]
+go4t diff --before OLD.gt --after NEW.gt --before-binding OLD.json --after-binding NEW.json [--before-objects FILE.json] [--after-objects FILE.json] [--json]
 go4t verify --against GO_PACKAGE [--func NAME] [--candidate NAME] [--engine finite|smt] [--ints LOW:HIGH] [--string VALUE]... [--limit N] [--timeout DURATION] FILE.gt|DIR
 go4t explore FILE.gt|DIR [--invariant NAME] [--states N] [--depth N] [--timeout DURATION] [--replay REPORT] [--save-test NEW_test.go]
 go4t linearize FILE.gt|DIR --history FILE [--shrink prefix|core] [--configs N] [--timeout DURATION] [--emit-evidence NEW_DIR | --check-core DIR]
@@ -1843,9 +1844,21 @@ go4t lsp
   are shortest, ties broken lexicographically by event name. The empty word
   distinguishes unequal initial states. Only backward compatibility exits 0.
   A completed comparison writes a report even on incompatibility; invalid or
-  incomplete synthesis produces no report. No claim about wire encodings,
-  persistence, effects or equivalence of the requirements themselves follows.
-  See [semantic diff](docs/cli.md#compare-history-machines).
+  incomplete synthesis produces no report. The default profile makes no
+  claim about wire encodings, persistence, effects or equivalence of the
+  requirements themselves. See [semantic diff](docs/cli.md#compare-history-machines).
+- With **both** binding flags, `diff` checks the [generated API contract](docs/adr/0070-history-api-compatibility.md)
+  in each direction. Preserve model compatibility, kind and plural, the
+  event name decoded from every source byte, all source status phase names,
+  and the sink (including its value requirement, key and activation state).
+  Both schemas have the same group, version, scope, append-only rule and
+  64-code limit. The comparison concerns this recipe, not arbitrary CRDs.
+  Optional `--before-objects` and `--after-objects` supply source snapshots
+  for forward and reverse replay respectively. Check the stored phase for
+  representability, not freshness. Check histories from the initial state,
+  never from status. A passing sample cannot override a general incompatibility.
+  Exit 0 requires API backward compatibility. Invalid source snapshots or
+  bindings yield no report. No data is rewritten and no cluster is contacted.
 - `verify --base` compares changed Go functions against another revision or
   the current working tree. Isolation checks purity without requiring a
   go4t translation. It emits one JSON report per selected change.

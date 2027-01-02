@@ -11,9 +11,10 @@ import (
 	"strings"
 
 	"github.com/reoring/go4t/internal/machinesynth"
+	"github.com/reoring/go4t/internal/recipe"
 )
 
-const diffUsage = "go4t diff --before OLD.gt --after NEW.gt [--json]"
+const diffUsage = "go4t diff --before OLD.gt --after NEW.gt [--before-binding OLD.json --after-binding NEW.json [--before-objects FILE.json] [--after-objects FILE.json]] [--json]"
 
 func runDiff(flags *flag.FlagSet, args []string) error {
 	var before, after string
@@ -28,11 +29,17 @@ func runDiff(flags *flag.FlagSet, args []string) error {
 	}
 	flags.Func("before", "original history requirements", path(&before))
 	flags.Func("after", "new history requirements", path(&after))
+	var oldAPI, newAPI apiPaths
+	flags.Func("before-binding", "original machine binding", path(&oldAPI.binding))
+	flags.Func("after-binding", "new machine binding", path(&newAPI.binding))
+	flags.Func("before-objects", "objects saved by the original API", path(&oldAPI.objects))
+	flags.Func("after-objects", "objects saved by the new API", path(&newAPI.objects))
 	jsonOutput := flags.Bool("json", false, "emit a machine-readable comparison")
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("diff: %w", err)
 	}
-	if before == "" || after == "" || flags.NArg() != 0 {
+	bound := oldAPI.binding != "" || newAPI.binding != "" || oldAPI.objects != "" || newAPI.objects != ""
+	if before == "" || after == "" || flags.NArg() != 0 || bound && (oldAPI.binding == "" || newAPI.binding == "") {
 		return errors.New(diffUsage)
 	}
 	left, err := os.ReadFile(before)
@@ -43,19 +50,42 @@ func runDiff(flags *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
-	report, err := machinesynth.Diff(context.Background(), left, right)
+	var oldInput, newInput recipe.APIInput
+	if bound {
+		if oldInput, err = oldAPI.read(); err != nil {
+			return err
+		}
+		if newInput, err = newAPI.read(); err != nil {
+			return err
+		}
+	}
+	pair, err := machinesynth.Diff(context.Background(), left, right)
 	if err != nil {
 		return fmt.Errorf("diff %s vs %s: %w", before, after, err)
+	}
+	var report any = pair.Model
+	compatible := pair.Model.Backward.Compatible
+	var api *recipe.APIReport
+	if bound {
+		api, err = recipe.CompareAPI(pair, oldInput, newInput)
+		if err != nil {
+			return fmt.Errorf("diff: %w", err)
+		}
+		report, compatible = api, api.Backward.Compatible
 	}
 	if *jsonOutput {
 		err = json.NewEncoder(os.Stdout).Encode(report)
 	} else {
-		_, err = io.WriteString(os.Stdout, renderDiff(report))
+		text := renderDiff(pair.Model)
+		if api != nil {
+			text += renderAPI(api)
+		}
+		_, err = io.WriteString(os.Stdout, text)
 	}
 	if err != nil {
 		return err
 	}
-	if !report.Backward.Compatible {
+	if !compatible {
 		return exitStatus(1)
 	}
 	return nil
