@@ -73,6 +73,7 @@ ADRs written in Japanese carry an English summary.
 | [0068](0068-history-machine-synthesis.md) | Derive a complete finite transition table and recheck the emitted machine against its history model | Integration |
 | [0069](0069-history-operators.md) | Bind a checked event history to a namespaced CRD and a single controller sink | Integration |
 | [0070](0070-history-api-compatibility.md) | Compare generated history API contracts and replay stored objects in both directions | Integration |
+| [0071](0071-interactive-history-synthesis.md) | Resolve history ambiguity through minimax questions and recheck explicit answers | Integration |
 
 The [standard-library law reach report](../laws-std-reach.md) is a generated
 snapshot maintained by `laws/taint_reach_test.go`, not a decision record.

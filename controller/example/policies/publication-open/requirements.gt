@@ -1,0 +1,22 @@
+package publication
+
+type State = Waiting | Approved | Live deriving Eq
+type Event = Approve | Publish | Revoke deriving Eq
+
+func initial() State { Waiting }
+func goal(s State) Bool { s == Live }
+
+// Before publication, Revoke clears approval. After publication, leave
+// the choice open: returning to Waiting would clear the receipt too.
+func receipt(prior Bool, s State, e Event, next State) Bool {
+  (prior && (e != Revoke || (s == Live && next != Waiting))) ||
+  (s == Waiting && e == Approve && next == Approved)
+}
+
+func safe(prior Bool, s State, e Event, next State) Bool {
+  (prior == (s != Waiting)) &&
+  (next != Live || s == Live || (e == Publish && prior)) &&
+  (s != Live || e == Revoke || next == Live)
+}
+
+func retain(s State, next State) Bool { true }
